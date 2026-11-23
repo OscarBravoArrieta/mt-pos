@@ -1,0 +1,1541 @@
+// =============================================================================
+//  POS Especializado — Esquema de la base de datos de cada cliente (tenant)
+//  Una base por cliente en Neon. Cubre retail/minimercado y restaurantes.
+//
+//  Convenciones
+//  - Ids UUIDv7. Todo lo que nace en la caja (ventas, movimientos, turnos,
+//    comandas) trae su id generado en el dispositivo, para que el envío por
+//    sync sea idempotente. El default solo aplica a lo creado en el servidor.
+//  - Dinero: Decimal(18,2). Cantidades: Decimal(18,4) (productos pesables).
+//    Tarifas: Decimal(9,4).
+//  - Datos maestros (catálogo, impuestos, usuarios...) llevan `deletedAt`
+//    (borrado lógico) para que la eliminación viaje a las cajas por sync.
+//  - Hechos transaccionales (ventas, kardex, pagos) son inmutables: se
+//    corrigen con documentos nuevos (devolución, nota, ajuste), no con UPDATE.
+//  - Referencias a usuarios en tablas transaccionales son columnas simples
+//    (sin FK) a propósito: son datos de auditoría que llegan de dispositivos.
+// =============================================================================
+
+generator client {
+  provider = "prisma-client"
+  output   = "../../src/generated/tenant"
+}
+
+// La URL se resuelve en tiempo de ejecución por tenant (libs/backend/tenancy).
+// En Prisma 7 la URL para migraciones va en prisma.config.ts; en Prisma 6
+// agregar aquí: url = env("TENANT_DATABASE_URL").
+datasource db {
+  provider = "postgresql"
+}
+
+// =============================================================================
+//  ENUMS
+// =============================================================================
+
+enum BusinessModule {
+  RETAIL
+  RESTAURANT
+  PHARMACY
+  FASHION
+}
+
+enum TerminalKind {
+  POS_DESKTOP // caja Electron
+  POS_MOBILE // tableta o terminal Android (mesero o caja)
+  KDS // pantalla de cocina
+}
+
+enum PrinterKind {
+  RECEIPT
+  KITCHEN
+  LABEL
+}
+
+enum PrinterConnection {
+  USB
+  NETWORK
+  BLUETOOTH
+  SERIAL
+  BUILTIN
+}
+
+enum ProductKind {
+  STANDARD // producto de reventa (retail)
+  SERVICE // no maneja inventario
+  COMPOSITE // kit o combo: descuenta componentes
+  PREPARED // plato o bebida preparada con receta
+  INGREDIENT // insumo: se compra y se consume, no se vende
+}
+
+enum BarcodeKind {
+  EAN13
+  EAN8
+  UPC
+  INTERNAL
+  SCALE_PLU // código de báscula con peso o precio embebido
+}
+
+enum TaxKind {
+  VAT // IVA
+  CONSUMPTION // impuesto nacional al consumo (INC)
+  HEALTHY // impuestos saludables (bebidas azucaradas, ultraprocesados)
+  WITHHOLDING // retenciones
+  OTHER
+}
+
+enum TaxCalculation {
+  PERCENT // rate sobre la base
+  PER_UNIT // amountPerUnit por unidad de medida (ej. por cada 100 ml)
+}
+
+enum MovementType {
+  INITIAL
+  PURCHASE
+  PURCHASE_RETURN
+  SALE
+  SALE_RETURN
+  RECIPE_CONSUMPTION // insumos descontados por un plato o combo
+  ADJUSTMENT_IN
+  ADJUSTMENT_OUT
+  WASTE // merma, vencidos, daños
+  TRANSFER_OUT
+  TRANSFER_IN
+}
+
+enum MovementSource {
+  SALE
+  GOODS_RECEIPT
+  TRANSFER
+  ADJUSTMENT
+  COUNT
+}
+
+enum DocType {
+  CC // cédula de ciudadanía
+  NIT
+  CE // cédula de extranjería
+  TI // tarjeta de identidad
+  PASSPORT
+  PEP // permiso especial de permanencia
+  PPT // permiso por protección temporal
+  FOREIGN_ID
+}
+
+enum PurchaseOrderStatus {
+  DRAFT
+  SENT
+  PARTIALLY_RECEIVED
+  RECEIVED
+  CANCELLED
+}
+
+enum TransferStatus {
+  DRAFT
+  IN_TRANSIT
+  RECEIVED
+  CANCELLED
+}
+
+enum AccountMovementType {
+  CHARGE // venta a crédito (fiado)
+  PAYMENT // abono
+  ADJUSTMENT
+}
+
+enum GiftCardStatus {
+  ACTIVE
+  REDEEMED
+  EXPIRED
+  CANCELLED
+}
+
+enum PaymentType {
+  CASH
+  CARD // datáfono (integrado o no)
+  TRANSFER
+  WALLET // Nequi, Daviplata y similares
+  GIFT_CARD
+  CUSTOMER_CREDIT // fiado
+  LOYALTY_POINTS
+  OTHER
+}
+
+enum ShiftStatus {
+  OPEN
+  CLOSED
+}
+
+enum CashMovementType {
+  CASH_IN
+  CASH_OUT
+  DRAWER_OPEN_NO_SALE
+}
+
+enum SaleKind {
+  SALE
+  RETURN
+}
+
+enum SaleStatus {
+  COMPLETED
+  VOIDED
+}
+
+enum SaleChannel {
+  COUNTER // mostrador
+  DINE_IN // mesa
+  TAKEAWAY // para llevar
+  DELIVERY // domicilio
+  ONLINE // tienda virtual (fase 3)
+}
+
+enum FiscalDocType {
+  POS_EQUIVALENT // documento equivalente electrónico tiquete POS
+  INVOICE // factura electrónica de venta
+  POS_ADJUSTMENT_NOTE // nota de ajuste del documento equivalente
+  CREDIT_NOTE
+  DEBIT_NOTE
+  CONTINGENCY_PAPER // tiquete físico expedido en contingencia (por confirmar con asesor)
+}
+
+enum FiscalStatus {
+  PENDING // creado en la caja, aún no enviado
+  SENT // enviado al proveedor tecnológico
+  ACCEPTED // validado por la DIAN
+  REJECTED
+  ERROR // error técnico, se reintenta
+}
+
+enum OrderType {
+  DINE_IN
+  TAKEAWAY
+  DELIVERY
+}
+
+enum OrderStatus {
+  OPEN
+  BILL_REQUESTED
+  CLOSED
+  CANCELLED
+}
+
+enum OrderItemStatus {
+  PENDING // en la cuenta, aún no enviado a cocina
+  SENT
+  PREPARING
+  READY
+  SERVED
+  VOIDED
+}
+
+enum CourseType {
+  DRINK
+  STARTER
+  MAIN
+  DESSERT
+  OTHER
+}
+
+enum StationKind {
+  KITCHEN
+  BAR
+  GRILL
+  DESSERT
+  OTHER
+}
+
+enum TicketStatus {
+  SENT
+  PREPARING
+  READY
+  CANCELLED
+}
+
+enum TableShape {
+  SQUARE
+  ROUND
+  RECTANGLE
+  BAR_SEAT
+}
+
+enum DeliveryChannel {
+  PHONE
+  WHATSAPP
+  OWN_APP // appPublic / appMovil
+  AGGREGATOR // plataformas de terceros
+  OTHER
+}
+
+enum DeliveryStatus {
+  PENDING
+  PREPARING
+  DISPATCHED
+  DELIVERED
+  CANCELLED
+}
+
+enum PromotionKind {
+  BUY_X_GET_Y // 2x1, 3x2
+  VOLUME_DISCOUNT // descuento por cantidad
+  PERCENT_OFF
+  FIXED_PRICE
+  COMBO_PRICE
+}
+
+enum ChangeOp {
+  UPSERT
+  DELETE
+}
+
+enum EventStatus {
+  APPLIED
+  REJECTED // regla de negocio; queda para revisión, la venta no se pierde
+  FAILED // error técnico, se reintenta
+}
+
+// =============================================================================
+//  CONFIGURACIÓN DEL COMERCIO
+// =============================================================================
+
+/// Una sola fila por base. Datos fiscales del emisor y módulos activos.
+model TenantSettings {
+  id                     Int              @id @default(1)
+  legalName              String
+  tradeName              String?
+  nit                    String
+  nitDv                  String
+  fiscalResponsibilities String[] // códigos DIAN (ej. R-99-PN)
+  taxRegime              String?
+  address                String
+  cityCode               String // código DANE
+  phone                  String?
+  email                  String?
+  modules                BusinessModule[]
+  currency               String           @default("COP")
+  cashRoundingStep       Decimal          @default(0) @db.Decimal(18, 2) // 0 = sin redondeo; 50 = redondea a $50
+  allowNegativeStock     Boolean          @default(true) // offline siempre se permite; esto controla la alerta
+  defaultTipPercent      Decimal?         @db.Decimal(9, 4)
+  updatedAt              DateTime         @updatedAt
+}
+
+// =============================================================================
+//  ORGANIZACIÓN: SUCURSALES, BODEGAS, TERMINALES, IMPRESORAS
+// =============================================================================
+
+model Branch {
+  id               String            @id @default(uuid(7)) @db.Uuid
+  code             String            @unique
+  name             String
+  address          String?
+  cityCode         String?
+  phone            String?
+  active           Boolean           @default(true)
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  deletedAt        DateTime?
+  warehouses       Warehouse[]
+  terminals        Terminal[]
+  printers         Printer[]
+  priceLists       PriceList[]
+  userRoles        UserRole[]
+  sales            Sale[]
+  diningAreas      DiningArea[]
+  kitchenStations  KitchenStation[]
+  restaurantOrders RestaurantOrder[]
+}
+
+model Warehouse {
+  id             String              @id @default(uuid(7)) @db.Uuid
+  branchId       String              @db.Uuid
+  branch         Branch              @relation(fields: [branchId], references: [id])
+  name           String
+  isDefault      Boolean             @default(false)
+  active         Boolean             @default(true)
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  deletedAt      DateTime?
+  terminals      Terminal[]
+  movements      InventoryMovement[]
+  balances       StockBalance[]
+  policies       StockPolicy[]
+  purchaseOrders PurchaseOrder[]
+  goodsReceipts  GoodsReceipt[]
+  transfersOut   StockTransfer[]     @relation("TransferFrom")
+  transfersIn    StockTransfer[]     @relation("TransferTo")
+}
+
+/// Caja, tableta de mesero o pantalla de cocina. El id coincide con el
+/// DeviceRegistration del plano de control.
+model Terminal {
+  id               String           @id @db.Uuid
+  branchId         String           @db.Uuid
+  branch           Branch           @relation(fields: [branchId], references: [id])
+  warehouseId      String?          @db.Uuid // bodega de la que descuenta sus ventas
+  warehouse        Warehouse?       @relation(fields: [warehouseId], references: [id])
+  kitchenStationId String?          @db.Uuid // solo para KDS
+  kitchenStation   KitchenStation?  @relation(fields: [kitchenStationId], references: [id])
+  name             String
+  kind             TerminalKind
+  isHub            Boolean          @default(false) // caja principal que sirve de hub en la red local
+  active           Boolean          @default(true)
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  deletedAt        DateTime?
+  printers         Printer[]
+  numberingRanges  NumberingRange[]
+  cashShifts       CashShift[]
+  sales            Sale[]
+  fiscalIncidents  FiscalIncident[]
+  syncState        DeviceSyncState?
+}
+
+model Printer {
+  id              String            @id @default(uuid(7)) @db.Uuid
+  branchId        String            @db.Uuid
+  branch          Branch            @relation(fields: [branchId], references: [id])
+  terminalId      String?           @db.Uuid // si está conectada por USB/serie a una terminal
+  terminal        Terminal?         @relation(fields: [terminalId], references: [id])
+  name            String
+  kind            PrinterKind
+  connection      PrinterConnection
+  address         String? // IP:puerto, MAC Bluetooth o ruta del dispositivo
+  paperWidthMm    Int               @default(80)
+  codePage        String? // página de códigos ESC/POS para tildes y ñ
+  opensCashDrawer Boolean           @default(false)
+  active          Boolean           @default(true)
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  deletedAt       DateTime?
+  kitchenStations KitchenStation[]
+}
+
+// =============================================================================
+//  USUARIOS Y PERMISOS (CASL)
+// =============================================================================
+
+model User {
+  id            String     @id @db.Uuid // mismo id que TenantMembership.tenantUserId en el plano de control
+  name          String
+  email         String?
+  pinHash       String? // PIN corto para cambiar de usuario en la caja y autorizar acciones
+  active        Boolean    @default(true)
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+  deletedAt     DateTime?
+  roles         UserRole[]
+}
+
+/// `rules` guarda reglas CASL serializadas, ej.:
+/// [{ "action": "void", "subject": "Sale", "conditions": { "branchId": "${user.branchId}" } }]
+model Role {
+  id        String     @id @default(uuid(7)) @db.Uuid
+  name      String     @unique
+  isSystem  Boolean    @default(false) // admin, supervisor, cajero, mesero, cocina
+  rules     Json
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+  deletedAt DateTime?
+  users     UserRole[]
+}
+
+/// branchId nulo = el rol aplica en todas las sucursales.
+model UserRole {
+  id       String  @id @default(uuid(7)) @db.Uuid
+  userId   String  @db.Uuid
+  user     User    @relation(fields: [userId], references: [id])
+  roleId   String  @db.Uuid
+  role     Role    @relation(fields: [roleId], references: [id])
+  branchId String? @db.Uuid
+  branch   Branch? @relation(fields: [branchId], references: [id])
+
+  @@unique([userId, roleId, branchId])
+}
+
+// =============================================================================
+//  CATÁLOGO
+// =============================================================================
+
+model Unit {
+  id           String       @id @default(uuid(7)) @db.Uuid
+  code         String       @unique // UND, KG, G, L, ML
+  name         String
+  baseUnitId   String?      @db.Uuid
+  baseUnit     Unit?        @relation("UnitBase", fields: [baseUnitId], references: [id])
+  derivedUnits Unit[]       @relation("UnitBase")
+  factorToBase Decimal      @default(1) @db.Decimal(18, 6) // 1 KG = 1000 G
+  dianCode     String? // código de unidad del anexo técnico
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  deletedAt    DateTime?
+  products     Product[]
+  recipeItems  RecipeItem[]
+}
+
+model Category {
+  id               String          @id @default(uuid(7)) @db.Uuid
+  parentId         String?         @db.Uuid
+  parent           Category?       @relation("CategoryTree", fields: [parentId], references: [id])
+  children         Category[]      @relation("CategoryTree")
+  name             String
+  sortOrder        Int             @default(0)
+  color            String? // botón en la pantalla de venta
+  kitchenStationId String?         @db.Uuid // estación por defecto para comandas
+  kitchenStation   KitchenStation? @relation(fields: [kitchenStationId], references: [id])
+  active           Boolean         @default(true)
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  deletedAt        DateTime?
+  products         Product[]
+}
+
+model Product {
+  id               String                 @id @default(uuid(7)) @db.Uuid
+  kind             ProductKind
+  name             String
+  description      String?
+  brand            String?
+  categoryId       String?                @db.Uuid
+  category         Category?              @relation(fields: [categoryId], references: [id])
+  unitId           String                 @db.Uuid
+  unit             Unit                   @relation(fields: [unitId], references: [id])
+  kitchenStationId String?                @db.Uuid // reemplaza la estación de la categoría
+  kitchenStation   KitchenStation?        @relation(fields: [kitchenStationId], references: [id])
+  isSellable       Boolean                @default(true)
+  isPurchasable    Boolean                @default(true)
+  tracksInventory  Boolean                @default(true)
+  isWeighed        Boolean                @default(false) // pesable
+  tracksLots       Boolean                @default(false)
+  tracksExpiry     Boolean                @default(false)
+  hasVariants      Boolean                @default(false)
+  priceIncludesTax Boolean                @default(true)
+  prepTimeMinutes  Int?
+  /// Datos para impuestos saludables (ej. { "sugarGramsPer100ml": 6.2, "volumeMl": 400 })
+  healthTaxData    Json?
+  imageUrl         String?
+  active           Boolean                @default(true)
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
+  deletedAt        DateTime?
+  variants         ProductVariant[]
+  taxes            ProductTax[]
+  modifierGroups   ProductModifierGroup[]
+}
+
+/// Talla, Color, Presentación...
+model AttributeDefinition {
+  id        String           @id @default(uuid(7)) @db.Uuid
+  name      String           @unique
+  sortOrder Int              @default(0)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+  deletedAt DateTime?
+  values    AttributeValue[]
+}
+
+model AttributeValue {
+  id            String                  @id @default(uuid(7)) @db.Uuid
+  definitionId  String                  @db.Uuid
+  definition    AttributeDefinition     @relation(fields: [definitionId], references: [id])
+  value         String
+  sortOrder     Int                     @default(0)
+  createdAt     DateTime                @default(now())
+  updatedAt     DateTime                @updatedAt
+  deletedAt     DateTime?
+  variantValues VariantAttributeValue[]
+
+  @@unique([definitionId, value])
+}
+
+/// Unidad vendible. Un producto simple tiene una sola variante (isDefault).
+model ProductVariant {
+  id                 String                  @id @default(uuid(7)) @db.Uuid
+  productId          String                  @db.Uuid
+  product            Product                 @relation(fields: [productId], references: [id])
+  sku                String                  @unique
+  name               String // nombre completo para el tiquete: "Camiseta básica M Azul"
+  price              Decimal                 @db.Decimal(18, 2)
+  referenceCost      Decimal?                @db.Decimal(18, 2) // costo de referencia; el real sale del kardex
+  isDefault          Boolean                 @default(false)
+  active             Boolean                 @default(true)
+  createdAt          DateTime                @default(now())
+  updatedAt          DateTime                @updatedAt
+  deletedAt          DateTime?
+  barcodes           Barcode[]
+  attributeValues    VariantAttributeValue[]
+  priceListItems     PriceListItem[]
+  recipe             RecipeItem[]            @relation("RecipeParent")
+  usedInRecipes      RecipeItem[]            @relation("RecipeComponent")
+  modifiers          Modifier[]
+  lots               Lot[]
+  balances           StockBalance[]
+  movements          InventoryMovement[]
+  policies           StockPolicy[]
+  purchaseOrderLines PurchaseOrderLine[]
+  goodsReceiptLines  GoodsReceiptLine[]
+  transferLines      StockTransferLine[]
+  saleLines          SaleLine[]
+  orderItems         OrderItem[]
+
+  @@index([productId])
+}
+
+model VariantAttributeValue {
+  variantId String         @db.Uuid
+  variant   ProductVariant @relation(fields: [variantId], references: [id])
+  valueId   String         @db.Uuid
+  value     AttributeValue @relation(fields: [valueId], references: [id])
+
+  @@id([variantId, valueId])
+}
+
+model Barcode {
+  id           String         @id @default(uuid(7)) @db.Uuid
+  variantId    String         @db.Uuid
+  variant      ProductVariant @relation(fields: [variantId], references: [id])
+  code         String         @unique
+  kind         BarcodeKind
+  packQuantity Decimal        @default(1) @db.Decimal(18, 4) // caja x6 = 6
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+  deletedAt    DateTime?
+}
+
+/// branchId nulo = lista general.
+model PriceList {
+  id        String          @id @default(uuid(7)) @db.Uuid
+  name      String
+  branchId  String?         @db.Uuid
+  branch    Branch?         @relation(fields: [branchId], references: [id])
+  isDefault Boolean         @default(false)
+  validFrom DateTime?
+  validTo   DateTime?
+  active    Boolean         @default(true)
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+  deletedAt DateTime?
+  items     PriceListItem[]
+}
+
+model PriceListItem {
+  id          String         @id @default(uuid(7)) @db.Uuid
+  priceListId String         @db.Uuid
+  priceList   PriceList      @relation(fields: [priceListId], references: [id])
+  variantId   String         @db.Uuid
+  variant     ProductVariant @relation(fields: [variantId], references: [id])
+  price       Decimal        @db.Decimal(18, 2)
+  updatedAt   DateTime       @updatedAt
+
+  @@unique([priceListId, variantId])
+}
+
+/// Ej.: "Término de la carne" (requerido, 1), "Adiciones" (0 a 3).
+model ModifierGroup {
+  id        String                 @id @default(uuid(7)) @db.Uuid
+  name      String
+  minSelect Int                    @default(0)
+  maxSelect Int                    @default(1)
+  createdAt DateTime               @default(now())
+  updatedAt DateTime               @updatedAt
+  deletedAt DateTime?
+  modifiers Modifier[]
+  products  ProductModifierGroup[]
+}
+
+/// "Sin cebolla" (priceDelta 0, sin variante), "Adición de queso"
+/// (priceDelta 3000, consume la variante "Queso" en `consumeQuantity`).
+model Modifier {
+  id                 String              @id @default(uuid(7)) @db.Uuid
+  groupId            String              @db.Uuid
+  group              ModifierGroup       @relation(fields: [groupId], references: [id])
+  name               String
+  priceDelta         Decimal             @default(0) @db.Decimal(18, 2)
+  consumeVariantId   String?             @db.Uuid
+  consumeVariant     ProductVariant?     @relation(fields: [consumeVariantId], references: [id])
+  consumeQuantity    Decimal?            @db.Decimal(18, 4)
+  sortOrder          Int                 @default(0)
+  active             Boolean             @default(true)
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  deletedAt          DateTime?
+  saleLineModifiers  SaleLineModifier[]
+  orderItemModifiers OrderItemModifier[]
+}
+
+model ProductModifierGroup {
+  productId String        @db.Uuid
+  product   Product       @relation(fields: [productId], references: [id])
+  groupId   String        @db.Uuid
+  group     ModifierGroup @relation(fields: [groupId], references: [id])
+  sortOrder Int           @default(0)
+
+  @@id([productId, groupId])
+}
+
+/// Receta de un plato (PREPARED) o composición de un combo/kit (COMPOSITE).
+/// Al vender la variante padre se descuentan los componentes.
+model RecipeItem {
+  id                 String         @id @default(uuid(7)) @db.Uuid
+  parentVariantId    String         @db.Uuid
+  parentVariant      ProductVariant @relation("RecipeParent", fields: [parentVariantId], references: [id])
+  componentVariantId String         @db.Uuid
+  componentVariant   ProductVariant @relation("RecipeComponent", fields: [componentVariantId], references: [id])
+  quantity           Decimal        @db.Decimal(18, 4)
+  unitId             String         @db.Uuid // se convierte a la unidad del componente con factorToBase
+  unit               Unit           @relation(fields: [unitId], references: [id])
+  wastePercent       Decimal        @default(0) @db.Decimal(9, 4)
+  updatedAt          DateTime       @updatedAt
+  deletedAt          DateTime?
+
+  @@unique([parentVariantId, componentVariantId])
+}
+
+/// Promociones con reglas en JSON, evaluadas por el motor de precios
+/// compartido (libs/shared/domain). branchIds vacío = todas las sucursales.
+model Promotion {
+  id         String        @id @default(uuid(7)) @db.Uuid
+  name       String
+  kind       PromotionKind
+  rules      Json
+  priority   Int           @default(0)
+  validFrom  DateTime?
+  validTo    DateTime?
+  daysOfWeek Int[] // 0 = domingo
+  branchIds  String[]
+  active     Boolean       @default(true)
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+  deletedAt  DateTime?
+}
+
+// =============================================================================
+//  IMPUESTOS (como datos con vigencia, no como código)
+// =============================================================================
+
+model Tax {
+  id            String        @id @default(uuid(7)) @db.Uuid
+  code          String        @unique // IVA, INC, IBUA, ICUI, RTEFTE...
+  name          String
+  kind          TaxKind
+  dianTaxCode   String // identificador del tributo en el anexo técnico
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  deletedAt     DateTime?
+  rates         TaxRate[]
+  products      ProductTax[]
+  saleLineTaxes SaleLineTax[]
+}
+
+/// Varias tarifas por impuesto (IVA 19 %, 5 %, 0 %) y cambios por año.
+model TaxRate {
+  id            String         @id @default(uuid(7)) @db.Uuid
+  taxId         String         @db.Uuid
+  tax           Tax            @relation(fields: [taxId], references: [id])
+  name          String // "IVA 19 %", "INC 8 %"
+  calculation   TaxCalculation
+  rate          Decimal?       @db.Decimal(9, 4) // 19.0000 para PERCENT
+  amountPerUnit Decimal?       @db.Decimal(18, 4) // para PER_UNIT
+  unitBasis     String? // "100ml", "g"
+  validFrom     DateTime
+  validTo       DateTime?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  deletedAt     DateTime?
+  products      ProductTax[]
+}
+
+/// El producto apunta a una tarifa concreta; el motor elige la vigente
+/// por fecha cuando una tarifa tiene sucesora.
+model ProductTax {
+  productId String  @db.Uuid
+  product   Product @relation(fields: [productId], references: [id])
+  taxId     String  @db.Uuid
+  tax       Tax     @relation(fields: [taxId], references: [id])
+  rateId    String  @db.Uuid
+  rate      TaxRate @relation(fields: [rateId], references: [id])
+
+  @@id([productId, taxId])
+}
+
+// =============================================================================
+//  INVENTARIO (stock = suma de movimientos)
+// =============================================================================
+
+model Lot {
+  id                String              @id @default(uuid(7)) @db.Uuid
+  variantId         String              @db.Uuid
+  variant           ProductVariant      @relation(fields: [variantId], references: [id])
+  code              String
+  expiresAt         DateTime?
+  manufacturedAt    DateTime?
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+  balances          StockBalance[]
+  movements         InventoryMovement[]
+  goodsReceiptLines GoodsReceiptLine[]
+  transferLines     StockTransferLine[]
+  saleLines         SaleLine[]
+
+  @@unique([variantId, code])
+  @@index([expiresAt])
+}
+
+/// Kardex. Inmutable: una corrección es un movimiento nuevo.
+/// `quantity` con signo: positivo entra, negativo sale.
+model InventoryMovement {
+  id          String          @id @db.Uuid // generado en el dispositivo o el servidor
+  warehouseId String          @db.Uuid
+  warehouse   Warehouse       @relation(fields: [warehouseId], references: [id])
+  variantId   String          @db.Uuid
+  variant     ProductVariant  @relation(fields: [variantId], references: [id])
+  lotId       String?         @db.Uuid
+  lot         Lot?            @relation(fields: [lotId], references: [id])
+  type        MovementType
+  quantity    Decimal         @db.Decimal(18, 4)
+  unitCost    Decimal         @db.Decimal(18, 4)
+  totalCost   Decimal         @db.Decimal(18, 2)
+  sourceType  MovementSource?
+  sourceId    String?         @db.Uuid
+  reason      String?
+  terminalId  String?         @db.Uuid
+  userId      String?         @db.Uuid
+  occurredAt  DateTime // hora del dispositivo
+  receivedAt  DateTime        @default(now()) // hora de llegada al servidor
+
+  @@index([warehouseId, variantId, occurredAt])
+  @@index([sourceType, sourceId])
+}
+
+/// Saldo materializado, lo actualiza el servidor al aplicar movimientos.
+/// NOTA: lotId es nullable; en la migración SQL agregar
+/// `UNIQUE NULLS NOT DISTINCT (warehouseId, variantId, lotId)` (PostgreSQL 15+),
+/// porque Prisma no expresa NULLS NOT DISTINCT.
+model StockBalance {
+  id             String         @id @default(uuid(7)) @db.Uuid
+  warehouseId    String         @db.Uuid
+  warehouse      Warehouse      @relation(fields: [warehouseId], references: [id])
+  variantId      String         @db.Uuid
+  variant        ProductVariant @relation(fields: [variantId], references: [id])
+  lotId          String?        @db.Uuid
+  lot            Lot?           @relation(fields: [lotId], references: [id])
+  quantity       Decimal        @db.Decimal(18, 4)
+  averageCost    Decimal        @db.Decimal(18, 4)
+  lastMovementAt DateTime?
+  updatedAt      DateTime       @updatedAt
+
+  @@unique([warehouseId, variantId, lotId])
+}
+
+model StockPolicy {
+  id          String         @id @default(uuid(7)) @db.Uuid
+  warehouseId String         @db.Uuid
+  warehouse   Warehouse      @relation(fields: [warehouseId], references: [id])
+  variantId   String         @db.Uuid
+  variant     ProductVariant @relation(fields: [variantId], references: [id])
+  minQuantity Decimal        @db.Decimal(18, 4)
+  maxQuantity Decimal?       @db.Decimal(18, 4)
+  updatedAt   DateTime       @updatedAt
+
+  @@unique([warehouseId, variantId])
+}
+
+model Supplier {
+  id             String          @id @default(uuid(7)) @db.Uuid
+  docType        DocType
+  docNumber      String
+  dv             String?
+  name           String
+  contactName    String?
+  email          String?
+  phone          String?
+  address        String?
+  cityCode       String?
+  paymentTermDays Int            @default(0)
+  active         Boolean         @default(true)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  deletedAt      DateTime?
+  purchaseOrders PurchaseOrder[]
+  goodsReceipts  GoodsReceipt[]
+
+  @@unique([docType, docNumber])
+}
+
+model PurchaseOrder {
+  id          String              @id @default(uuid(7)) @db.Uuid
+  number      Int                 @unique @default(autoincrement())
+  supplierId  String              @db.Uuid
+  supplier    Supplier            @relation(fields: [supplierId], references: [id])
+  warehouseId String              @db.Uuid
+  warehouse   Warehouse           @relation(fields: [warehouseId], references: [id])
+  status      PurchaseOrderStatus @default(DRAFT)
+  expectedAt  DateTime?
+  notes       String?
+  createdBy   String              @db.Uuid
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+  lines       PurchaseOrderLine[]
+  receipts    GoodsReceipt[]
+}
+
+model PurchaseOrderLine {
+  id         String         @id @default(uuid(7)) @db.Uuid
+  orderId    String         @db.Uuid
+  order      PurchaseOrder  @relation(fields: [orderId], references: [id])
+  variantId  String         @db.Uuid
+  variant    ProductVariant @relation(fields: [variantId], references: [id])
+  quantity   Decimal        @db.Decimal(18, 4)
+  unitCost   Decimal        @db.Decimal(18, 4)
+  taxPercent Decimal        @default(0) @db.Decimal(9, 4)
+}
+
+/// Entrada por compra. En el MVP puede existir sin orden de compra.
+model GoodsReceipt {
+  id                    String             @id @default(uuid(7)) @db.Uuid
+  warehouseId           String             @db.Uuid
+  warehouse             Warehouse          @relation(fields: [warehouseId], references: [id])
+  supplierId            String?            @db.Uuid
+  supplier              Supplier?          @relation(fields: [supplierId], references: [id])
+  purchaseOrderId       String?            @db.Uuid
+  purchaseOrder         PurchaseOrder?     @relation(fields: [purchaseOrderId], references: [id])
+  supplierInvoiceNumber String?
+  receivedAt            DateTime
+  userId                String             @db.Uuid
+  notes                 String?
+  createdAt             DateTime           @default(now())
+  lines                 GoodsReceiptLine[]
+}
+
+model GoodsReceiptLine {
+  id        String         @id @default(uuid(7)) @db.Uuid
+  receiptId String         @db.Uuid
+  receipt   GoodsReceipt   @relation(fields: [receiptId], references: [id])
+  variantId String         @db.Uuid
+  variant   ProductVariant @relation(fields: [variantId], references: [id])
+  lotId     String?        @db.Uuid
+  lot       Lot?           @relation(fields: [lotId], references: [id])
+  quantity  Decimal        @db.Decimal(18, 4)
+  unitCost  Decimal        @db.Decimal(18, 4)
+}
+
+model StockTransfer {
+  id              String              @id @default(uuid(7)) @db.Uuid
+  fromWarehouseId String              @db.Uuid
+  fromWarehouse   Warehouse           @relation("TransferFrom", fields: [fromWarehouseId], references: [id])
+  toWarehouseId   String              @db.Uuid
+  toWarehouse     Warehouse           @relation("TransferTo", fields: [toWarehouseId], references: [id])
+  status          TransferStatus      @default(DRAFT)
+  sentAt          DateTime?
+  receivedAt      DateTime?
+  createdBy       String              @db.Uuid
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+  lines           StockTransferLine[]
+}
+
+model StockTransferLine {
+  id               String         @id @default(uuid(7)) @db.Uuid
+  transferId       String         @db.Uuid
+  transfer         StockTransfer  @relation(fields: [transferId], references: [id])
+  variantId        String         @db.Uuid
+  variant          ProductVariant @relation(fields: [variantId], references: [id])
+  lotId            String?        @db.Uuid
+  lot              Lot?           @relation(fields: [lotId], references: [id])
+  quantity         Decimal        @db.Decimal(18, 4)
+  receivedQuantity Decimal?       @db.Decimal(18, 4)
+}
+
+// =============================================================================
+//  CLIENTES, CRÉDITO (FIADOS), FIDELIZACIÓN Y TARJETAS DE REGALO
+// =============================================================================
+
+model Customer {
+  id                     String            @id @db.Uuid // puede nacer en la caja
+  docType                DocType
+  docNumber              String
+  dv                     String?
+  name                   String
+  tradeName              String?
+  email                  String?
+  phone                  String?
+  address                String?
+  cityCode               String?
+  fiscalResponsibilities String[]
+  isFinalConsumer        Boolean           @default(false) // consumidor final genérico
+  createdAt              DateTime          @default(now())
+  updatedAt              DateTime          @updatedAt
+  deletedAt              DateTime?
+  creditAccount          CustomerAccount?
+  loyaltyAccount         LoyaltyAccount?
+  giftCards              GiftCard[]
+  sales                  Sale[]
+  restaurantOrders       RestaurantOrder[]
+
+  @@unique([docType, docNumber])
+}
+
+model CustomerAccount {
+  id          String           @id @default(uuid(7)) @db.Uuid
+  customerId  String           @unique @db.Uuid
+  customer    Customer         @relation(fields: [customerId], references: [id])
+  creditLimit Decimal          @default(0) @db.Decimal(18, 2)
+  balance     Decimal          @default(0) @db.Decimal(18, 2) // materializado desde movements
+  active      Boolean          @default(true)
+  updatedAt   DateTime         @updatedAt
+  movements   AccountMovement[]
+}
+
+model AccountMovement {
+  id         String              @id @db.Uuid
+  accountId  String              @db.Uuid
+  account    CustomerAccount     @relation(fields: [accountId], references: [id])
+  type       AccountMovementType
+  amount     Decimal             @db.Decimal(18, 2) // con signo
+  saleId     String?             @db.Uuid
+  notes      String?
+  userId     String              @db.Uuid
+  occurredAt DateTime
+  receivedAt DateTime            @default(now())
+}
+
+model LoyaltyAccount {
+  id         String            @id @default(uuid(7)) @db.Uuid
+  customerId String            @unique @db.Uuid
+  customer   Customer          @relation(fields: [customerId], references: [id])
+  points     Decimal           @default(0) @db.Decimal(18, 2)
+  updatedAt  DateTime          @updatedAt
+  movements  LoyaltyMovement[]
+}
+
+model LoyaltyMovement {
+  id         String         @id @db.Uuid
+  accountId  String         @db.Uuid
+  account    LoyaltyAccount @relation(fields: [accountId], references: [id])
+  points     Decimal        @db.Decimal(18, 2) // con signo
+  saleId     String?        @db.Uuid
+  reason     String?
+  occurredAt DateTime
+}
+
+model GiftCard {
+  id             String             @id @default(uuid(7)) @db.Uuid
+  code           String             @unique
+  customerId     String?            @db.Uuid
+  customer       Customer?          @relation(fields: [customerId], references: [id])
+  initialBalance Decimal            @db.Decimal(18, 2)
+  balance        Decimal            @db.Decimal(18, 2)
+  status         GiftCardStatus     @default(ACTIVE)
+  expiresAt      DateTime?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  movements      GiftCardMovement[]
+  payments       SalePayment[]
+}
+
+model GiftCardMovement {
+  id         String   @id @db.Uuid
+  giftCardId String   @db.Uuid
+  giftCard   GiftCard @relation(fields: [giftCardId], references: [id])
+  amount     Decimal  @db.Decimal(18, 2) // con signo
+  saleId     String?  @db.Uuid
+  occurredAt DateTime
+}
+
+// =============================================================================
+//  CAJA Y TURNOS
+// =============================================================================
+
+model PaymentMethod {
+  id                   String           @id @default(uuid(7)) @db.Uuid
+  code                 String           @unique
+  name                 String // "Efectivo", "Nequi", "Tarjeta débito"
+  type                 PaymentType
+  dianPaymentMeansCode String? // medio de pago del anexo técnico
+  requiresReference    Boolean          @default(false) // número de aprobación o comprobante
+  opensCashDrawer      Boolean          @default(false)
+  allowsChange         Boolean          @default(false) // solo efectivo
+  sortOrder            Int              @default(0)
+  active               Boolean          @default(true)
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+  deletedAt            DateTime?
+  payments             SalePayment[]
+  shiftCounts          CashShiftCount[]
+}
+
+model CashShift {
+  id             String           @id @db.Uuid
+  terminalId     String           @db.Uuid
+  terminal       Terminal         @relation(fields: [terminalId], references: [id])
+  status         ShiftStatus      @default(OPEN)
+  openedBy       String           @db.Uuid
+  openedAt       DateTime
+  openingCash    Decimal          @db.Decimal(18, 2)
+  closedBy       String?          @db.Uuid
+  closedAt       DateTime?
+  notes          String?
+  receivedAt     DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  counts         CashShiftCount[]
+  cashMovements  CashMovement[]
+  sales          Sale[]
+
+  @@index([terminalId, openedAt])
+}
+
+/// Arqueo por medio de pago al cerrar el turno.
+model CashShiftCount {
+  id              String        @id @db.Uuid
+  shiftId         String        @db.Uuid
+  shift           CashShift     @relation(fields: [shiftId], references: [id])
+  paymentMethodId String        @db.Uuid
+  paymentMethod   PaymentMethod @relation(fields: [paymentMethodId], references: [id])
+  expected        Decimal       @db.Decimal(18, 2)
+  counted         Decimal       @db.Decimal(18, 2)
+  difference      Decimal       @db.Decimal(18, 2)
+  denominations   Json? // { "50000": 3, "20000": 5, ... } para efectivo
+
+  @@unique([shiftId, paymentMethodId])
+}
+
+model CashMovement {
+  id           String           @id @db.Uuid
+  shiftId      String           @db.Uuid
+  shift        CashShift        @relation(fields: [shiftId], references: [id])
+  type         CashMovementType
+  amount       Decimal          @db.Decimal(18, 2)
+  reason       String
+  userId       String           @db.Uuid
+  authorizedBy String?          @db.Uuid
+  occurredAt   DateTime
+  receivedAt   DateTime         @default(now())
+}
+
+// =============================================================================
+//  VENTAS (inmutables; nacen en la caja)
+// =============================================================================
+
+model Sale {
+  id                 String           @id @db.Uuid
+  kind               SaleKind         @default(SALE)
+  status             SaleStatus       @default(COMPLETED)
+  channel            SaleChannel
+  branchId           String           @db.Uuid
+  branch             Branch           @relation(fields: [branchId], references: [id])
+  terminalId         String           @db.Uuid
+  terminal           Terminal         @relation(fields: [terminalId], references: [id])
+  shiftId            String?          @db.Uuid
+  shift              CashShift?       @relation(fields: [shiftId], references: [id])
+  customerId         String?          @db.Uuid
+  customer           Customer?        @relation(fields: [customerId], references: [id])
+  restaurantOrderId  String?          @db.Uuid // una cuenta puede dividirse en varias ventas
+  restaurantOrder    RestaurantOrder? @relation(fields: [restaurantOrderId], references: [id])
+  originalSaleId     String?          @db.Uuid // para devoluciones
+  originalSale       Sale?            @relation("SaleReturns", fields: [originalSaleId], references: [id])
+  returns            Sale[]           @relation("SaleReturns")
+  cashierId          String           @db.Uuid
+  sellerId           String?          @db.Uuid
+  subtotal           Decimal          @db.Decimal(18, 2)
+  discountTotal      Decimal          @default(0) @db.Decimal(18, 2)
+  taxTotal           Decimal          @db.Decimal(18, 2)
+  tipTotal           Decimal          @default(0) @db.Decimal(18, 2)
+  roundingAdjustment Decimal          @default(0) @db.Decimal(18, 2)
+  total              Decimal          @db.Decimal(18, 2)
+  notes              String?
+  voidedAt           DateTime?
+  voidedBy           String?          @db.Uuid
+  voidReason         String?
+  localSeq           BigInt // secuencia local del dispositivo
+  occurredAt         DateTime
+  receivedAt         DateTime         @default(now())
+  lines              SaleLine[]
+  payments           SalePayment[]
+  fiscalDocuments    FiscalDocument[]
+
+  @@unique([terminalId, localSeq])
+  @@index([branchId, occurredAt])
+  @@index([shiftId])
+}
+
+model SaleLine {
+  id                   String             @id @db.Uuid
+  saleId               String             @db.Uuid
+  sale                 Sale               @relation(fields: [saleId], references: [id])
+  lineNumber           Int
+  variantId            String             @db.Uuid
+  variant              ProductVariant     @relation(fields: [variantId], references: [id])
+  lotId                String?            @db.Uuid
+  lot                  Lot?               @relation(fields: [lotId], references: [id])
+  orderItemId          String?            @db.Uuid // ítem de la comanda (restaurante)
+  orderItem            OrderItem?         @relation(fields: [orderItemId], references: [id])
+  parentLineId         String?            @db.Uuid // componente de un combo mostrado en el tiquete
+  parentLine           SaleLine?          @relation("LineBundle", fields: [parentLineId], references: [id])
+  childLines           SaleLine[]         @relation("LineBundle")
+  description          String // copia del nombre al momento de la venta
+  quantity             Decimal            @db.Decimal(18, 4)
+  unitPrice            Decimal            @db.Decimal(18, 2)
+  discountAmount       Decimal            @default(0) @db.Decimal(18, 2)
+  discountReason       String?
+  discountAuthorizedBy String?            @db.Uuid
+  promotionId          String?            @db.Uuid
+  subtotal             Decimal            @db.Decimal(18, 2)
+  taxTotal             Decimal            @db.Decimal(18, 2)
+  total                Decimal            @db.Decimal(18, 2)
+  unitCost             Decimal?           @db.Decimal(18, 4) // para rentabilidad
+  sellerId             String?            @db.Uuid
+  taxes                SaleLineTax[]
+  modifiers            SaleLineModifier[]
+
+  @@unique([saleId, lineNumber])
+  @@index([variantId])
+}
+
+/// Copia de la tarifa aplicada: el reporte no depende de cambios futuros.
+model SaleLineTax {
+  id            String   @id @db.Uuid
+  lineId        String   @db.Uuid
+  line          SaleLine @relation(fields: [lineId], references: [id])
+  taxId         String   @db.Uuid
+  tax           Tax      @relation(fields: [taxId], references: [id])
+  rate          Decimal? @db.Decimal(9, 4)
+  amountPerUnit Decimal? @db.Decimal(18, 4)
+  base          Decimal  @db.Decimal(18, 2)
+  amount        Decimal  @db.Decimal(18, 2)
+}
+
+model SaleLineModifier {
+  id         String    @id @db.Uuid
+  lineId     String    @db.Uuid
+  line       SaleLine  @relation(fields: [lineId], references: [id])
+  modifierId String?   @db.Uuid // nulo = nota libre
+  modifier   Modifier? @relation(fields: [modifierId], references: [id])
+  name       String
+  priceDelta Decimal   @default(0) @db.Decimal(18, 2)
+  quantity   Decimal   @default(1) @db.Decimal(18, 4)
+}
+
+model SalePayment {
+  id              String        @id @db.Uuid
+  saleId          String        @db.Uuid
+  sale            Sale          @relation(fields: [saleId], references: [id])
+  paymentMethodId String        @db.Uuid
+  paymentMethod   PaymentMethod @relation(fields: [paymentMethodId], references: [id])
+  amount          Decimal       @db.Decimal(18, 2) // aplicado a la venta
+  tendered        Decimal?      @db.Decimal(18, 2) // efectivo recibido
+  change          Decimal?      @db.Decimal(18, 2)
+  tipAmount       Decimal       @default(0) @db.Decimal(18, 2)
+  reference       String? // aprobación del datáfono, comprobante de transferencia
+  giftCardId      String?       @db.Uuid
+  giftCard        GiftCard?     @relation(fields: [giftCardId], references: [id])
+}
+
+// =============================================================================
+//  FISCAL (DIAN vía proveedor tecnológico)
+// =============================================================================
+
+/// Rango autorizado por la DIAN. Un prefijo por terminal para no coordinar
+/// consecutivos offline.
+model NumberingRange {
+  id               String           @id @default(uuid(7)) @db.Uuid
+  terminalId       String?          @db.Uuid
+  terminal         Terminal?        @relation(fields: [terminalId], references: [id])
+  documentType     FiscalDocType
+  prefix           String
+  resolutionNumber String
+  resolutionDate   DateTime
+  rangeFrom        Int
+  rangeTo          Int
+  nextNumber       Int // la caja consume; el servidor vigila el 20 % restante
+  validFrom        DateTime
+  validTo          DateTime
+  technicalKey     String? // si el anexo técnico lo exige para el código único
+  active           Boolean          @default(true)
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  documents        FiscalDocument[]
+
+  @@unique([documentType, prefix, rangeFrom])
+}
+
+model FiscalDocument {
+  id                   String           @id @db.Uuid
+  type                 FiscalDocType
+  status               FiscalStatus     @default(PENDING)
+  saleId               String?          @db.Uuid
+  sale                 Sale?            @relation(fields: [saleId], references: [id])
+  numberingRangeId     String?          @db.Uuid
+  numberingRange       NumberingRange?  @relation(fields: [numberingRangeId], references: [id])
+  referencedDocumentId String?          @db.Uuid // notas: documento que corrigen
+  referencedDocument   FiscalDocument?  @relation("FiscalReference", fields: [referencedDocumentId], references: [id])
+  referencedBy         FiscalDocument[] @relation("FiscalReference")
+  prefix               String
+  number               Int
+  issuedAt             DateTime
+  uniqueCode           String           @unique // CUDE o CUFE calculado en la caja
+  qrData               String
+  isContingency        Boolean          @default(false)
+  incidentId           String?          @db.Uuid
+  incident             FiscalIncident?  @relation(fields: [incidentId], references: [id])
+  transmitDeadline     DateTime? // 48 h desde que se superó el inconveniente
+  provider             String? // proveedor tecnológico usado
+  providerDocumentId   String?
+  xmlStorageKey        String?
+  pdfStorageKey        String?
+  dianResponse         Json?
+  attempts             Int              @default(0)
+  lastError            String?
+  sentAt               DateTime?
+  acceptedAt           DateTime?
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+
+  @@unique([type, prefix, number])
+  @@index([status, transmitDeadline])
+}
+
+/// Registro de inicio y fin de cada contingencia por terminal.
+model FiscalIncident {
+  id         String           @id @db.Uuid
+  terminalId String           @db.Uuid
+  terminal   Terminal         @relation(fields: [terminalId], references: [id])
+  startedAt  DateTime
+  endedAt    DateTime?
+  reason     String
+  documents  FiscalDocument[]
+}
+
+// =============================================================================
+//  RESTAURANTES: MESAS, COMANDAS, COCINA, DOMICILIOS
+// =============================================================================
+
+model DiningArea {
+  id        String        @id @default(uuid(7)) @db.Uuid
+  branchId  String        @db.Uuid
+  branch    Branch        @relation(fields: [branchId], references: [id])
+  name      String // Salón, Terraza, Barra
+  sortOrder Int           @default(0)
+  active    Boolean       @default(true)
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+  deletedAt DateTime?
+  tables    DiningTable[]
+}
+
+/// Posición y tamaño para el mapa visual de mesas. El estado (libre,
+/// ocupada, cuenta pedida) se deriva de las cuentas abiertas.
+model DiningTable {
+  id          String                 @id @default(uuid(7)) @db.Uuid
+  areaId      String                 @db.Uuid
+  area        DiningArea             @relation(fields: [areaId], references: [id])
+  name        String
+  seats       Int                    @default(4)
+  shape       TableShape             @default(SQUARE)
+  posX        Int
+  posY        Int
+  width       Int                    @default(80)
+  height      Int                    @default(80)
+  rotation    Int                    @default(0)
+  active      Boolean                @default(true)
+  createdAt   DateTime               @default(now())
+  updatedAt   DateTime               @updatedAt
+  deletedAt   DateTime?
+  orderTables RestaurantOrderTable[]
+}
+
+model KitchenStation {
+  id         String           @id @default(uuid(7)) @db.Uuid
+  branchId   String           @db.Uuid
+  branch     Branch           @relation(fields: [branchId], references: [id])
+  name       String
+  kind       StationKind
+  printerId  String?          @db.Uuid
+  printer    Printer?         @relation(fields: [printerId], references: [id])
+  active     Boolean          @default(true)
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+  deletedAt  DateTime?
+  categories Category[]
+  products   Product[]
+  terminals  Terminal[] // pantallas de cocina (KDS)
+  orderItems OrderItem[]
+  tickets    KitchenTicket[]
+}
+
+/// Cuenta abierta (mesa, para llevar o domicilio). Al cobrar se generan una
+/// o varias ventas (división de cuenta) que apuntan a esta orden.
+model RestaurantOrder {
+  id          String                 @id @db.Uuid
+  branchId    String                 @db.Uuid
+  branch      Branch                 @relation(fields: [branchId], references: [id])
+  type        OrderType
+  status      OrderStatus            @default(OPEN)
+  dailyNumber Int // número visible para cocina y cliente
+  waiterId    String?                @db.Uuid
+  guests      Int?
+  customerId  String?                @db.Uuid
+  customer    Customer?              @relation(fields: [customerId], references: [id])
+  terminalId  String                 @db.Uuid // dónde se abrió
+  notes       String?
+  openedAt    DateTime
+  closedAt    DateTime?
+  updatedAt   DateTime               @updatedAt
+  tables      RestaurantOrderTable[] // varias mesas = mesas unidas
+  items       OrderItem[]
+  tickets     KitchenTicket[]
+  delivery    DeliveryInfo?
+  sales       Sale[]
+
+  @@index([branchId, status])
+}
+
+model RestaurantOrderTable {
+  orderId String          @db.Uuid
+  order   RestaurantOrder @relation(fields: [orderId], references: [id])
+  tableId String          @db.Uuid
+  table   DiningTable     @relation(fields: [tableId], references: [id])
+
+  @@id([orderId, tableId])
+}
+
+model OrderItem {
+  id          String              @id @db.Uuid
+  orderId     String              @db.Uuid
+  order       RestaurantOrder     @relation(fields: [orderId], references: [id])
+  variantId   String              @db.Uuid
+  variant     ProductVariant      @relation(fields: [variantId], references: [id])
+  stationId   String?             @db.Uuid // resuelta al enviar: producto > categoría
+  station     KitchenStation?     @relation(fields: [stationId], references: [id])
+  quantity    Decimal             @db.Decimal(18, 4)
+  unitPrice   Decimal             @db.Decimal(18, 2)
+  notes       String? // texto libre: "bien cocido", "para compartir"
+  course      CourseType?
+  seat        Int? // puesto en la mesa, para dividir por persona
+  status      OrderItemStatus     @default(PENDING)
+  addedBy     String              @db.Uuid
+  addedAt     DateTime
+  sentAt      DateTime?
+  readyAt     DateTime?
+  servedAt    DateTime?
+  voidedBy    String?             @db.Uuid
+  voidReason  String?
+  updatedAt   DateTime            @updatedAt
+  modifiers   OrderItemModifier[]
+  ticketItems KitchenTicketItem[]
+  saleLines   SaleLine[] // un ítem puede repartirse entre varias ventas
+
+  @@index([orderId])
+  @@index([stationId, status])
+}
+
+model OrderItemModifier {
+  id          String    @id @db.Uuid
+  orderItemId String    @db.Uuid
+  orderItem   OrderItem @relation(fields: [orderItemId], references: [id])
+  modifierId  String?   @db.Uuid
+  modifier    Modifier? @relation(fields: [modifierId], references: [id])
+  name        String
+  priceDelta  Decimal   @default(0) @db.Decimal(18, 2)
+  quantity    Decimal   @default(1) @db.Decimal(18, 4)
+}
+
+/// Comanda enviada a una estación (impresa o mostrada en el KDS).
+model KitchenTicket {
+  id        String              @id @db.Uuid
+  orderId   String              @db.Uuid
+  order     RestaurantOrder     @relation(fields: [orderId], references: [id])
+  stationId String              @db.Uuid
+  station   KitchenStation      @relation(fields: [stationId], references: [id])
+  number    Int
+  status    TicketStatus        @default(SENT)
+  sentAt    DateTime
+  printedAt DateTime?
+  readyAt   DateTime?
+  items     KitchenTicketItem[]
+}
+
+model KitchenTicketItem {
+  ticketId    String        @db.Uuid
+  ticket      KitchenTicket @relation(fields: [ticketId], references: [id])
+  orderItemId String        @db.Uuid
+  orderItem   OrderItem     @relation(fields: [orderItemId], references: [id])
+  quantity    Decimal       @db.Decimal(18, 4)
+
+  @@id([ticketId, orderItemId])
+}
+
+model DeliveryInfo {
+  id            String          @id @db.Uuid
+  orderId       String          @unique @db.Uuid
+  order         RestaurantOrder @relation(fields: [orderId], references: [id])
+  channel       DeliveryChannel
+  status        DeliveryStatus  @default(PENDING)
+  recipientName String
+  phone         String
+  address       String
+  addressNotes  String?
+  courierId     String?         @db.Uuid
+  deliveryFee   Decimal         @default(0) @db.Decimal(18, 2)
+  externalRef   String? // id del pedido en la plataforma externa
+  dispatchedAt  DateTime?
+  deliveredAt   DateTime?
+  updatedAt     DateTime        @updatedAt
+}
+
+// =============================================================================
+//  SINCRONIZACIÓN Y AUDITORÍA
+// =============================================================================
+
+/// Bitácora de cambios de datos maestros. Las cajas hacen pull por versión.
+/// branchId nulo = cambio global (catálogo, impuestos).
+model ChangeLog {
+  version   BigInt   @id @default(autoincrement())
+  entity    String // nombre del modelo
+  entityId  String
+  op        ChangeOp
+  branchId  String?  @db.Uuid
+  changedAt DateTime @default(now())
+
+  @@index([branchId, version])
+}
+
+/// Idempotencia del push: cada evento de la outbox se aplica una sola vez.
+model ProcessedEvent {
+  eventId    String      @id @db.Uuid
+  terminalId String      @db.Uuid
+  localSeq   BigInt
+  eventType  String
+  status     EventStatus
+  error      String?
+  receivedAt DateTime    @default(now())
+
+  @@unique([terminalId, localSeq])
+}
+
+model DeviceSyncState {
+  terminalId        String   @id @db.Uuid
+  terminal          Terminal @relation(fields: [terminalId], references: [id])
+  lastPulledVersion BigInt   @default(0)
+  lastPushedSeq     BigInt   @default(0)
+  lastSyncAt        DateTime?
+  appVersion        String?
+  protocolVersion   Int      @default(1)
+  clockSkewMs       Int? // diferencia del reloj del dispositivo con el servidor
+  updatedAt         DateTime @updatedAt
+}
+
+/// Acciones sensibles: anulaciones, descuentos, apertura de cajón sin venta,
+/// cambios de precio, overrides con PIN de supervisor.
+model AuditLog {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  occurredAt   DateTime
+  userId       String   @db.Uuid
+  authorizedBy String?  @db.Uuid
+  terminalId   String?  @db.Uuid
+  action       String
+  entity       String
+  entityId     String?
+  data         Json?
+  receivedAt   DateTime @default(now())
+
+  @@index([entity, entityId])
+  @@index([occurredAt])
+}

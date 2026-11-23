@@ -48,3 +48,11 @@ Thumbs.db
 .nx/polygraph
 .nx/self-healing
 .nx/migrate-runs
+.angular
+
+__screenshots__/
+
+# Clientes Prisma generados (se regeneran con prisma generate)
+libs/backend/tenancy/**/generated/
+vitest.config.*.timestamp*
+.vitest

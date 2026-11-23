@@ -1,0 +1,235 @@
+// =============================================================================
+//  POS Especializado — Plano de control (base central única)
+//  Sabe dónde vive cada cliente, quién puede entrar y qué dispositivos están
+//  registrados. NO guarda ventas ni datos de negocio de los clientes.
+// =============================================================================
+
+generator client {
+  provider = "prisma-client"
+  output   = "../../src/generated/control-plane"
+}
+
+// En Prisma 7 la URL va en prisma.config.ts; en Prisma 6 agregar:
+// url = env("CONTROL_PLANE_DATABASE_URL")
+datasource db {
+  provider = "postgresql"
+}
+
+enum TenantStatus {
+  PROVISIONING // creando proyecto Neon y aplicando migraciones
+  ACTIVE
+  SUSPENDED // falta de pago: las cajas siguen vendiendo offline, sync bloqueado con aviso
+  CANCELLED
+}
+
+enum BusinessType {
+  MINIMARKET
+  PHARMACY
+  RETAIL
+  FASHION
+  RESTAURANT
+  BAR
+  CAFE
+  MIXED
+}
+
+enum MigrationState {
+  PENDING
+  RUNNING
+  SUCCEEDED
+  FAILED
+  SKIPPED
+}
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELLED
+}
+
+enum FiscalEnvironment {
+  TEST // ambiente de habilitación
+  PRODUCTION
+}
+
+enum FiscalAccountStatus {
+  PENDING_SETUP
+  TESTING // set de pruebas en curso
+  ENABLED
+  DISABLED
+}
+
+model Plan {
+  id            String         @id @default(uuid(7)) @db.Uuid
+  code          String         @unique
+  name          String
+  priceCop      Decimal        @db.Decimal(18, 2)
+  /// { "branches": 1, "terminals": 3, "users": 10, "modules": ["RETAIL"] }
+  limits        Json
+  active        Boolean        @default(true)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  subscriptions Subscription[]
+}
+
+model Tenant {
+  id             String               @id @default(uuid(7)) @db.Uuid
+  slug           String               @unique
+  legalName      String
+  nit            String               @unique
+  nitDv          String
+  businessType   BusinessType
+  status         TenantStatus         @default(PROVISIONING)
+  contactEmail   String
+  contactPhone   String?
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+  database       TenantDatabase?
+  subscription   Subscription?
+  memberships    TenantMembership[]
+  devices        DeviceRegistration[]
+  fiscalAccounts FiscalProviderAccount[]
+  migrationRuns  MigrationRunTenant[]
+}
+
+/// Un proyecto Neon por tenant. Las cadenas de conexión van cifradas
+/// (cifrado de sobre con una clave del KMS); nunca en texto plano.
+model TenantDatabase {
+  id                     String    @id @default(uuid(7)) @db.Uuid
+  tenantId               String    @unique @db.Uuid
+  tenant                 Tenant    @relation(fields: [tenantId], references: [id])
+  neonProjectId          String    @unique
+  neonBranchId           String?
+  region                 String
+  pooledUrlEncrypted     String // para la app (PgBouncer de Neon)
+  directUrlEncrypted     String // para migraciones
+  schemaVersion          String? // última migración aplicada
+  minComputeUnits        Decimal?  @db.Decimal(6, 2)
+  maxComputeUnits        Decimal?  @db.Decimal(6, 2)
+  scaleToZero            Boolean   @default(true)
+  lastMigratedAt         DateTime?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+}
+
+model Subscription {
+  id               String             @id @default(uuid(7)) @db.Uuid
+  tenantId         String             @unique @db.Uuid
+  tenant           Tenant             @relation(fields: [tenantId], references: [id])
+  planId           String             @db.Uuid
+  plan             Plan               @relation(fields: [planId], references: [id])
+  status           SubscriptionStatus @default(TRIALING)
+  trialEndsAt      DateTime?
+  currentPeriodEnd DateTime?
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+}
+
+/// Identidad global: una persona puede trabajar en varios comercios.
+model PlatformUser {
+  id            String             @id @default(uuid(7)) @db.Uuid
+  email         String             @unique
+  passwordHash  String
+  name          String
+  mfaSecret     String? // cifrado
+  emailVerified Boolean            @default(false)
+  isStaff       Boolean            @default(false) // soporte interno
+  lastLoginAt   DateTime?
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+  memberships   TenantMembership[]
+  refreshTokens RefreshToken[]
+}
+
+/// Vincula la identidad global con el User de la base del tenant.
+/// Los roles y permisos CASL viven en la base del tenant.
+model TenantMembership {
+  id           String       @id @default(uuid(7)) @db.Uuid
+  userId       String       @db.Uuid
+  user         PlatformUser @relation(fields: [userId], references: [id])
+  tenantId     String       @db.Uuid
+  tenant       Tenant       @relation(fields: [tenantId], references: [id])
+  tenantUserId String       @db.Uuid // User.id en la base del tenant
+  isOwner      Boolean      @default(false)
+  active       Boolean      @default(true)
+  createdAt    DateTime     @default(now())
+
+  @@unique([userId, tenantId])
+}
+
+model RefreshToken {
+  id         String       @id @default(uuid(7)) @db.Uuid
+  userId     String       @db.Uuid
+  user       PlatformUser @relation(fields: [userId], references: [id])
+  tokenHash  String       @unique
+  deviceId   String?      @db.Uuid
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  createdAt  DateTime     @default(now())
+}
+
+/// Caja, tableta o KDS registrado. El id es el mismo Terminal.id de la base
+/// del tenant. El token del dispositivo va en el JWT como deviceId.
+model DeviceRegistration {
+  id              String    @id @db.Uuid
+  tenantId        String    @db.Uuid
+  tenant          Tenant    @relation(fields: [tenantId], references: [id])
+  name            String
+  platform        String // windows, android, ios
+  credentialHash  String // secreto de dispositivo (o huella de su clave pública)
+  appVersion      String?
+  protocolVersion Int?
+  registeredBy    String    @db.Uuid
+  registeredAt    DateTime  @default(now())
+  lastSeenAt      DateTime?
+  revokedAt       DateTime?
+
+  @@index([tenantId])
+}
+
+/// Cuenta del comercio en el proveedor tecnológico de facturación.
+/// Las credenciales se guardan como referencia a un secreto del KMS.
+model FiscalProviderAccount {
+  id                String              @id @default(uuid(7)) @db.Uuid
+  tenantId          String              @db.Uuid
+  tenant            Tenant              @relation(fields: [tenantId], references: [id])
+  provider          String // bilidox, habbiles, thefactory...
+  environment       FiscalEnvironment
+  externalCompanyId String?
+  credentialsRef    String // id del secreto en el KMS / secret manager
+  status            FiscalAccountStatus @default(PENDING_SETUP)
+  testSetId         String? // identificador del set de pruebas DIAN
+  enabledAt         DateTime?
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+
+  @@unique([tenantId, provider, environment])
+}
+
+/// Migración de esquema aplicada en oleadas a todas las bases.
+model MigrationRun {
+  id            String               @id @default(uuid(7)) @db.Uuid
+  targetVersion String
+  description   String?
+  startedBy     String
+  startedAt     DateTime             @default(now())
+  finishedAt    DateTime?
+  tenants       MigrationRunTenant[]
+}
+
+model MigrationRunTenant {
+  id         String         @id @default(uuid(7)) @db.Uuid
+  runId      String         @db.Uuid
+  run        MigrationRun   @relation(fields: [runId], references: [id])
+  tenantId   String         @db.Uuid
+  tenant     Tenant         @relation(fields: [tenantId], references: [id])
+  wave       Int // 1 = canario (5 %), 2 = resto
+  state      MigrationState @default(PENDING)
+  startedAt  DateTime?
+  finishedAt DateTime?
+  durationMs Int?
+  error      String?
+
+  @@unique([runId, tenantId])
+}

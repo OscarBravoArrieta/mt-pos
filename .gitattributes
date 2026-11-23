@@ -1,0 +1,17 @@
+# Normaliza finales de línea en el repositorio (LF) y deja que Git decida en la copia local.
+* text=auto
+
+# Scripts que se ejecutan en Linux/CI: siempre LF.
+*.sh text eol=lf
+gradlew text eol=lf
+
+# Scripts de Windows: siempre CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binarios: nunca convertir ni comparar como texto.
+*.pdf binary
+*.png binary
+*.jpg binary
+*.ico binary
+*.jar binary

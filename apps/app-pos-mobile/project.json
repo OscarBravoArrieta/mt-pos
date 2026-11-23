@@ -1,0 +1,25 @@
+{
+  "name": "app-pos-mobile",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "application",
+  "sourceRoot": "apps/app-pos-mobile",
+  "tags": ["scope:pos", "type:app"],
+  "implicitDependencies": ["app-pos"],
+  "targets": {
+    "cap-sync": {
+      "executor": "nx:run-commands",
+      "dependsOn": [{ "projects": ["app-pos"], "target": "build" }],
+      "options": {
+        "command": "cap sync android",
+        "cwd": "apps/app-pos-mobile"
+      }
+    },
+    "cap-open": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "cap open android",
+        "cwd": "apps/app-pos-mobile"
+      }
+    }
+  }
+}

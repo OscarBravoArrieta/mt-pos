@@ -6,7 +6,8 @@
   "sourceRoot": "apps/app-movil/src",
   "tags": [
     "scope:movil",
-    "type:app"
+    "type:app",
+    "platform:angular"
   ],
   "targets": {
     "build": {
@@ -24,10 +25,23 @@
           {
             "glob": "**/*",
             "input": "apps/app-movil/public"
+          },
+          {
+            "glob": "*.{svg,png}",
+            "input": "libs/shared/ui/src/assets/brand",
+            "output": "brand"
+          },
+          {
+            "glob": "*",
+            "input": "libs/shared/ui/src/assets/brand/icons",
+            "output": "."
           }
         ],
         "styles": [
           "apps/app-movil/src/styles.scss"
+        ],
+        "polyfills": [
+          "@angular/localize/init"
         ]
       },
       "configurations": {
@@ -83,6 +97,15 @@
         "staticFilePath": "dist/apps/app-movil/browser",
         "spa": true
       }
+    },
+    "extract-i18n": {
+      "executor": "@angular/build:extract-i18n",
+      "options": {
+        "buildTarget": "app-movil:build"
+      }
     }
+  },
+  "i18n": {
+    "sourceLocale": "es-CO"
   }
 }

@@ -1,0 +1,40 @@
+/*
+ * Tema claro / oscuro de la marca, en CSS plano: funciona con o sin Tailwind
+ * (app-movil usa Ionic sin Tailwind).
+ *
+ * El tema oscuro se activa con la clase `dark` en <html>; la pone
+ * ThemeService (y el script en línea de index.html antes de arrancar Angular).
+ *
+ * Solo usa colores del manual de identidad. El único valor derivado es el
+ * texto secundario oscuro (blanco al 72 %), porque el manual no trae gris claro.
+ *
+ * Contraste (WCAG 2.x, AA exige 4.5:1 para texto normal):
+ *   claro:  on-surface 17.29:1 · on-surface-muted 10.86:1 · on-accent sobre accent 5.85:1
+ *   oscuro: on-surface 17.29:1 · on-surface-muted 9.40:1 · accent como texto 5.85:1
+ */
+:root {
+  color-scheme: light;
+  --mt-surface: #ffffff;
+  --mt-surface-raised: #ffffff;
+  --mt-on-surface: #211915;
+  --mt-on-surface-muted: #3d3d3d;
+  --mt-accent: #42a3b1;
+  --mt-on-accent: #211915;
+  --mt-border: #42a3b1;
+}
+
+:root.dark {
+  color-scheme: dark;
+  --mt-surface: #211915;
+  --mt-surface-raised: #3d3d3d;
+  --mt-on-surface: #ffffff;
+  --mt-on-surface-muted: rgb(255 255 255 / 0.72);
+  --mt-accent: #42a3b1;
+  --mt-on-accent: #211915;
+  --mt-border: #3d3d3d;
+}
+
+body {
+  background-color: var(--mt-surface);
+  color: var(--mt-on-surface);
+}

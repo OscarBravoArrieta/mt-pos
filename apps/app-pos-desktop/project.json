@@ -3,7 +3,7 @@
   "$schema": "../../node_modules/nx/schemas/project-schema.json",
   "sourceRoot": "apps/app-pos-desktop/src",
   "projectType": "application",
-  "tags": ["scope:pos", "type:app"],
+  "tags": ["scope:pos", "type:app", "platform:node"],
   "implicitDependencies": ["app-pos"],
   "targets": {
     "build": {

@@ -20,6 +20,7 @@ Arquitectura completa y el porqué de cada decisión: `docs/arquitectura.md`. L�
 ## Estructura (resumen)
 
 - `libs/shared/*`: dominio puro, contratos, motor de impuestos (`tax`), fiscal Colombia (`fiscal-co`), UI. Se ejecuta en la caja y en el backend: debe dar el mismo resultado en ambos.
+- `libs/shared/ui` (marca, tema claro/oscuro, íconos) y `libs/shared/tailadmin` (TailAdmin adaptado: layout de administración y componentes). Para aplicarlos a una app, usa la skill `aplicar-diseno-marca`.
 - `libs/pos/*`: `sync`, `local-db` (SQLite), `hardware` (`HardwarePort`), `feature-*`.
 - `libs/backend/*`: `tenancy`, `authz`, `feature-*`.
 - Usa tags de Nx y `@nx/enforce-module-boundaries`: `app-public` y `app-movil` no importan `fiscal-co` ni `pos/*`.
@@ -62,6 +63,7 @@ Arquitectura completa y el porqué de cada decisión: `docs/arquitectura.md`. L�
 - Lint: `npx nx affected -t lint`
 - Validar esquemas: `npx prisma validate --schema libs/backend/tenancy/prisma/tenant/schema.prisma` (y `.../control-plane/schema.prisma`)
 - Backend: `npx nx serve app-backend` (http://localhost:3000/api)
+- Panel de administración: `npx nx serve app-admin` (http://localhost:4200; qué revisar en `docs/configuracionInicial.md`)
 - Caja en navegador: `npx nx serve app-pos` · en Electron: `npx nx serve app-pos-desktop`
 - Caja Android: `npx nx run app-pos-mobile:cap-sync` y luego `npx nx run app-pos-mobile:cap-open`
 - Workspace con path aliases en `tsconfig.base.json` (sin workspaces de npm): Angular no admite project references.

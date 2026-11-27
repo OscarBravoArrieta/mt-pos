@@ -6,7 +6,8 @@
   "sourceRoot": "apps/app-pos/src",
   "tags": [
     "scope:pos",
-    "type:app"
+    "type:app",
+    "platform:angular"
   ],
   "targets": {
     "build": {
@@ -23,10 +24,23 @@
           {
             "glob": "**/*",
             "input": "apps/app-pos/public"
+          },
+          {
+            "glob": "*.{svg,png}",
+            "input": "libs/shared/ui/src/assets/brand",
+            "output": "brand"
+          },
+          {
+            "glob": "*",
+            "input": "libs/shared/ui/src/assets/brand/icons",
+            "output": "."
           }
         ],
         "styles": [
           "apps/app-pos/src/styles.css"
+        ],
+        "polyfills": [
+          "@angular/localize/init"
         ]
       },
       "configurations": {
@@ -82,6 +96,15 @@
         "staticFilePath": "dist/apps/app-pos/browser",
         "spa": true
       }
+    },
+    "extract-i18n": {
+      "executor": "@angular/build:extract-i18n",
+      "options": {
+        "buildTarget": "app-pos:build"
+      }
     }
+  },
+  "i18n": {
+    "sourceLocale": "es-CO"
   }
 }

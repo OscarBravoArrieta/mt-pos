@@ -56,3 +56,6 @@ __screenshots__/
 libs/backend/tenancy/**/generated/
 vitest.config.*.timestamp*
 .vitest
+
+# Manual de identidad corporativa (216 MB): se versionan solo los activos extraídos en libs/shared/ui.
+docs/MANUAL CORPORATIVO.pdf

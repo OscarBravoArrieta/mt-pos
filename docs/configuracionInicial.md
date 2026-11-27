@@ -6,9 +6,9 @@ Registro del arranque del monorrepo Nx del POS (20 de noviembre de 2026, con el 
 
 | Verificación | Estado |
 | --- | --- |
-| `build` en los 9 proyectos | Pasa |
-| `lint` en los 9 proyectos | Pasa |
-| `test` en los 9 proyectos | Pasa (Vitest) |
+| `build` en los 10 proyectos | Pasa |
+| `lint` en los 10 proyectos | Pasa |
+| `test` en los 10 proyectos | Pasa (Vitest) |
 | `prisma validate` en los esquemas tenant y control-plane | Ambos válidos |
 | `app-backend` arranca y responde en `/api` | Verificado |
 
@@ -56,6 +56,7 @@ npm 12 bloquea los scripts de instalación por defecto. Se aprobaron en `allowSc
 | `app-movil` | `apps/app-movil` | Angular + Ionic + Capacitor | `scope:movil`, `type:app` | Shell con `ion-app`; prefijo `mov` |
 | `backend-tenancy` | `libs/backend/tenancy` | Librería TS (no compilable) | `scope:backend`, `type:data-access` | Aloja los esquemas Prisma; alias `@mt-pos/backend-tenancy` |
 | `pos-local-db` | `libs/pos/local-db` | Librería TS (no compilable) | `scope:pos`, `type:data-access` | Aloja las tablas locales de la caja; alias `@mt-pos/pos-local-db` |
+| `shared-ui` | `libs/shared/ui` | Librería Angular (no compilable) | `scope:shared`, `type:ui` | Identidad de marca: logotipos, tokens de Tailwind y el componente `ui-brand-logo`; alias `@mt-pos/shared-ui` |
 
 Las páginas de bienvenida de Nx se reemplazaron por shells mínimos con su prueba unitaria.
 
@@ -99,6 +100,40 @@ El 23 de noviembre se corrigió la ruta `output` del generador en ambos esquemas
 
 Los esquemas no declaran `url` en el `datasource`, como corresponde a Prisma 7. Todavía no existe `prisma.config.ts`; habrá que crearlo antes de ejecutar migraciones.
 
+## Identidad corporativa
+
+Del Manual de Identidad Corporativa de Marjo Technology S.A.S. (PDF de 216 MB, 18 páginas) se extrajo lo que usa el código. El PDF queda fuera del repositorio y está en `.gitignore`. Su peso viene de las fotos de las páginas de aplicaciones; el logotipo es vectorial.
+
+- **Logotipo:** se exportó a SVG desde los vectores del manual (página «Construcción y aplicación»), con el texto convertido en trazos. Hay dos formas, principal e isotipo, con cuatro variaciones cada una: color, blanco, negro y gris. También hay PNG a color de 1024 px. Todo está en `libs/shared/ui/src/assets/brand`, ocupa unos 180 KB, y las cuatro apps Angular lo publican en `/brand`.
+- **Tokens de Tailwind 4:** en `libs/shared/ui/src/styles/brand.css`, con los colores (`#42A3B1` azul, `#211915` negro, `#3D3D3D` gris) y las tipografías del manual. `app-admin` y `app-public` los importan; está verificado que Tailwind genera clases como `bg-brand-primary`.
+- **Componente `ui-brand-logo`:** recibe la forma y la variación, y aplica el ancho mínimo del manual (130 px el principal, 100 px el isotipo).
+- **Contraste:** el azul sobre blanco da 2.96:1, por debajo de WCAG AA. No sirve para texto sobre blanco ni para texto blanco sobre azul; sobre azul se usa `brand-dark` (5.85:1).
+- **Sin plantillas HTML en el manual:** las páginas de «Aplicaciones» son fotos de maquetas (portátil, celular, tarjetas, hoja membretada). Las plantillas se construirán sobre estos tokens.
+
+Las reglas de uso del logotipo (área de protección y usos no permitidos) están en `libs/shared/ui/README.md`.
+
+### Íconos, tema oscuro/claro e i18n (27 de noviembre)
+
+- **Íconos:** el script `tools/brand/generate-icons.mjs` (con `sharp` 0.35.5) genera los favicons, los íconos PWA/Apple y el ícono del lanzador de Android de `app-pos-mobile`, todos con el MT blanco sobre azul. Las cuatro apps Angular publican `favicon.ico`, `favicon.svg` y los íconos en la raíz, y cada una tiene su `manifest.webmanifest`. Los nombres son provisionales: «MT Caja», «MT Administración», «MT Tienda» y «MT Tienda móvil».
+- **Tema oscuro/claro:** `theme.css`, `ThemeService` y el componente `<ui-theme-toggle>` viven en `shared-ui`. El botón está en el shell de `app-pos`, `app-admin`, `app-public` y `app-movil`; en `app-movil` también activa la paleta oscura de Ionic. `app-pos` ahora usa Tailwind con los tokens de marca. Se verificó en el navegador que el botón alterna el tema, que la elección se guarda y que el favicon carga.
+- **i18n:** `@angular/localize` 22.2.7, con `es-CO` como idioma fuente, `lang="es-CO"` y el target `extract-i18n` en las cuatro apps. El primer texto marcado es `ui.theme.toggle`.
+- **Skill `.claude/skills/aplicar-diseno-marca`:** guía paso a paso para aplicar todo lo anterior a cualquier app Angular nueva.
+
+### TailAdmin (27 de noviembre)
+
+- **Librería `libs/shared/tailadmin`** (`@mt-pos/shared-tailadmin`, tags `scope:shared`, `type:ui`, `platform:angular`). Contiene la base de TailAdmin Free Angular 1.3.1 (MIT) adaptada a la marca:
+  - layout con sidebar y header, y menú configurable con `provideSidebarMenu`;
+  - sesión del header con `provideUserSession`;
+  - pantalla de ingreso, página 404 y 16 componentes UI.
+  - Sin las páginas demo ni sus dependencias. Detalle en `libs/shared/tailadmin/README.md`.
+- **`app-admin`:** layout completo, con «Inicio» provisional, `/ingresar` (solo el formulario, aún sin autenticación) y 404. El aviso de presupuesto inicial se subió a 750 kB: el bundle pesa 577 kB, 134 kB comprimido.
+- **`app-public`:** solo los estilos de TailAdmin.
+- **Escala `brand-25…950`:** derivada de `#42A3B1` en OKLCH con `tools/brand/brand-scale.mjs`. Es el segundo valor derivado del manual. Con ella:
+  - el texto de marca en modo claro va en `brand-700`;
+  - los botones primarios llevan texto oscuro, para cumplir WCAG AA.
+- **Dependencias:** `@angular/cdk` 22.2.7, `@spartan-ng/brain` 1.6.3 (la del template; la 1.11.0 salió el mismo día y cambia su API), `clsx` 2.1.1, `tw-animate-css` 1.4.0 y `@fontsource-variable/outfit` 5.3.0 (Outfit autoalojada).
+- **Verificación en el navegador:** se revisaron inicio (claro, oscuro y móvil), ingreso con validaciones en español y 404, sin errores de consola.
+
 ## Límites entre módulos
 
 En [`eslint.config.mjs`](../eslint.config.mjs), `@nx/enforce-module-boundaries` aplica estas restricciones:
@@ -138,8 +173,11 @@ Estas decisiones no estaban en `arquitectura.md`. Conviene confirmarlas.
 ## Pendientes
 
 - **Node.js.** La máquina usa 26.2.0 y ya existe 26.13.1 LTS, instalada con nvm pero sin activar. Conviene activarla y fijarla en `.nvmrc` y en `engines`.
-- **Identidad corporativa.** `docs/MANUAL CORPORATIVO.pdf` trae el logo y la paleta. Será la base de colores de las plantillas HTML y del tema Tailwind de `shared/ui`.
-- **TailAdmin.** Tailwind 4 está configurado en `app-admin` y `app-public`, pero la plantilla TailAdmin no se distribuye por npm y hay que incorporarla a mano.
+- **Fuentes de marca.** Acumin Variable Concept, Neuropolitical y Myriad Pro tienen licencia comercial. Hasta licenciarlas para web, se usan las fuentes del sistema.
+- **Pantalla de arranque de Android.** El splash de `app-pos-mobile` sigue siendo el genérico de Capacitor.
+- **Nombres de las apps.** Los nombres de los manifest y de los títulos son provisionales.
+- **Autenticación de `app-admin`.** La pantalla `/ingresar` emite las credenciales, pero todavía no las valida contra `app-backend`. Falta conectar `provideUserSession`.
+- **spartan 1.11.** Actualizar `@spartan-ng/brain` cuando la versión se estabilice; cambia su API.
 - **`prisma.config.ts`** para las URLs de migración (Prisma 7).
 - **Librerías restantes de la sección 1:** `shared/*`, `pos/sync`, `pos/hardware`, `backend/authz`. Se crean cuando las pidan las pruebas de concepto.
 - **Librería decimal y generador de UUIDv7.** No se instalaron; hay que elegirlas.
@@ -153,6 +191,7 @@ npm ci                                   # instalar
 npx nx run-many -t build lint test       # verificar todo
 npx nx affected -t test                  # probar lo afectado
 npx nx serve app-backend                 # backend en http://localhost:3000/api
+npx nx serve app-admin                   # panel de administración en http://localhost:4200
 npx nx serve app-pos                     # caja en el navegador
 npx nx serve app-pos-desktop             # caja en Electron
 npx nx run app-pos-mobile:cap-sync       # compilar y sincronizar Android
@@ -162,3 +201,36 @@ npx prisma validate --schema libs/backend/tenancy/prisma/control-plane/schema.pr
 ```
 
 Estos comandos también quedaron en la sección «Comandos» de `CLAUDE.md`.
+
+## Ver la aplicación en el navegador
+
+`app-admin` es la app con más interfaz hasta ahora: tiene el layout de TailAdmin, la marca, el tema claro/oscuro y los íconos.
+
+1. Levantar el servidor de desarrollo:
+
+   ```bash
+   npx nx serve app-admin
+   ```
+
+   Compila y queda sirviendo en **http://localhost:4200**. Si el puerto está ocupado, se puede usar otro con `--port=4300`. Al guardar un archivo, la página se recarga sola.
+2. Abrir http://localhost:4200 en el navegador.
+3. Para detener el servidor: `Ctrl+C` en la terminal donde corre.
+
+### Qué revisar
+
+| Ruta o acción | Qué se ve |
+| --- | --- |
+| `/` | Layout de administración con el sidebar (logotipo MT y menú «Inicio»), el header (búsqueda, botón de tema y «Ingresar») y la página «Inicio» provisional |
+| Botón sol/luna del header | Alterna el modo claro y el oscuro. Sin una elección guardada, sigue la preferencia del sistema. La elección se guarda en el navegador (`localStorage`, clave `mt-theme`) y se mantiene al recargar |
+| Botón de tres líneas del header | Contrae y expande el sidebar. Contraído, muestra solo el ícono MT |
+| Ventana de menos de 1280 px | Vista móvil: el sidebar se abre como panel lateral y las acciones del header quedan bajo el botón «⋯» |
+| `/ingresar` (o «Ingresar» en el header) | Pantalla de ingreso con el panel de marca. Si se envía vacío o con un correo inválido, muestra las validaciones en español. Todavía no autentica: falta conectar `app-backend` |
+| Cualquier ruta inexistente, p. ej. `/no-existe` | Página 404 con enlace «Volver al inicio» |
+| Pestaña del navegador | Favicon MT y títulos en español, p. ej. «Inicio · MT Administración» |
+
+Las demás apps Angular se levantan igual:
+
+- `app-pos`, `app-public` y `app-movil`: con `npx nx serve <app>`. Muestran solo el shell con el botón de tema, porque todavía no tienen pantallas.
+- `app-pos-desktop`: con `npx nx serve app-pos-desktop` se abre la caja en una ventana de Electron.
+
+Las capturas de referencia del 27 de noviembre (inicio en claro, oscuro y móvil; ingreso con validaciones; 404 en oscuro) se tomaron con una ventana oculta de Electron y no se guardaron en el repositorio.

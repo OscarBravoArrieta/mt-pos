@@ -6,7 +6,8 @@
   "sourceRoot": "apps/app-admin/src",
   "tags": [
     "scope:admin",
-    "type:app"
+    "type:app",
+    "platform:angular"
   ],
   "targets": {
     "build": {
@@ -23,10 +24,28 @@
           {
             "glob": "**/*",
             "input": "apps/app-admin/public"
+          },
+          {
+            "glob": "*.{svg,png}",
+            "input": "libs/shared/ui/src/assets/brand",
+            "output": "brand"
+          },
+          {
+            "glob": "*",
+            "input": "libs/shared/ui/src/assets/brand/icons",
+            "output": "."
+          },
+          {
+            "glob": "**/*",
+            "input": "libs/shared/tailadmin/src/assets",
+            "output": "."
           }
         ],
         "styles": [
           "apps/app-admin/src/styles.css"
+        ],
+        "polyfills": [
+          "@angular/localize/init"
         ]
       },
       "configurations": {
@@ -34,7 +53,7 @@
           "budgets": [
             {
               "type": "initial",
-              "maximumWarning": "500kb",
+              "maximumWarning": "750kb",
               "maximumError": "1mb"
             },
             {
@@ -82,6 +101,15 @@
         "staticFilePath": "dist/apps/app-admin/browser",
         "spa": true
       }
+    },
+    "extract-i18n": {
+      "executor": "@angular/build:extract-i18n",
+      "options": {
+        "buildTarget": "app-admin:build"
+      }
     }
+  },
+  "i18n": {
+    "sourceLocale": "es-CO"
   }
 }

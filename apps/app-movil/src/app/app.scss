@@ -1,0 +1,6 @@
+.app-theme-toggle {
+  position: fixed;
+  top: calc(0.75rem + env(safe-area-inset-top));
+  right: 0.75rem;
+  z-index: 1000;
+}

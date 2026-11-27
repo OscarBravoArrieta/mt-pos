@@ -1,0 +1,10 @@
+{
+  "name": "shared-tailadmin",
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "libs/shared/tailadmin/src",
+  "prefix": "ta",
+  "projectType": "library",
+  "tags": ["scope:shared", "type:ui", "platform:angular"],
+  "// targets": "to see all targets run: nx show project shared-tailadmin --web",
+  "targets": {}
+}

@@ -1,0 +1,8 @@
+<div [class]="'flex w-full flex-1 flex-col lg:w-1/2 ' + className">
+  <div class="mx-auto flex w-full max-w-md flex-1 flex-col justify-center">
+    <div>
+      <ta-sign-in-header />
+      <ta-sign-in-form-fields [submitting]="submitting" (formSubmit)="signIn.emit($event)" />
+    </div>
+  </div>
+</div>

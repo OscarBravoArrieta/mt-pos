@@ -3,10 +3,7 @@
   "$schema": "../../node_modules/nx/schemas/project-schema.json",
   "sourceRoot": "apps/app-backend/src",
   "projectType": "application",
-  "tags": [
-    "scope:backend",
-    "type:app"
-  ],
+  "tags": ["scope:backend", "type:app", "platform:node"],
   "targets": {
     "serve": {
       "continuous": true,

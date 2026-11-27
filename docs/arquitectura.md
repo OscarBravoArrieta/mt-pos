@@ -87,6 +87,16 @@ libs/
 
 El motor de impuestos y el módulo fiscal viven en `shared/` porque se ejecutan en dos lugares: en la caja (offline) y en el backend (validación y reproceso). Deben dar exactamente el mismo resultado en ambos.
 
+**Librerías: no compilables y con tres dimensiones de tags.** Las libs no tienen target `build`: cada app compila su código fuente con su propio bundler y las resuelve por path alias en `tsconfig.base.json` (`@mt-pos/<carpeta>-<nombre>`, p. ej. `@mt-pos/shared-tax`). Cada proyecto lleva tres tags y `@nx/enforce-module-boundaries` (en `eslint.config.mjs`) los hace cumplir:
+
+| Tag | Valores | Regla |
+| --- | --- | --- |
+| `scope:` | `shared`, `pos`, `backend`, `admin`, `public`, `movil` | Cada app usa lo suyo y `shared`. `public` y `movil` no usan `pos` ni `domain:fiscal`. |
+| `type:` | `app`, `feature`, `ui`, `data-access`, `domain`, `util` | Las capas solo dependen hacia abajo: feature → ui / data-access → domain → util. |
+| `platform:` | `agnostic`, `angular`, `node` | `agnostic` es TypeScript puro: no importa Angular, Ionic, Capacitor, NestJS, Prisma, Electron, rxjs ni módulos de Node, y su `tsconfig` no incluye `dom`. `angular` y `node` no se mezclan. |
+
+`shared/domain`, `contracts`, `tax` y `fiscal-co` son `platform:agnostic`; por eso dan el mismo resultado en la caja y en el backend. Lo que necesite un runtime concreto (hash, SQLite, impresora) entra por un puerto definido en la lib agnóstica y lo implementa la app o una lib `angular`/`node`. Las libs nuevas de TypeScript puro se generan con `nx g @nx/js:library` (valores por defecto en `nx.json`).
+
 ## 2. Offline-first: la caja es la fuente de verdad de sus ventas
 
 Cada caja tiene su propia base SQLite y registra todo como eventos inmutables. La nube consolida, pero nunca rechaza una venta: la venta ya ocurrió en el mundo real.

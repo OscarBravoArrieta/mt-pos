@@ -17,4 +17,11 @@ describe('App', () => {
     const compiled = fixture.nativeElement as HTMLElement;
     expect(compiled.querySelector('ion-app')).not.toBeNull();
   });
+
+  it('incluye el botón de modo oscuro / claro', async () => {
+    const fixture = TestBed.createComponent(App);
+    await fixture.whenStable();
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(compiled.querySelector('ui-theme-toggle button')).not.toBeNull();
+  });
 });

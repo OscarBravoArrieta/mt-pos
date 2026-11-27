@@ -1,1 +1,6 @@
-/* You can add global styles to this file, and also import other style files */
+/* Tailwind 4: base para TailAdmin. */
+@import "tailwindcss";
+/* Marca (libs/shared/ui): colores, tipografía y variante dark: */
+@import "../../../libs/shared/ui/src/styles/brand.css";
+/* Tema claro / oscuro: variables --mt-* que cambia ThemeService. */
+@import "../../../libs/shared/ui/src/styles/theme.css";

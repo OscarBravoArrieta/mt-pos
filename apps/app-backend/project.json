@@ -1,0 +1,32 @@
+{
+  "name": "app-backend",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "apps/app-backend/src",
+  "projectType": "application",
+  "tags": ["scope:backend", "type:app", "platform:node"],
+  "targets": {
+    "serve": {
+      "continuous": true,
+      "executor": "@nx/js:node",
+      "defaultConfiguration": "development",
+      "dependsOn": [
+        "build"
+      ],
+      "readyWhen": {
+        "signal": true
+      },
+      "options": {
+        "buildTarget": "app-backend:build",
+        "runBuildTargetDependencies": false
+      },
+      "configurations": {
+        "development": {
+          "buildTarget": "app-backend:build:development"
+        },
+        "production": {
+          "buildTarget": "app-backend:build:production"
+        }
+      }
+    }
+  }
+}

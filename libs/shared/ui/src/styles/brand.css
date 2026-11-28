@@ -1,0 +1,55 @@
+/*
+ * Tokens de marca de Marjo Technology S.A.S. para Tailwind 4.
+ * Fuente: Manual de Identidad Corporativa (páginas «El color» y «Tipografía»).
+ * Uso: en el styles.css de la app, después de `@import "tailwindcss";`.
+ *
+ * Solo se declaran los valores que define el manual; no se inventan escalas.
+ *
+ * Contraste (WCAG 2.x):
+ *   - brand-primary sobre blanco: 2.96:1. No sirve para texto, ni normal ni
+ *     grande; úsese en superficies, bordes, íconos y el logotipo.
+ *   - brand-dark sobre brand-primary: 5.85:1 (AA). Texto sobre fondos azules.
+ *   - brand-dark sobre blanco: 17.29:1. brand-gray sobre blanco: 10.86:1.
+ */
+@theme {
+  /* Azul corporativo. RGB 66 163 177 · CMYK 88/0/32/0. */
+  --color-brand-primary: #42a3b1;
+  /* Negro corporativo. CMYK 0/0/0/100. */
+  --color-brand-dark: #211915;
+  /* Gris de las variaciones cromáticas del logotipo. */
+  --color-brand-gray: #3d3d3d;
+  --color-brand-white: #ffffff;
+
+  /*
+   * Tipografías del manual. Las fuentes son de licencia comercial y no están
+   * incluidas en el repositorio: mientras no se licencien para web, se usan
+   * los respaldos del sistema.
+   *   - Neuropolitical: la del nombre «Marjo Technology» en el logotipo.
+   *   - Acumin Variable Concept: tipografía por defecto de la marca.
+   *   - Myriad Pro: documentos y tarjetas.
+   */
+  --font-brand-display: 'Neuropolitical', 'NeuropoliticalRg-Regular', system-ui, sans-serif;
+  --font-brand-sans: 'Acumin Variable Concept', 'Myriad Pro', system-ui, sans-serif;
+}
+
+/*
+ * Modo oscuro por clase: `dark:` aplica cuando <html> tiene la clase `dark`
+ * (la pone ThemeService), no según la preferencia del sistema.
+ */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Tokens semánticos que cambian con el tema. Sus valores están en theme.css,
+ * que debe importarse junto con este archivo. Clases: bg-surface,
+ * bg-surface-raised, text-on-surface, text-on-surface-muted, bg-accent,
+ * text-on-accent, border-border.
+ */
+@theme inline {
+  --color-surface: var(--mt-surface);
+  --color-surface-raised: var(--mt-surface-raised);
+  --color-on-surface: var(--mt-on-surface);
+  --color-on-surface-muted: var(--mt-on-surface-muted);
+  --color-accent: var(--mt-accent);
+  --color-on-accent: var(--mt-on-accent);
+  --color-border: var(--mt-border);
+}

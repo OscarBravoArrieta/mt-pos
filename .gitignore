@@ -48,3 +48,14 @@ Thumbs.db
 .nx/polygraph
 .nx/self-healing
 .nx/migrate-runs
+.angular
+
+__screenshots__/
+
+# Clientes Prisma generados (se regeneran con prisma generate)
+libs/backend/tenancy/**/generated/
+vitest.config.*.timestamp*
+.vitest
+
+# Manual de identidad corporativa (216 MB): se versionan solo los activos extraídos en libs/shared/ui.
+docs/MANUAL CORPORATIVO.pdf

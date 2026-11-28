@@ -1,0 +1,59 @@
+{
+  "name": "app-pos-desktop",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "apps/app-pos-desktop/src",
+  "projectType": "application",
+  "tags": ["scope:pos", "type:app", "platform:node"],
+  "implicitDependencies": ["app-pos"],
+  "targets": {
+    "build": {
+      "executor": "@nx/esbuild:esbuild",
+      "outputs": ["{options.outputPath}"],
+      "defaultConfiguration": "production",
+      "options": {
+        "platform": "node",
+        "outputPath": "dist/apps/app-pos-desktop",
+        "format": ["cjs"],
+        "bundle": true,
+        "thirdParty": true,
+        "external": ["electron"],
+        "main": "apps/app-pos-desktop/src/main.ts",
+        "additionalEntryPoints": ["apps/app-pos-desktop/src/preload.ts"],
+        "tsConfig": "apps/app-pos-desktop/tsconfig.app.json",
+        "assets": ["apps/app-pos-desktop/src/assets"],
+        "generatePackageJson": false,
+        "esbuildOptions": {
+          "sourcemap": true,
+          "outExtension": {
+            ".js": ".js"
+          }
+        }
+      },
+      "configurations": {
+        "development": {},
+        "production": {
+          "esbuildOptions": {
+            "sourcemap": false,
+            "outExtension": {
+              ".js": ".js"
+            }
+          }
+        }
+      }
+    },
+    "serve": {
+      "continuous": true,
+      "executor": "nx:run-commands",
+      "dependsOn": [
+        { "target": "build", "params": "forward" },
+        { "projects": ["app-pos"], "target": "serve" }
+      ],
+      "options": {
+        "command": "electron dist/apps/app-pos-desktop/main.js",
+        "env": {
+          "POS_DEV_SERVER_URL": "http://localhost:4200"
+        }
+      }
+    }
+  }
+}

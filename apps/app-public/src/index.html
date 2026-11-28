@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="es-CO">
+  <head>
+    <meta charset="utf-8" />
+    <title>MT Tienda</title>
+    <base href="/" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#42A3B1" />
+    <link rel="icon" href="favicon.ico" sizes="48x48" />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <script>
+      // Aplica el tema guardado antes de que arranque Angular para evitar el parpadeo.
+      // Misma clave y clases que ThemeService (libs/shared/ui).
+      (function () {
+        try {
+          var mode = localStorage.getItem('mt-theme');
+          if (mode !== 'light' && mode !== 'dark') {
+            mode = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+          }
+          if (mode === 'dark') document.documentElement.classList.add('dark', 'ion-palette-dark');
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <pub-root></pub-root>
+  </body>
+</html>

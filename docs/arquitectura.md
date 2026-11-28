@@ -1,0 +1,345 @@
+# POS Especializado — Documento de Arquitectura y Alcance del MVP
+
+Versión del 18 de noviembre de 2026 · exportado del documento de trabajo el 20 de noviembre de 2026
+
+## Resumen
+
+Se agrega una cuarta app, `appPos`, que vende, imprime y factura sin internet y sincroniza al volver la red. El resto del stack propuesto se mantiene: NestJS 12, Angular 22, Prisma y Neon con una base por cliente. El MVP se enfoca en minimercados y tiendas, con una sucursal y varias cajas.
+
+```mermaid
+flowchart TB
+  subgraph Tienda["En la tienda (funciona sin internet)"]
+    HW["Hardware<br/>Impresora ESC/POS, cajón<br/>Lector, báscula de etiqueta"]
+    POS["appPos · caja principal<br/>Electron + SQLite cifrado<br/>Hub local para tabletas"]
+    TAB["Tabletas Android<br/>appPos en Capacitor<br/>SQLite propio"]
+    POS --> HW
+    TAB --> POS
+  end
+  APPS["Otras apps<br/>appAdmin, appPublic<br/>appMovil (Ionic)"]
+  BE["appBackend · NestJS 12<br/>GraphQL, sync, CASL<br/>Envía al proveedor tecnológico"]
+  PT["Proveedor tecnológico<br/>firma y transmite"]
+  DIAN["DIAN<br/>valida tiquete POS y factura<br/>48 h si hubo contingencia"]
+  CP[("Plano de control<br/>tenants, dispositivos, versiones")]
+  NEON[("Neon · un proyecto por cliente<br/>escala a cero")]
+  POS -- "sync por GraphQL al volver la red" --> BE
+  APPS --> BE
+  BE --> PT --> DIAN
+  BE --> CP
+  BE --> NEON
+```
+
+La caja principal concentra el hardware y sirve de hub local a las tabletas; el backend envía los documentos al proveedor tecnológico (que firma y transmite a la DIAN) y resuelve en qué proyecto Neon vive cada cliente.
+
+| Punto | Decisión |
+| --- | --- |
+| 1. App de caja | Nueva `appPos`: Angular 22 con Electron en escritorio y Capacitor en Android |
+| 2. Offline | SQLite cifrado por caja, eventos inmutables con outbox, stock como suma de movimientos, un prefijo DIAN por caja |
+| 3. Hardware | Interfaz `HardwarePort`; ESC/POS generado en una librería compartida; datáfono integrado en fase 2 |
+| 4. DIAN offline | XML y CUDE en la caja; un proveedor tecnológico firma y transmite dentro de las 48 h de contingencia |
+| 5. Neon | Un proyecto por cliente, plano de control central, `PrismaClient` en caché por tenant, migraciones en oleadas |
+| 6. Versiones | NestJS ^12.5 y Angular ^22 vigentes; el resto se fija al crear el repo |
+
+## 1. La app de caja (appPos): la pieza central
+
+Se agrega una cuarta aplicación, `appPos`, que es el punto de venta del cajero, el mesero y la cocina. Es la única que debe vender sin internet y hablar con el hardware, así que define la arquitectura de todo lo demás.
+
+| App | Usuario | Plataforma | Offline | Hardware |
+| --- | --- | --- | --- | --- |
+| `appPos` (nueva) | Cajero, mesero, cocina | Angular 22 + Electron (Windows/Linux) y Capacitor (Android, iPad) | Sí, total | Sí |
+| `appAdmin` | Dueño, administrador, contador | Angular 22 web (TailAdmin) | No (solo lectura en caché) | No |
+| `appPublic` | Cliente final | Angular 22 web, SSR | No | No |
+| `appMovil` | Cliente final | Ionic + Angular + Capacitor | Parcial (catálogo en caché) | No |
+| `appBackend` | — | NestJS 12 + GraphQL + Prisma | — | — |
+
+**Decisión de plataforma para appPos.** Un solo código Angular con una capa de abstracción de hardware (`HardwarePort`) y dos envoltorios nativos:
+
+- **Electron en escritorio.** La mayoría de cajas en Colombia son PC Windows con impresora USB, cajón por RJ11 y báscula serial. Electron da acceso directo a USB, puerto serie y red con librerías Node maduras, sin salir de TypeScript.
+- **Capacitor en Android e iPad.** Para meseros con tableta y para terminales Android con impresora integrada. Se usan plugins nativos para Bluetooth, red y la impresora del equipo.
+- **No se usa web pura como POS.** WebUSB y WebSerial no existen en Safari ni Firefox y piden permiso manual por dispositivo. El navegador queda solo como modo de respaldo (consulta y venta sin impresión).
+
+Se descarta Tauri por ahora: obliga a escribir los drivers en Rust y el equipo es TypeScript.
+
+**Estructura del monorrepo Nx.** La regla: las apps son delgadas y casi todo vive en `libs/`, etiquetado por ámbito para que Nx impida dependencias indebidas (por ejemplo, que `appPublic` importe código fiscal).
+
+```
+apps/
+  app-backend/        NestJS 12, GraphQL code-first
+  app-pos/            Angular 22 (shell común)
+  app-pos-desktop/    Electron (main + preload, drivers Node)
+  app-pos-mobile/     Capacitor (Android / iOS)
+  app-admin/          Angular 22 + TailAdmin
+  app-public/         Angular 22 SSR + TailAdmin
+  app-movil/          Ionic + Capacitor
+libs/
+  shared/domain/      Entidades, value objects, reglas puras (sin framework)
+  shared/contracts/   Tipos GraphQL generados, DTOs, eventos de sync
+  shared/tax/         Motor de impuestos (IVA, INC, saludables, retenciones)
+  shared/fiscal-co/   XML UBL, CUFE/CUDE, QR, cliente del proveedor (Colombia)
+  shared/ui/          Componentes Tailwind/TailAdmin
+  pos/sync/           Outbox, cliente de sync, resolución de conflictos
+  pos/local-db/       SQLite + migraciones locales
+  pos/hardware/       HardwarePort + adaptadores (ESC/POS, cajón, báscula)
+  pos/feature-*/      Venta, caja, mesas, comandas, KDS
+  backend/tenancy/    Resolución de tenant y PrismaClient por tenant
+  backend/authz/      Habilidades CASL compartidas con el frontend
+  backend/feature-*/  Inventario, catálogo, CRM, reportes, fiscal
+```
+
+El motor de impuestos y el módulo fiscal viven en `shared/` porque se ejecutan en dos lugares: en la caja (offline) y en el backend (validación y reproceso). Deben dar exactamente el mismo resultado en ambos.
+
+**Librerías: no compilables y con tres dimensiones de tags.** Las libs no tienen target `build`: cada app compila su código fuente con su propio bundler y las resuelve por path alias en `tsconfig.base.json` (`@mt-pos/<carpeta>-<nombre>`, p. ej. `@mt-pos/shared-tax`). Cada proyecto lleva tres tags y `@nx/enforce-module-boundaries` (en `eslint.config.mjs`) los hace cumplir:
+
+| Tag | Valores | Regla |
+| --- | --- | --- |
+| `scope:` | `shared`, `pos`, `backend`, `admin`, `public`, `movil` | Cada app usa lo suyo y `shared`. `public` y `movil` no usan `pos` ni `domain:fiscal`. |
+| `type:` | `app`, `feature`, `ui`, `data-access`, `domain`, `util` | Las capas solo dependen hacia abajo: feature → ui / data-access → domain → util. |
+| `platform:` | `agnostic`, `angular`, `node` | `agnostic` es TypeScript puro: no importa Angular, Ionic, Capacitor, NestJS, Prisma, Electron, rxjs ni módulos de Node, y su `tsconfig` no incluye `dom`. `angular` y `node` no se mezclan. |
+
+`shared/domain`, `contracts`, `tax` y `fiscal-co` son `platform:agnostic`; por eso dan el mismo resultado en la caja y en el backend. Lo que necesite un runtime concreto (hash, SQLite, impresora) entra por un puerto definido en la lib agnóstica y lo implementa la app o una lib `angular`/`node`. Las libs nuevas de TypeScript puro se generan con `nx g @nx/js:library` (valores por defecto en `nx.json`).
+
+## 2. Offline-first: la caja es la fuente de verdad de sus ventas
+
+Cada caja tiene su propia base SQLite y registra todo como eventos inmutables. La nube consolida, pero nunca rechaza una venta: la venta ya ocurrió en el mundo real.
+
+**Base local.** SQLite cifrado con SQLCipher en ambos envoltorios (`better-sqlite3` en Electron, `@capacitor-community/sqlite` en móvil). Las migraciones locales viven en `libs/pos/local-db` y se versionan junto con el esquema Prisma. La caja guarda solo lo que su sucursal necesita:
+
+| Dato | Dirección | Quién gana en conflicto |
+| --- | --- | --- |
+| Ventas, pagos, anulaciones, movimientos de caja | Caja → nube | La caja (hechos inmutables) |
+| Movimientos de inventario (kardex) | Caja → nube | Se suman, no se sobrescriben |
+| Turnos y arqueos | Caja → nube | La caja dueña del turno |
+| Clientes creados en caja | Ambos sentidos | Último cambio por campo; se deduplica por NIT/cédula |
+| Catálogo, precios, impuestos, promociones | Nube → caja | La nube (se editan en appAdmin) |
+| Usuarios y reglas CASL | Nube → caja | La nube |
+| Rangos de numeración DIAN | Nube → caja | La nube asigna, la caja consume |
+
+**Protocolo de sincronización.**
+
+1. Cada operación local se guarda en una tabla `outbox` con id UUIDv7, `deviceId`, secuencia local y hora del dispositivo, en la misma transacción que el cambio.
+2. Un worker envía lotes con la mutación `syncPush`. El servidor es idempotente: un evento repetido se ignora por su id.
+3. El servidor escribe cada cambio de datos maestros en un `change_log` con versión creciente por tenant.
+4. La caja pide `syncPull(desdeVersion)` y aplica los cambios. Una suscripción GraphQL solo avisa que hay novedades; los datos siempre llegan por pull.
+5. Si la caja estuvo offline más de lo que guarda el `change_log`, hace una recarga completa del catálogo.
+
+**Stock sin conflictos.** El stock no se guarda como un número que se sobrescribe. Es la suma de movimientos del kardex. Dos cajas que venden el mismo producto offline generan dos movimientos y ambos se suman sin conflicto. Se permite stock negativo offline; al sincronizar se genera una alerta para revisión. Para lotes y vencimientos, la caja asigna por FEFO localmente y la nube concilia si el lote ya no existía.
+
+**Consecutivos sin coordinación.** Cada caja tiene su propio prefijo y rango de numeración autorizado por la DIAN. Así dos cajas nunca compiten por el mismo número, ni siquiera offline. La nube vigila el rango y alerta cuando quede menos del 20 %.
+
+**Restaurantes sin internet.** Mesero, caja y cocina deben seguir comunicándose aunque se caiga internet. La caja principal (Electron) actúa como hub local: expone un servidor WebSocket en la red del local, las tabletas y la pantalla de cocina se conectan a él, y solo el hub sincroniza con la nube. Si el hub se apaga, cada tableta sigue tomando pedidos y los entrega cuando vuelva.
+
+**Reloj.** Se guardan dos horas por evento: la del dispositivo y la de recepción en el servidor. La caja compara su reloj con el servidor al sincronizar y bloquea la venta si la diferencia supera 5 minutos, porque la hora es parte del CUDE.
+
+## 3. Hardware: una interfaz, varios adaptadores
+
+La app Angular nunca habla con un dispositivo directamente. Llama a `HardwarePort` (imprimir, abrir cajón, leer peso, cobrar con datáfono) y cada envoltorio nativo implementa los adaptadores que puede soportar.
+
+| Dispositivo | Escritorio (Electron) | Android (Capacitor) | iPad (Capacitor) | Fase |
+| --- | --- | --- | --- | --- |
+| Impresora térmica ESC/POS | USB, red (TCP 9100), serie | Red, Bluetooth, impresora integrada del equipo | Solo red | MVP |
+| Cajón monedero | Pulso por la impresora (RJ11) | Pulso por la impresora | Pulso por la impresora | MVP |
+| Lector de códigos | Teclado HID | Teclado HID o cámara | Teclado HID o cámara | MVP |
+| Báscula con etiqueta | Código EAN-13 con peso o precio | Igual | Igual | MVP |
+| Báscula conectada | Serie / USB-serie | Bluetooth (según modelo) | No | Fase 2 |
+| Datáfono integrado | SDK del adquirente | SDK del adquirente | No | Fase 2 |
+
+**Decisiones concretas.**
+
+- **Los bytes ESC/POS se generan en una librería compartida**, no en el driver. Una plantilla del tiquete produce bytes para 58 u 80 mm, con página de códigos para tildes y ñ, y el QR fiscal con el comando nativo de la impresora (o imagen ráster si no lo soporta). El adaptador solo envía bytes.
+- **El cajón se abre con un pulso desde la impresora.** Es la conexión más común y evita un driver adicional. Cada apertura sin venta queda registrada con usuario y motivo, y requiere permiso.
+- **El lector se trata como teclado.** Se detecta por una ráfaga de teclas muy rápida terminada en Enter, así funciona en cualquier pantalla sin configuración.
+- **Las básculas de etiqueta se soportan desde el MVP**: el código de barras que imprime la báscula trae el PLU y el peso o precio. Funciona en todas las plataformas sin driver. La báscula conectada por cable queda para la fase 2.
+- **Cola de impresión local** con reintentos. Las comandas se enrutan por estación (cocina, bar) según la categoría del producto. Si una impresora de cocina falla, la comanda sigue visible en la pantalla de cocina.
+- **Datáfono en el MVP: no integrado.** El cajero registra el pago con tarjeta y el número de aprobación. La integración con los adquirentes requiere acuerdos comerciales y certificación, así que va en la fase 2.
+
+Antes de cerrar el MVP hay que definir una lista corta de hardware certificado (2 impresoras, 1 cajón, 1 lector, 1 báscula de etiqueta) y probar contra equipos reales.
+
+## 4. DIAN sin internet: la caída de red se trata como contingencia
+
+La caja genera el XML y el CUDE localmente y entrega el tiquete aunque no haya red. La firma, la transmisión a la DIAN y la conservación las hace un proveedor tecnológico habilitado, al que el backend envía cada documento al volver la conexión, dentro del plazo de contingencia. Decisión cerrada el 18 de noviembre de 2026: no seremos proveedor tecnológico, porque exige un patrimonio de 20.000 UVT.
+
+**Marco normativo.** La [Resolución 000165 de 2023](https://normograma.dian.gov.co/dian/compilacion/docs/resolucion_dian_0165_2023.htm) creó el documento equivalente electrónico tiquete POS y su anexo técnico 1.0, y hoy está compilada en la Resolución 227 de 2025. Para el POS aplican dos reglas clave:
+
+- Cuando hay inconvenientes tecnológicos para generar y transmitir el documento equivalente electrónico, se puede expedir de forma física (artículo 21).
+- Superado el inconveniente, hay 48 horas para transmitir a la DIAN (artículo 37, numeral 2.2).
+
+Además, el cliente siempre puede exigir factura electrónica de venta en lugar del tiquete POS. Por eso la caja debe emitir los dos documentos desde el MVP.
+
+**Flujo de emisión.**
+
+1. La caja cierra la venta y calcula impuestos con `shared/tax`.
+2. Arma el documento y calcula el CUDE con `shared/fiscal-co`. El CUDE es un hash de datos de la venta y no necesita el certificado, así que se puede calcular offline.
+3. Imprime el tiquete con CUDE y QR. Si está offline, el tiquete se marca como contingencia y se registra el inicio del incidente.
+4. Con conexión, el backend envía el documento al proveedor tecnológico por su API. El proveedor firma, transmite a la DIAN y devuelve la respuesta, que se guarda en la base del tenant.
+5. Si la DIAN rechaza, el documento queda en una bandeja de errores en appAdmin para corregir y reenviar con nota de ajuste.
+6. Un monitor alerta cuando un documento en contingencia está cerca de las 48 horas sin transmitir.
+
+**Por qué un proveedor y no firma propia.** Ser proveedor tecnológico exige patrimonio, ISO 27001 y una habilitación de cinco años (ver anexo). Con un proveedor, nuestra nube no guarda certificados de firma de los comercios, y la conservación legal de los documentos queda a cargo de quien está habilitado para ello. El costo es un cargo por documento y depender de su API.
+
+**Impuestos como datos, no como código.** IVA, impoconsumo, impuestos saludables y retenciones se configuran como tarifas con fecha de vigencia, asignables por producto o categoría. Las tarifas de los impuestos saludables cambian por año; con fechas de vigencia, el cambio de tarifa es una carga de datos y no un despliegue.
+
+**Pendiente de validar con un asesor tributario y con el proveedor.** (a) Si el tiquete impreso en contingencia debe usar una numeración distinta a la electrónica. (b) Qué datos mínimos del comprador exige el tiquete POS electrónico. (c) Si el proveedor acepta documentos con el CUDE ya calculado por la caja; si no lo acepta, el tiquete impreso offline no coincidiría con el que valida la DIAN. Todo el módulo se diseña detrás de un puerto `FiscalGateway`, de modo que cambiar de proveedor no toque la caja.
+
+### Anexo: qué es la habilitación ante la DIAN
+
+La habilitación es el trámite con el que la DIAN autoriza a un comercio a emitir documentos electrónicos con un software determinado. El comercio declara qué software usará, demuestra que produce documentos válidos y solo entonces emite en producción. El tiquete POS electrónico y la factura electrónica se habilitan por separado.
+
+**Modos de operación.** El [portal de la DIAN](https://micrositios.dian.gov.co/sistema-de-facturacion-electronica/?p=333) ofrece tres: software gratuito, software propio y software de proveedor tecnológico. El gratuito no aplica al POS porque, [según Actualícese](https://actualicese.com/elementos-clave-que-debes-conocer-del-nuevo-pos-electronico/), la DIAN no ofrecerá el documento equivalente electrónico en su solución gratuita. Para la DIAN, el software propio incluye tanto el desarrollado como el adquirido ([Concepto 13246 de 2025](https://incp.org.co/wp-content/uploads/2025/09/Concepto-13246-de-2025-DIAN.pdf)).
+
+**Pasos del trámite (los hace cada comercio).**
+
+1. **Certificado digital de firma**, emitido por una entidad autorizada por la ONAC. Se necesita con software propio o con proveedor tecnológico ([DIAN](https://www.dian.gov.co/Prensa/Paginas/NG-3-pasos-para-facturar-electronicamente.aspx)).
+2. **Registro y modo de operación** en el portal de la DIAN, indicando el software. Para el POS electrónico es una solicitud distinta a la de factura electrónica ([Bancolombia](https://blog.bancolombia.com/negocios/documentos-equivalentes-electronicos/)).
+3. **Set de pruebas**: el software envía un conjunto de documentos al ambiente de pruebas de la DIAN y todos deben validar sin error. Al superarlo, el modo queda "Habilitado". Según un proveedor del sector, para el documento equivalente hay tres meses para completar las pruebas ([Globho](https://globho.com/?p=3391)).
+4. **Numeración**: autorización de rangos para el documento equivalente electrónico, distinta de la de factura electrónica. Aquí se pide un prefijo por caja.
+5. **Inicio en producción**: el comercio indica en el portal la fecha desde la cual emite.
+
+**Las tres opciones para nuestro SaaS.**
+
+| Modelo | Cómo funciona | Ventaja | Costo o riesgo |
+| --- | --- | --- | --- |
+| Software adquirido por el comercio | Cada cliente se registra con nuestro software y pasa su propio set de pruebas | Control total del XML, la firma y la contingencia | El trámite entra en el onboarding de cada cliente; hay que automatizar el set de pruebas desde appAdmin |
+| Ser proveedor tecnológico | La DIAN nos autoriza mediante resolución motivada; los comercios nos declaran como proveedor | Onboarding más simple y un servicio que se puede cobrar | Habilitación mucho más exigente que la del comercio; requisitos por consultar |
+| Integrarse con un proveedor existente | El proveedor firma, transmite y conserva; el POS lo llama por API | Lo más rápido para el piloto | Costo por documento y dependencia de cómo maneja la contingencia |
+
+El puerto `FiscalGateway` aísla al proveedor elegido: si hay que cambiarlo, la caja no se toca. Si se elige un proveedor, hay que confirmar que acepta documentos con el CUDE ya generado por la caja en contingencia; de eso depende que el flujo offline funcione como está diseñado.
+
+**Decisión (18 de noviembre de 2026): integrarse con un proveedor existente.** Cada comercio declara a ese proveedor como modo de operación en el portal de la DIAN. Criterios para elegirlo:
+
+- [ ] Habilitación vigente ante la DIAN, verificable.
+- [ ] Soporta tiquete POS electrónico, factura electrónica y sus notas.
+- [ ] Acepta documentos con CUDE calculado por nosotros, o tiene un esquema de contingencia offline compatible con el diseño.
+- [ ] API documentada con ambiente de pruebas y avisos de estado (webhooks).
+- [ ] Alta de comercios por API: registro, set de pruebas y numeración sin trámite manual por cliente.
+- [ ] Quién gestiona el certificado de firma de cada comercio.
+- [ ] Precio por documento al volumen de un minimercado (miles de tiquetes al mes por tienda).
+- [ ] Disponibilidad comprometida, conservación de documentos y exportación si se cambia de proveedor.
+
+**Candidatos (revisión del 18 de noviembre de 2026).** Todos figuran en el [listado de proveedores tecnológicos autorizados de la DIAN](https://micrositios.dian.gov.co/sistema-de-facturacion-electronica/proveedores-tecnologicos/) (96 empresas, corte aparente del 15 de octubre de 2026) y anuncian tiquete POS electrónico. Ninguno publica cómo maneja documentos con CUDE calculado offline; es la primera pregunta para cada uno.
+
+| Proveedor (razón social) | API | POS electrónico | Pruebas | Certificado | Precio publicado | Por confirmar |
+| --- | --- | --- | --- | --- | --- | --- |
+| [Bilidox](https://bilidox.com/) (Grafosoft SAS) | REST, JSON, JWT | Sí, con notas de ajuste | Ambiente de pruebas 24/7 sin costo | No indica | Desde COP 24.000/año por 15 documentos; 100 documentos por COP 60.000/año | Planes de alto volumen, multiempresa, webhooks; ISO 27001:2022 certificada |
+| [Habbiles](https://www.habbiles.com/) (Arquitecsoft S.A.S.) | REST, encabezado por empresa (`x-company-id`), plan multicliente para casas de software | Anunciado; la documentación pública de la API solo muestra factura y notas | Ambiente de pruebas | No confirmado | Tarifa por documento, sin planes prepagados | Endpoint de POS, alta de empresas por API, webhooks |
+| [The Factory HKA](https://thefactoryhka.com.co/documento-equivalente-electronico/) (The Factory HKA Colombia S.A.S.) | Integración directa / API B2B; tipo de servicio no indicado | Sí, los 12 documentos equivalentes de la Res. 165 | Por confirmar | Incluido | Solo cotización | Protocolo (REST o SOAP), contingencia, precio por volumen |
+| [Dataico](https://actualicese.com/dataico-cumplimiento-a-la-dian-y-revolucion-de-la-gestion-empresarial/) (Dataico S.A.S) | Por confirmar | Ofrece POS electrónico propio | Por confirmar | Por confirmar | No revisado | Si expone el POS por API a terceros |
+
+**Descartados para esta decisión.** [MATIAS API](https://matias-api.com/) anuncia POS con contingencia, pero opera como software propio del comercio y aclara que no es proveedor tecnológico. Clarisa publica una [API de documento equivalente POS](https://ayuda.clarisa.co/guia-tecnica-para-consumo-api-documento-equivalente-pos/), pero su nombre no aparece en el listado de la DIAN; hay que confirmar con qué razón social está habilitada antes de considerarla.
+
+**Siguiente paso.** Pedir a Bilidox, Habbiles y The Factory HKA una demo técnica con las preguntas de la lista de criterios, empezando por la contingencia con CUDE propio y el precio para el volumen mensual de tiquetes que tengan las tiendas del piloto.
+
+## 5. Multi-tenant en Neon: un proyecto por cliente y un plano de control
+
+Se mantiene la base de datos por cliente, implementada como un proyecto de Neon por tenant, que es el modelo que Neon recomienda en su [guía de multitenancy](https://neon.com/faqs/postgres-services-saas-tenant-database-provisioning). Encima va una base central pequeña, el plano de control, que sabe dónde vive cada cliente.
+
+**Por qué funciona en costo.** En Neon cada proyecto escala a cero cuando el cliente está inactivo, y un tenant inactivo solo paga almacenamiento. Un POS tiene picos (almuerzo, cierre de caja) y largos periodos quietos, así que encaja. Como referencia, [Jet Admin reportó en septiembre de 2026](https://www.jetadmin.io/blog/neon-pricing/) USD 0,106 por CU-hora en el plan Launch y USD 0,222 en Scale. Los límites de proyectos por plan cambian a menudo; hay que confirmarlos en la [página de precios](https://neon.com/pricing) antes de fijar el modelo comercial.
+
+**Plano de control (base central).** Guarda tenants, planes, sucursales, dispositivos registrados, el id del proyecto Neon, la cadena de conexión cifrada y la versión de esquema de cada tenant. No guarda ventas.
+
+**Resolución del tenant por petición.**
+
+1. El JWT trae `tenantId`, `userId` y `deviceId`.
+2. Un guard de NestJS lo valida y lo guarda en `AsyncLocalStorage` (por ejemplo con `nestjs-cls`). Se evitan los providers con scope de petición porque recrean el grafo de dependencias en cada request.
+3. `TenantPrismaService.get()` devuelve un `PrismaClient` desde un caché LRU por tenant, creado con la cadena *pooled* de Neon y pocas conexiones por cliente.
+4. Las habilidades CASL se calculan con el rol del usuario y se aplican con `@casl/prisma` sobre ese cliente.
+
+**Migraciones a cientos de bases.**
+
+- Un job del plano de control ejecuta `prisma migrate deploy` por tenant, en oleadas: 5 % de clientes, verificación, luego el resto. Registra la versión alcanzada por cada uno.
+- Toda migración sigue el patrón *expand/contract*: primero se agrega, luego se migra el código y al final se elimina lo viejo. Es obligatorio porque habrá cajas offline con versiones anteriores de la app sincronizando contra el esquema nuevo.
+- El protocolo de sync lleva versión. El backend acepta al menos la versión anterior del cliente POS.
+
+**Riesgos que la prueba de concepto debe medir.**
+
+| Riesgo | Qué medir | Mitigación si falla |
+| --- | --- | --- |
+| Arranque en frío al despertar un proyecto | Latencia de la primera consulta | La caja no lo nota (es offline-first); para appPublic, cómputo mínimo encendido en planes pagos |
+| Memoria de muchos `PrismaClient` en un proceso | MB por cliente con 50, 200 y 500 tenants activos | Tamaño del LRU y varias réplicas del backend con afinidad por tenant |
+| Tiempo total de una migración | Minutos para 200 proyectos | Más paralelismo en el job; ventanas nocturnas |
+| Límite de proyectos del plan | Proyectos por organización | Plan de mayor volumen o modelo híbrido |
+
+**Plan B.** Si la prueba no convence, el modelo híbrido es la salida: clientes pequeños en una base compartida con aislamiento por `tenantId` y Row Level Security, y clientes grandes en su propio proyecto. Para que el cambio sea barato, ningún módulo de negocio debe saber cómo se resuelve la conexión; solo `libs/backend/tenancy` lo sabe.
+
+## 6. Versiones del stack: las dos principales están vigentes
+
+NestJS 12 y Angular 22 existen y tienen soporte activo, así que el stack propuesto se mantiene. Solo se ajusta NestJS a la última versión menor.
+
+| Pieza | Propuesta original | Recomendado | Estado verificado (18 nov 2026) |
+| --- | --- | --- | --- |
+| [NestJS](https://endoflife.date/nest) | 12.3 | ^12.5 | v12 estable desde el 27 de agosto de 2026; 12.5.0 publicada el 12 de noviembre de 2026. Núcleo en ESM y TypeScript 6. |
+| [Angular](https://endoflife.date/angular) | 22 | ^22 (última menor) | Publicada el 3 de junio de 2026. Soporte activo hasta junio de 2027 y LTS hasta junio de 2028. |
+| Node.js | — | LTS vigente que cumpla el mínimo de NestJS 12 | NestJS 12 pide Node 20.19+ o 22.12+. |
+| Nx, Prisma, Ionic, Capacitor, Electron, TailAdmin | Sin versión | Última estable al crear el repo | Por verificar el día que se inicie el monorrepo. |
+
+**Un dato que favorece el plan.** [Angular pasó a un lanzamiento mayor por año](https://angular.love/angular-new-release-cycle-release-schedule-change-explained): no habrá Angular 23 a finales de 2026 y su fecha objetivo es junio de 2027. Angular 22 da un año completo de estabilidad para construir el MVP.
+
+**Política de actualización.**
+
+- Versiones exactas en `package.json` (sin `^` en producción) y un solo `package.json` en la raíz del monorrepo, como recomienda Nx.
+- Renovate con actualizaciones de parches automáticas y menores agrupadas por semana.
+- Las versiones mayores se migran en una rama propia con `nx migrate`, una vez al año, después del primer parche de la nueva versión.
+- appPos tiene actualización automática (Electron) y por tienda (móvil). El backend acepta como mínimo la versión anterior del protocolo de sync y bloquea con aviso las cajas demasiado viejas.
+
+## 7. Alcance del MVP: minimercados y tiendas, una sucursal, varias cajas
+
+El MVP apunta a minimercados, tiendas de barrio y droguerías pequeñas; el piloto también arranca con ellos (confirmado). Usan el núcleo completo (catálogo, inventario, caja, DIAN) sin la complejidad de mesas, comandas y red local de un restaurante. Todo lo que se construye para ellos lo reutilizan después los demás nichos.
+
+**Regla de diseño.** El modelo de datos nace completo (variantes, varias bodegas, recetas, lotes, mesas y comandas) aunque la interfaz del MVP muestre solo una parte. Agregar una columna a cientos de bases después es caro; ocultar una pantalla no cuesta nada.
+
+| Módulo | Dentro del MVP | Fuera (fase) |
+| --- | --- | --- |
+| Plataformas de caja | Windows (Electron) y Android | iPad (2) |
+| Venta | Código de barras, búsqueda, productos simples y pesables con báscula de etiqueta, descuentos con permiso | Promociones 2x1 y por volumen (2), variantes en pantalla (2) |
+| Pagos | Efectivo, tarjeta sin integrar, transferencia y billeteras con referencia manual, pagos mixtos | Datáfono integrado y QR de pago (2) |
+| Caja y turnos | Apertura, cierre, arqueo, entradas y salidas de efectivo | Propinas (2) |
+| Inventario | Stock por bodega, kardex, costo promedio, alertas de mínimo, entrada por compra, lotes y vencimientos | Proveedores y órdenes de compra (2), traslados entre sucursales (2) |
+| Fiscal | Tiquete POS electrónico, factura electrónica, notas, contingencia | Documento soporte (3) |
+| Impuestos | IVA, impoconsumo, saludables con vigencias | Retenciones (2) |
+| Usuarios | Roles admin, supervisor y cajero con permisos clave en CASL | Roles personalizados en pantalla (2) |
+| Clientes | Ficha para facturación y búsqueda por documento | Fiados (2), puntos y tarjetas de regalo (3) |
+| Reportes | Ventas del día, por cajero, por producto, impuestos, exportación a Excel | Rentabilidad, horas pico, comparativos (2), conectores contables (3) |
+| Restaurantes | — (modelo de datos incluido) | Mesas, comandas, cocina, hub local, modificadores, recetas, domicilios (2) |
+| Tienda virtual | — | appPublic y appMovil (3) |
+
+**Lo que el MVP debe demostrar.** Que una caja vende y factura 8 horas sin internet y concilia todo al volver. Que un cliente nuevo queda operando en un día, con su proyecto Neon creado automáticamente. Que la DIAN valida el 100 % de los documentos, incluidos los de contingencia.
+
+**Fases siguientes.** La fase 2 suma el módulo de restaurantes y el de moda (variantes, etiquetas, promociones), más fiados y datáfono integrado; los fiados pueden adelantarse si las tiendas de barrio los piden en el piloto. La fase 3 suma la tienda virtual (appPublic y appMovil), fidelización y conectores contables.
+
+## 8. Pruebas de concepto y decisiones abiertas
+
+Antes de construir módulos de negocio hay cuatro pruebas de concepto que pueden cambiar la arquitectura. Conviene hacerlas en las primeras 3 a 4 semanas, en este orden:
+
+- [ ] **Fiscal:** emitir un tiquete POS electrónico y una factura a través del proveedor elegido, en el ambiente de habilitación de la DIAN, incluido un documento en contingencia transmitido después.
+- [ ] **Offline:** dos cajas Electron venden el mismo producto sin red durante una hora y, al reconectar, el stock y los consecutivos cuadran.
+- [ ] **Neon + Prisma:** crear 200 proyectos por API y medir arranque en frío, memoria por `PrismaClient` y tiempo de una migración en todos.
+- [ ] **Hardware:** imprimir el tiquete con QR y abrir el cajón desde Electron (USB) y desde Android (red y Bluetooth) con los equipos de la lista corta.
+
+Mientras se elige el proveedor fiscal, las pruebas offline, Neon y hardware pueden avanzar porque no dependen de él.
+
+| Decisión abierta | Opciones | Recomendación | Quién la cierra |
+| --- | --- | --- | --- |
+| Modelo de habilitación DIAN | Cada comercio con nuestro software; ser proveedor tecnológico; integrarse con un proveedor | Integrarse con un proveedor en el MVP detrás de `FiscalGateway` (decidido el 18 de noviembre de 2026) | Cerrada |
+| Proveedor tecnológico | Bilidox, Habbiles, The Factory HKA | Elegir tras la demo técnica | Equipo, con las respuestas de los proveedores |
+| Numeración en contingencia | La misma del tiquete electrónico o una aparte | Confirmar antes de construir el flujo offline | Asesor tributario |
+| Nicho del piloto | Minimercados o restaurantes | Decidido: minimercados (sección 7) | Cerrada el 18 de noviembre de 2026 |
+| Escritorio | Electron o Tauri | Electron (sección 1) | Equipo técnico |
+| Modelo multi-tenant final | Base por cliente o híbrido | Base por cliente si la prueba de Neon pasa | Resultado de la prueba |
+
+**Riesgo principal.** El módulo fiscal es el camino crítico: sin habilitación ante la DIAN no hay piloto con clientes reales. Elegir el proveedor tecnológico y firmar con él es la primera tarea, en paralelo con las pruebas de concepto.
+
+## Fuentes
+
+- [Resolución 165 de 2023, compilación jurídica DIAN](https://normograma.dian.gov.co/dian/compilacion/docs/resolucion_dian_0165_2023.htm)
+- [Resolución 000165, texto en CIJUF (artículos 21 y 37)](https://cijuf.org.co/normatividad/resolucion/2023/resolucion-000165.html)
+- [NestJS en endoflife.date](https://endoflife.date/nest)
+- [Angular en endoflife.date](https://endoflife.date/angular)
+- [Nuevo ciclo de lanzamientos de Angular (angular.love)](https://angular.love/angular-new-release-cycle-release-schedule-change-explained)
+- [Neon: base de datos por tenant](https://neon.com/faqs/postgres-services-saas-tenant-database-provisioning)
+- [Precios de Neon 2026 (Jet Admin)](https://www.jetadmin.io/blog/neon-pricing/)
+- [Precios oficiales de Neon](https://neon.com/pricing)
+- [DIAN: instructivo de registro y habilitación](https://micrositios.dian.gov.co/sistema-de-facturacion-electronica/?p=333)
+- [DIAN: 3 pasos para facturar electrónicamente](https://www.dian.gov.co/Prensa/Paginas/NG-3-pasos-para-facturar-electronicamente.aspx)
+- [DIAN: listado de proveedores tecnológicos autorizados](https://micrositios.dian.gov.co/sistema-de-facturacion-electronica/proveedores-tecnologicos/)
+- [Concepto DIAN 13246 de 2025](https://incp.org.co/wp-content/uploads/2025/09/Concepto-13246-de-2025-DIAN.pdf)
+- [Actualícese: elementos clave del POS electrónico](https://actualicese.com/elementos-clave-que-debes-conocer-del-nuevo-pos-electronico/)
+- [Bancolombia: documentos equivalentes electrónicos](https://blog.bancolombia.com/negocios/documentos-equivalentes-electronicos/)
+- [Globho: documento equivalente electrónico](https://globho.com/?p=3391)

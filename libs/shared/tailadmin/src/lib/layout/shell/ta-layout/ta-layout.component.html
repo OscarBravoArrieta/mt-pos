@@ -4,15 +4,16 @@
     <ta-backdrop></ta-backdrop>
   </div>
   <div
-      class="flex-1 transition-all duration-300 ease-in-out"
-      [ngClass]="{
-        'xl:ms-[290px]': (isExpanded$ | async) || (isHovered$ | async),
-        'xl:ms-[90px]': (isExpanded$ | async) === false && (isHovered$ | async) === false,
-        'ms-0': (isMobileOpen$ | async)
-      }"
+    class="flex-1 transition-all duration-300 ease-in-out"
+    [ngClass]="{
+      'xl:ms-[290px]': (isExpanded$ | async) || (isHovered$ | async),
+      'xl:ms-[90px]':
+        (isExpanded$ | async) === false && (isHovered$ | async) === false,
+      'ms-0': (isMobileOpen$ | async),
+    }"
   >
     <!-- app header start -->
-    <ta-header/>
+    <ta-header />
     <!-- app header end -->
     <div class="p-4 mx-auto w-full max-w-(--breakpoint-2xl) md:p-6">
       <router-outlet></router-outlet>

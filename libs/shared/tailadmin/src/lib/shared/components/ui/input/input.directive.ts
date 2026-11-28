@@ -8,7 +8,11 @@ import { BrnInput } from '@spartan-ng/brain/input';
 @Directive({
   selector: 'input[ta-input]',
   hostDirectives: [{ directive: BrnInput, inputs: ['id'] }],
-  host: { 'data-slot': 'input', '[class]': 'hostClass', '[disabled]': 'disabled' },
+  host: {
+    'data-slot': 'input',
+    '[class]': 'hostClass',
+    '[disabled]': 'disabled',
+  },
 })
 export class InputDirective {
   @Input({ transform: booleanAttribute }) disabled = false;

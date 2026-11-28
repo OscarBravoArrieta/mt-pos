@@ -6,7 +6,10 @@ describe('ThemeToggle', () => {
   beforeEach(() => {
     localStorage.clear();
     document.documentElement.classList.remove('dark', 'ion-palette-dark');
-    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false }) as MediaQueryList));
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn(() => ({ matches: false }) as MediaQueryList),
+    );
   });
 
   afterEach(() => {
@@ -17,7 +20,9 @@ describe('ThemeToggle', () => {
   function render() {
     const fixture = TestBed.createComponent(ThemeToggle);
     fixture.detectChanges();
-    const button = (fixture.nativeElement as HTMLElement).querySelector('button') as HTMLButtonElement;
+    const button = (fixture.nativeElement as HTMLElement).querySelector(
+      'button',
+    ) as HTMLButtonElement;
     return { fixture, button };
   }
 

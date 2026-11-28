@@ -30,26 +30,26 @@ flowchart TB
 
 La caja principal concentra el hardware y sirve de hub local a las tabletas; el backend envía los documentos al proveedor tecnológico (que firma y transmite a la DIAN) y resuelve en qué proyecto Neon vive cada cliente.
 
-| Punto | Decisión |
-| --- | --- |
-| 1. App de caja | Nueva `appPos`: Angular 22 con Electron en escritorio y Capacitor en Android |
-| 2. Offline | SQLite cifrado por caja, eventos inmutables con outbox, stock como suma de movimientos, un prefijo DIAN por caja |
-| 3. Hardware | Interfaz `HardwarePort`; ESC/POS generado en una librería compartida; datáfono integrado en fase 2 |
-| 4. DIAN offline | XML y CUDE en la caja; un proveedor tecnológico firma y transmite dentro de las 48 h de contingencia |
-| 5. Neon | Un proyecto por cliente, plano de control central, `PrismaClient` en caché por tenant, migraciones en oleadas |
-| 6. Versiones | NestJS ^12.5 y Angular ^22 vigentes; el resto se fija al crear el repo |
+| Punto           | Decisión                                                                                                         |
+| --------------- | ---------------------------------------------------------------------------------------------------------------- |
+| 1. App de caja  | Nueva `appPos`: Angular 22 con Electron en escritorio y Capacitor en Android                                     |
+| 2. Offline      | SQLite cifrado por caja, eventos inmutables con outbox, stock como suma de movimientos, un prefijo DIAN por caja |
+| 3. Hardware     | Interfaz `HardwarePort`; ESC/POS generado en una librería compartida; datáfono integrado en fase 2               |
+| 4. DIAN offline | XML y CUDE en la caja; un proveedor tecnológico firma y transmite dentro de las 48 h de contingencia             |
+| 5. Neon         | Un proyecto por cliente, plano de control central, `PrismaClient` en caché por tenant, migraciones en oleadas    |
+| 6. Versiones    | NestJS ^12.5 y Angular ^22 vigentes; el resto se fija al crear el repo                                           |
 
 ## 1. La app de caja (appPos): la pieza central
 
 Se agrega una cuarta aplicación, `appPos`, que es el punto de venta del cajero, el mesero y la cocina. Es la única que debe vender sin internet y hablar con el hardware, así que define la arquitectura de todo lo demás.
 
-| App | Usuario | Plataforma | Offline | Hardware |
-| --- | --- | --- | --- | --- |
-| `appPos` (nueva) | Cajero, mesero, cocina | Angular 22 + Electron (Windows/Linux) y Capacitor (Android, iPad) | Sí, total | Sí |
-| `appAdmin` | Dueño, administrador, contador | Angular 22 web (TailAdmin) | No (solo lectura en caché) | No |
-| `appPublic` | Cliente final | Angular 22 web, SSR | No | No |
-| `appMovil` | Cliente final | Ionic + Angular + Capacitor | Parcial (catálogo en caché) | No |
-| `appBackend` | — | NestJS 12 + GraphQL + Prisma | — | — |
+| App              | Usuario                        | Plataforma                                                        | Offline                     | Hardware |
+| ---------------- | ------------------------------ | ----------------------------------------------------------------- | --------------------------- | -------- |
+| `appPos` (nueva) | Cajero, mesero, cocina         | Angular 22 + Electron (Windows/Linux) y Capacitor (Android, iPad) | Sí, total                   | Sí       |
+| `appAdmin`       | Dueño, administrador, contador | Angular 22 web (TailAdmin)                                        | No (solo lectura en caché)  | No       |
+| `appPublic`      | Cliente final                  | Angular 22 web, SSR                                               | No                          | No       |
+| `appMovil`       | Cliente final                  | Ionic + Angular + Capacitor                                       | Parcial (catálogo en caché) | No       |
+| `appBackend`     | —                              | NestJS 12 + GraphQL + Prisma                                      | —                           | —        |
 
 **Decisión de plataforma para appPos.** Un solo código Angular con una capa de abstracción de hardware (`HardwarePort`) y dos envoltorios nativos:
 
@@ -89,11 +89,11 @@ El motor de impuestos y el módulo fiscal viven en `shared/` porque se ejecutan 
 
 **Librerías: no compilables y con tres dimensiones de tags.** Las libs no tienen target `build`: cada app compila su código fuente con su propio bundler y las resuelve por path alias en `tsconfig.base.json` (`@mt-pos/<carpeta>-<nombre>`, p. ej. `@mt-pos/shared-tax`). Cada proyecto lleva tres tags y `@nx/enforce-module-boundaries` (en `eslint.config.mjs`) los hace cumplir:
 
-| Tag | Valores | Regla |
-| --- | --- | --- |
-| `scope:` | `shared`, `pos`, `backend`, `admin`, `public`, `movil` | Cada app usa lo suyo y `shared`. `public` y `movil` no usan `pos` ni `domain:fiscal`. |
-| `type:` | `app`, `feature`, `ui`, `data-access`, `domain`, `util` | Las capas solo dependen hacia abajo: feature → ui / data-access → domain → util. |
-| `platform:` | `agnostic`, `angular`, `node` | `agnostic` es TypeScript puro: no importa Angular, Ionic, Capacitor, NestJS, Prisma, Electron, rxjs ni módulos de Node, y su `tsconfig` no incluye `dom`. `angular` y `node` no se mezclan. |
+| Tag         | Valores                                                 | Regla                                                                                                                                                                                       |
+| ----------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scope:`    | `shared`, `pos`, `backend`, `admin`, `public`, `movil`  | Cada app usa lo suyo y `shared`. `public` y `movil` no usan `pos` ni `domain:fiscal`.                                                                                                       |
+| `type:`     | `app`, `feature`, `ui`, `data-access`, `domain`, `util` | Las capas solo dependen hacia abajo: feature → ui / data-access → domain → util.                                                                                                            |
+| `platform:` | `agnostic`, `angular`, `node`                           | `agnostic` es TypeScript puro: no importa Angular, Ionic, Capacitor, NestJS, Prisma, Electron, rxjs ni módulos de Node, y su `tsconfig` no incluye `dom`. `angular` y `node` no se mezclan. |
 
 `shared/domain`, `contracts`, `tax` y `fiscal-co` son `platform:agnostic`; por eso dan el mismo resultado en la caja y en el backend. Lo que necesite un runtime concreto (hash, SQLite, impresora) entra por un puerto definido en la lib agnóstica y lo implementa la app o una lib `angular`/`node`. Las libs nuevas de TypeScript puro se generan con `nx g @nx/js:library` (valores por defecto en `nx.json`).
 
@@ -103,15 +103,15 @@ Cada caja tiene su propia base SQLite y registra todo como eventos inmutables. L
 
 **Base local.** SQLite cifrado con SQLCipher en ambos envoltorios (`better-sqlite3` en Electron, `@capacitor-community/sqlite` en móvil). Las migraciones locales viven en `libs/pos/local-db` y se versionan junto con el esquema Prisma. La caja guarda solo lo que su sucursal necesita:
 
-| Dato | Dirección | Quién gana en conflicto |
-| --- | --- | --- |
-| Ventas, pagos, anulaciones, movimientos de caja | Caja → nube | La caja (hechos inmutables) |
-| Movimientos de inventario (kardex) | Caja → nube | Se suman, no se sobrescriben |
-| Turnos y arqueos | Caja → nube | La caja dueña del turno |
-| Clientes creados en caja | Ambos sentidos | Último cambio por campo; se deduplica por NIT/cédula |
-| Catálogo, precios, impuestos, promociones | Nube → caja | La nube (se editan en appAdmin) |
-| Usuarios y reglas CASL | Nube → caja | La nube |
-| Rangos de numeración DIAN | Nube → caja | La nube asigna, la caja consume |
+| Dato                                            | Dirección      | Quién gana en conflicto                              |
+| ----------------------------------------------- | -------------- | ---------------------------------------------------- |
+| Ventas, pagos, anulaciones, movimientos de caja | Caja → nube    | La caja (hechos inmutables)                          |
+| Movimientos de inventario (kardex)              | Caja → nube    | Se suman, no se sobrescriben                         |
+| Turnos y arqueos                                | Caja → nube    | La caja dueña del turno                              |
+| Clientes creados en caja                        | Ambos sentidos | Último cambio por campo; se deduplica por NIT/cédula |
+| Catálogo, precios, impuestos, promociones       | Nube → caja    | La nube (se editan en appAdmin)                      |
+| Usuarios y reglas CASL                          | Nube → caja    | La nube                                              |
+| Rangos de numeración DIAN                       | Nube → caja    | La nube asigna, la caja consume                      |
 
 **Protocolo de sincronización.**
 
@@ -133,14 +133,14 @@ Cada caja tiene su propia base SQLite y registra todo como eventos inmutables. L
 
 La app Angular nunca habla con un dispositivo directamente. Llama a `HardwarePort` (imprimir, abrir cajón, leer peso, cobrar con datáfono) y cada envoltorio nativo implementa los adaptadores que puede soportar.
 
-| Dispositivo | Escritorio (Electron) | Android (Capacitor) | iPad (Capacitor) | Fase |
-| --- | --- | --- | --- | --- |
-| Impresora térmica ESC/POS | USB, red (TCP 9100), serie | Red, Bluetooth, impresora integrada del equipo | Solo red | MVP |
-| Cajón monedero | Pulso por la impresora (RJ11) | Pulso por la impresora | Pulso por la impresora | MVP |
-| Lector de códigos | Teclado HID | Teclado HID o cámara | Teclado HID o cámara | MVP |
-| Báscula con etiqueta | Código EAN-13 con peso o precio | Igual | Igual | MVP |
-| Báscula conectada | Serie / USB-serie | Bluetooth (según modelo) | No | Fase 2 |
-| Datáfono integrado | SDK del adquirente | SDK del adquirente | No | Fase 2 |
+| Dispositivo               | Escritorio (Electron)           | Android (Capacitor)                            | iPad (Capacitor)       | Fase   |
+| ------------------------- | ------------------------------- | ---------------------------------------------- | ---------------------- | ------ |
+| Impresora térmica ESC/POS | USB, red (TCP 9100), serie      | Red, Bluetooth, impresora integrada del equipo | Solo red               | MVP    |
+| Cajón monedero            | Pulso por la impresora (RJ11)   | Pulso por la impresora                         | Pulso por la impresora | MVP    |
+| Lector de códigos         | Teclado HID                     | Teclado HID o cámara                           | Teclado HID o cámara   | MVP    |
+| Báscula con etiqueta      | Código EAN-13 con peso o precio | Igual                                          | Igual                  | MVP    |
+| Báscula conectada         | Serie / USB-serie               | Bluetooth (según modelo)                       | No                     | Fase 2 |
+| Datáfono integrado        | SDK del adquirente              | SDK del adquirente                             | No                     | Fase 2 |
 
 **Decisiones concretas.**
 
@@ -195,11 +195,11 @@ La habilitación es el trámite con el que la DIAN autoriza a un comercio a emit
 
 **Las tres opciones para nuestro SaaS.**
 
-| Modelo | Cómo funciona | Ventaja | Costo o riesgo |
-| --- | --- | --- | --- |
-| Software adquirido por el comercio | Cada cliente se registra con nuestro software y pasa su propio set de pruebas | Control total del XML, la firma y la contingencia | El trámite entra en el onboarding de cada cliente; hay que automatizar el set de pruebas desde appAdmin |
-| Ser proveedor tecnológico | La DIAN nos autoriza mediante resolución motivada; los comercios nos declaran como proveedor | Onboarding más simple y un servicio que se puede cobrar | Habilitación mucho más exigente que la del comercio; requisitos por consultar |
-| Integrarse con un proveedor existente | El proveedor firma, transmite y conserva; el POS lo llama por API | Lo más rápido para el piloto | Costo por documento y dependencia de cómo maneja la contingencia |
+| Modelo                                | Cómo funciona                                                                                | Ventaja                                                 | Costo o riesgo                                                                                          |
+| ------------------------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Software adquirido por el comercio    | Cada cliente se registra con nuestro software y pasa su propio set de pruebas                | Control total del XML, la firma y la contingencia       | El trámite entra en el onboarding de cada cliente; hay que automatizar el set de pruebas desde appAdmin |
+| Ser proveedor tecnológico             | La DIAN nos autoriza mediante resolución motivada; los comercios nos declaran como proveedor | Onboarding más simple y un servicio que se puede cobrar | Habilitación mucho más exigente que la del comercio; requisitos por consultar                           |
+| Integrarse con un proveedor existente | El proveedor firma, transmite y conserva; el POS lo llama por API                            | Lo más rápido para el piloto                            | Costo por documento y dependencia de cómo maneja la contingencia                                        |
 
 El puerto `FiscalGateway` aísla al proveedor elegido: si hay que cambiarlo, la caja no se toca. Si se elige un proveedor, hay que confirmar que acepta documentos con el CUDE ya generado por la caja en contingencia; de eso depende que el flujo offline funcione como está diseñado.
 
@@ -216,12 +216,12 @@ El puerto `FiscalGateway` aísla al proveedor elegido: si hay que cambiarlo, la 
 
 **Candidatos (revisión del 18 de noviembre de 2026).** Todos figuran en el [listado de proveedores tecnológicos autorizados de la DIAN](https://micrositios.dian.gov.co/sistema-de-facturacion-electronica/proveedores-tecnologicos/) (96 empresas, corte aparente del 15 de octubre de 2026) y anuncian tiquete POS electrónico. Ninguno publica cómo maneja documentos con CUDE calculado offline; es la primera pregunta para cada uno.
 
-| Proveedor (razón social) | API | POS electrónico | Pruebas | Certificado | Precio publicado | Por confirmar |
-| --- | --- | --- | --- | --- | --- | --- |
-| [Bilidox](https://bilidox.com/) (Grafosoft SAS) | REST, JSON, JWT | Sí, con notas de ajuste | Ambiente de pruebas 24/7 sin costo | No indica | Desde COP 24.000/año por 15 documentos; 100 documentos por COP 60.000/año | Planes de alto volumen, multiempresa, webhooks; ISO 27001:2022 certificada |
-| [Habbiles](https://www.habbiles.com/) (Arquitecsoft S.A.S.) | REST, encabezado por empresa (`x-company-id`), plan multicliente para casas de software | Anunciado; la documentación pública de la API solo muestra factura y notas | Ambiente de pruebas | No confirmado | Tarifa por documento, sin planes prepagados | Endpoint de POS, alta de empresas por API, webhooks |
-| [The Factory HKA](https://thefactoryhka.com.co/documento-equivalente-electronico/) (The Factory HKA Colombia S.A.S.) | Integración directa / API B2B; tipo de servicio no indicado | Sí, los 12 documentos equivalentes de la Res. 165 | Por confirmar | Incluido | Solo cotización | Protocolo (REST o SOAP), contingencia, precio por volumen |
-| [Dataico](https://actualicese.com/dataico-cumplimiento-a-la-dian-y-revolucion-de-la-gestion-empresarial/) (Dataico S.A.S) | Por confirmar | Ofrece POS electrónico propio | Por confirmar | Por confirmar | No revisado | Si expone el POS por API a terceros |
+| Proveedor (razón social)                                                                                                  | API                                                                                     | POS electrónico                                                            | Pruebas                            | Certificado   | Precio publicado                                                          | Por confirmar                                                              |
+| ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- | ---------------------------------- | ------------- | ------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| [Bilidox](https://bilidox.com/) (Grafosoft SAS)                                                                           | REST, JSON, JWT                                                                         | Sí, con notas de ajuste                                                    | Ambiente de pruebas 24/7 sin costo | No indica     | Desde COP 24.000/año por 15 documentos; 100 documentos por COP 60.000/año | Planes de alto volumen, multiempresa, webhooks; ISO 27001:2022 certificada |
+| [Habbiles](https://www.habbiles.com/) (Arquitecsoft S.A.S.)                                                               | REST, encabezado por empresa (`x-company-id`), plan multicliente para casas de software | Anunciado; la documentación pública de la API solo muestra factura y notas | Ambiente de pruebas                | No confirmado | Tarifa por documento, sin planes prepagados                               | Endpoint de POS, alta de empresas por API, webhooks                        |
+| [The Factory HKA](https://thefactoryhka.com.co/documento-equivalente-electronico/) (The Factory HKA Colombia S.A.S.)      | Integración directa / API B2B; tipo de servicio no indicado                             | Sí, los 12 documentos equivalentes de la Res. 165                          | Por confirmar                      | Incluido      | Solo cotización                                                           | Protocolo (REST o SOAP), contingencia, precio por volumen                  |
+| [Dataico](https://actualicese.com/dataico-cumplimiento-a-la-dian-y-revolucion-de-la-gestion-empresarial/) (Dataico S.A.S) | Por confirmar                                                                           | Ofrece POS electrónico propio                                              | Por confirmar                      | Por confirmar | No revisado                                                               | Si expone el POS por API a terceros                                        |
 
 **Descartados para esta decisión.** [MATIAS API](https://matias-api.com/) anuncia POS con contingencia, pero opera como software propio del comercio y aclara que no es proveedor tecnológico. Clarisa publica una [API de documento equivalente POS](https://ayuda.clarisa.co/guia-tecnica-para-consumo-api-documento-equivalente-pos/), pero su nombre no aparece en el listado de la DIAN; hay que confirmar con qué razón social está habilitada antes de considerarla.
 
@@ -239,23 +239,23 @@ Se mantiene la base de datos por cliente, implementada como un proyecto de Neon 
 
 1. El JWT trae `tenantId`, `userId` y `deviceId`.
 2. Un guard de NestJS lo valida y lo guarda en `AsyncLocalStorage` (por ejemplo con `nestjs-cls`). Se evitan los providers con scope de petición porque recrean el grafo de dependencias en cada request.
-3. `TenantPrismaService.get()` devuelve un `PrismaClient` desde un caché LRU por tenant, creado con la cadena *pooled* de Neon y pocas conexiones por cliente.
+3. `TenantPrismaService.get()` devuelve un `PrismaClient` desde un caché LRU por tenant, creado con la cadena _pooled_ de Neon y pocas conexiones por cliente.
 4. Las habilidades CASL se calculan con el rol del usuario y se aplican con `@casl/prisma` sobre ese cliente.
 
 **Migraciones a cientos de bases.**
 
 - Un job del plano de control ejecuta `prisma migrate deploy` por tenant, en oleadas: 5 % de clientes, verificación, luego el resto. Registra la versión alcanzada por cada uno.
-- Toda migración sigue el patrón *expand/contract*: primero se agrega, luego se migra el código y al final se elimina lo viejo. Es obligatorio porque habrá cajas offline con versiones anteriores de la app sincronizando contra el esquema nuevo.
+- Toda migración sigue el patrón _expand/contract_: primero se agrega, luego se migra el código y al final se elimina lo viejo. Es obligatorio porque habrá cajas offline con versiones anteriores de la app sincronizando contra el esquema nuevo.
 - El protocolo de sync lleva versión. El backend acepta al menos la versión anterior del cliente POS.
 
 **Riesgos que la prueba de concepto debe medir.**
 
-| Riesgo | Qué medir | Mitigación si falla |
-| --- | --- | --- |
-| Arranque en frío al despertar un proyecto | Latencia de la primera consulta | La caja no lo nota (es offline-first); para appPublic, cómputo mínimo encendido en planes pagos |
-| Memoria de muchos `PrismaClient` en un proceso | MB por cliente con 50, 200 y 500 tenants activos | Tamaño del LRU y varias réplicas del backend con afinidad por tenant |
-| Tiempo total de una migración | Minutos para 200 proyectos | Más paralelismo en el job; ventanas nocturnas |
-| Límite de proyectos del plan | Proyectos por organización | Plan de mayor volumen o modelo híbrido |
+| Riesgo                                         | Qué medir                                        | Mitigación si falla                                                                             |
+| ---------------------------------------------- | ------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| Arranque en frío al despertar un proyecto      | Latencia de la primera consulta                  | La caja no lo nota (es offline-first); para appPublic, cómputo mínimo encendido en planes pagos |
+| Memoria de muchos `PrismaClient` en un proceso | MB por cliente con 50, 200 y 500 tenants activos | Tamaño del LRU y varias réplicas del backend con afinidad por tenant                            |
+| Tiempo total de una migración                  | Minutos para 200 proyectos                       | Más paralelismo en el job; ventanas nocturnas                                                   |
+| Límite de proyectos del plan                   | Proyectos por organización                       | Plan de mayor volumen o modelo híbrido                                                          |
 
 **Plan B.** Si la prueba no convence, el modelo híbrido es la salida: clientes pequeños en una base compartida con aislamiento por `tenantId` y Row Level Security, y clientes grandes en su propio proyecto. Para que el cambio sea barato, ningún módulo de negocio debe saber cómo se resuelve la conexión; solo `libs/backend/tenancy` lo sabe.
 
@@ -263,12 +263,12 @@ Se mantiene la base de datos por cliente, implementada como un proyecto de Neon 
 
 NestJS 12 y Angular 22 existen y tienen soporte activo, así que el stack propuesto se mantiene. Solo se ajusta NestJS a la última versión menor.
 
-| Pieza | Propuesta original | Recomendado | Estado verificado (18 nov 2026) |
-| --- | --- | --- | --- |
-| [NestJS](https://endoflife.date/nest) | 12.3 | ^12.5 | v12 estable desde el 27 de agosto de 2026; 12.5.0 publicada el 12 de noviembre de 2026. Núcleo en ESM y TypeScript 6. |
-| [Angular](https://endoflife.date/angular) | 22 | ^22 (última menor) | Publicada el 3 de junio de 2026. Soporte activo hasta junio de 2027 y LTS hasta junio de 2028. |
-| Node.js | — | LTS vigente que cumpla el mínimo de NestJS 12 | NestJS 12 pide Node 20.19+ o 22.12+. |
-| Nx, Prisma, Ionic, Capacitor, Electron, TailAdmin | Sin versión | Última estable al crear el repo | Por verificar el día que se inicie el monorrepo. |
+| Pieza                                             | Propuesta original | Recomendado                                   | Estado verificado (18 nov 2026)                                                                                       |
+| ------------------------------------------------- | ------------------ | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| [NestJS](https://endoflife.date/nest)             | 12.3               | ^12.5                                         | v12 estable desde el 27 de agosto de 2026; 12.5.0 publicada el 12 de noviembre de 2026. Núcleo en ESM y TypeScript 6. |
+| [Angular](https://endoflife.date/angular)         | 22                 | ^22 (última menor)                            | Publicada el 3 de junio de 2026. Soporte activo hasta junio de 2027 y LTS hasta junio de 2028.                        |
+| Node.js                                           | —                  | LTS vigente que cumpla el mínimo de NestJS 12 | NestJS 12 pide Node 20.19+ o 22.12+.                                                                                  |
+| Nx, Prisma, Ionic, Capacitor, Electron, TailAdmin | Sin versión        | Última estable al crear el repo               | Por verificar el día que se inicie el monorrepo.                                                                      |
 
 **Un dato que favorece el plan.** [Angular pasó a un lanzamiento mayor por año](https://angular.love/angular-new-release-cycle-release-schedule-change-explained): no habrá Angular 23 a finales de 2026 y su fecha objetivo es junio de 2027. Angular 22 da un año completo de estabilidad para construir el MVP.
 
@@ -285,20 +285,20 @@ El MVP apunta a minimercados, tiendas de barrio y droguerías pequeñas; el pilo
 
 **Regla de diseño.** El modelo de datos nace completo (variantes, varias bodegas, recetas, lotes, mesas y comandas) aunque la interfaz del MVP muestre solo una parte. Agregar una columna a cientos de bases después es caro; ocultar una pantalla no cuesta nada.
 
-| Módulo | Dentro del MVP | Fuera (fase) |
-| --- | --- | --- |
-| Plataformas de caja | Windows (Electron) y Android | iPad (2) |
-| Venta | Código de barras, búsqueda, productos simples y pesables con báscula de etiqueta, descuentos con permiso | Promociones 2x1 y por volumen (2), variantes en pantalla (2) |
-| Pagos | Efectivo, tarjeta sin integrar, transferencia y billeteras con referencia manual, pagos mixtos | Datáfono integrado y QR de pago (2) |
-| Caja y turnos | Apertura, cierre, arqueo, entradas y salidas de efectivo | Propinas (2) |
-| Inventario | Stock por bodega, kardex, costo promedio, alertas de mínimo, entrada por compra, lotes y vencimientos | Proveedores y órdenes de compra (2), traslados entre sucursales (2) |
-| Fiscal | Tiquete POS electrónico, factura electrónica, notas, contingencia | Documento soporte (3) |
-| Impuestos | IVA, impoconsumo, saludables con vigencias | Retenciones (2) |
-| Usuarios | Roles admin, supervisor y cajero con permisos clave en CASL | Roles personalizados en pantalla (2) |
-| Clientes | Ficha para facturación y búsqueda por documento | Fiados (2), puntos y tarjetas de regalo (3) |
-| Reportes | Ventas del día, por cajero, por producto, impuestos, exportación a Excel | Rentabilidad, horas pico, comparativos (2), conectores contables (3) |
-| Restaurantes | — (modelo de datos incluido) | Mesas, comandas, cocina, hub local, modificadores, recetas, domicilios (2) |
-| Tienda virtual | — | appPublic y appMovil (3) |
+| Módulo              | Dentro del MVP                                                                                           | Fuera (fase)                                                               |
+| ------------------- | -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Plataformas de caja | Windows (Electron) y Android                                                                             | iPad (2)                                                                   |
+| Venta               | Código de barras, búsqueda, productos simples y pesables con báscula de etiqueta, descuentos con permiso | Promociones 2x1 y por volumen (2), variantes en pantalla (2)               |
+| Pagos               | Efectivo, tarjeta sin integrar, transferencia y billeteras con referencia manual, pagos mixtos           | Datáfono integrado y QR de pago (2)                                        |
+| Caja y turnos       | Apertura, cierre, arqueo, entradas y salidas de efectivo                                                 | Propinas (2)                                                               |
+| Inventario          | Stock por bodega, kardex, costo promedio, alertas de mínimo, entrada por compra, lotes y vencimientos    | Proveedores y órdenes de compra (2), traslados entre sucursales (2)        |
+| Fiscal              | Tiquete POS electrónico, factura electrónica, notas, contingencia                                        | Documento soporte (3)                                                      |
+| Impuestos           | IVA, impoconsumo, saludables con vigencias                                                               | Retenciones (2)                                                            |
+| Usuarios            | Roles admin, supervisor y cajero con permisos clave en CASL                                              | Roles personalizados en pantalla (2)                                       |
+| Clientes            | Ficha para facturación y búsqueda por documento                                                          | Fiados (2), puntos y tarjetas de regalo (3)                                |
+| Reportes            | Ventas del día, por cajero, por producto, impuestos, exportación a Excel                                 | Rentabilidad, horas pico, comparativos (2), conectores contables (3)       |
+| Restaurantes        | — (modelo de datos incluido)                                                                             | Mesas, comandas, cocina, hub local, modificadores, recetas, domicilios (2) |
+| Tienda virtual      | —                                                                                                        | appPublic y appMovil (3)                                                   |
 
 **Lo que el MVP debe demostrar.** Que una caja vende y factura 8 horas sin internet y concilia todo al volver. Que un cliente nuevo queda operando en un día, con su proyecto Neon creado automáticamente. Que la DIAN valida el 100 % de los documentos, incluidos los de contingencia.
 
@@ -315,14 +315,14 @@ Antes de construir módulos de negocio hay cuatro pruebas de concepto que pueden
 
 Mientras se elige el proveedor fiscal, las pruebas offline, Neon y hardware pueden avanzar porque no dependen de él.
 
-| Decisión abierta | Opciones | Recomendación | Quién la cierra |
-| --- | --- | --- | --- |
-| Modelo de habilitación DIAN | Cada comercio con nuestro software; ser proveedor tecnológico; integrarse con un proveedor | Integrarse con un proveedor en el MVP detrás de `FiscalGateway` (decidido el 18 de noviembre de 2026) | Cerrada |
-| Proveedor tecnológico | Bilidox, Habbiles, The Factory HKA | Elegir tras la demo técnica | Equipo, con las respuestas de los proveedores |
-| Numeración en contingencia | La misma del tiquete electrónico o una aparte | Confirmar antes de construir el flujo offline | Asesor tributario |
-| Nicho del piloto | Minimercados o restaurantes | Decidido: minimercados (sección 7) | Cerrada el 18 de noviembre de 2026 |
-| Escritorio | Electron o Tauri | Electron (sección 1) | Equipo técnico |
-| Modelo multi-tenant final | Base por cliente o híbrido | Base por cliente si la prueba de Neon pasa | Resultado de la prueba |
+| Decisión abierta            | Opciones                                                                                   | Recomendación                                                                                         | Quién la cierra                               |
+| --------------------------- | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| Modelo de habilitación DIAN | Cada comercio con nuestro software; ser proveedor tecnológico; integrarse con un proveedor | Integrarse con un proveedor en el MVP detrás de `FiscalGateway` (decidido el 18 de noviembre de 2026) | Cerrada                                       |
+| Proveedor tecnológico       | Bilidox, Habbiles, The Factory HKA                                                         | Elegir tras la demo técnica                                                                           | Equipo, con las respuestas de los proveedores |
+| Numeración en contingencia  | La misma del tiquete electrónico o una aparte                                              | Confirmar antes de construir el flujo offline                                                         | Asesor tributario                             |
+| Nicho del piloto            | Minimercados o restaurantes                                                                | Decidido: minimercados (sección 7)                                                                    | Cerrada el 18 de noviembre de 2026            |
+| Escritorio                  | Electron o Tauri                                                                           | Electron (sección 1)                                                                                  | Equipo técnico                                |
+| Modelo multi-tenant final   | Base por cliente o híbrido                                                                 | Base por cliente si la prueba de Neon pasa                                                            | Resultado de la prueba                        |
 
 **Riesgo principal.** El módulo fiscal es el camino crítico: sin habilitación ante la DIAN no hay piloto con clientes reales. Elegir el proveedor tecnológico y firmar con él es la primera tarea, en paralelo con las pruebas de concepto.
 

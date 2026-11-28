@@ -28,8 +28,10 @@
    *   - Acumin Variable Concept: tipografía por defecto de la marca.
    *   - Myriad Pro: documentos y tarjetas.
    */
-  --font-brand-display: 'Neuropolitical', 'NeuropoliticalRg-Regular', system-ui, sans-serif;
-  --font-brand-sans: 'Acumin Variable Concept', 'Myriad Pro', system-ui, sans-serif;
+  --font-brand-display:
+    'Neuropolitical', 'NeuropoliticalRg-Regular', system-ui, sans-serif;
+  --font-brand-sans:
+    'Acumin Variable Concept', 'Myriad Pro', system-ui, sans-serif;
 }
 
 /*

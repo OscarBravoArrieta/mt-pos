@@ -9,7 +9,11 @@ describe('UserDropdownComponent', () => {
     TestBed.configureTestingModule({
       providers: [
         provideRouter([]),
-        provideUserSession({ user: signal(user), signInPath: '/ingresar', signOut }),
+        provideUserSession({
+          user: signal(user),
+          signInPath: '/ingresar',
+          signOut,
+        }),
       ],
     });
     const fixture = TestBed.createComponent(UserDropdownComponent);
@@ -25,7 +29,10 @@ describe('UserDropdownComponent', () => {
   });
 
   it('con sesión muestra iniciales, nombre y permite cerrar sesión', () => {
-    const { fixture, root, signOut } = render({ name: 'Ana María Gómez', email: 'ana@tienda.co' });
+    const { fixture, root, signOut } = render({
+      name: 'Ana María Gómez',
+      email: 'ana@tienda.co',
+    });
     expect(root.textContent).toContain('AM');
     expect(root.textContent).toContain('Ana María Gómez');
 

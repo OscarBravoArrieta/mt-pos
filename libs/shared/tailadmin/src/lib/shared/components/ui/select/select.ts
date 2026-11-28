@@ -1,4 +1,10 @@
-import { ChangeDetectionStrategy, Component, Directive, inject, Input } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  Directive,
+  inject,
+  Input,
+} from '@angular/core';
 import {
   BrnPopover,
   BrnPopoverContent,
@@ -29,7 +35,14 @@ import {
     },
     {
       directive: BrnPopover,
-      inputs: ['align', 'closeOnOutsidePointerEvents', 'sideOffset', 'state', 'offsetX', 'scrollStrategy'],
+      inputs: [
+        'align',
+        'closeOnOutsidePointerEvents',
+        'sideOffset',
+        'state',
+        'offsetX',
+        'scrollStrategy',
+      ],
       outputs: ['stateChanged', 'closed'],
     },
   ],
@@ -91,7 +104,8 @@ export class SelectTriggerComponent {
   hostDirectives: [{ directive: BrnSelectValue, inputs: ['placeholder'] }],
   host: {
     '[attr.data-slot]': '!_hidden() ? "select-value" : null',
-    class: 'min-w-0 truncate data-hidden:hidden text-gray-800 dark:text-white/90 data-[placeholder]:text-gray-400 dark:data-[placeholder]:text-gray-500',
+    class:
+      'min-w-0 truncate data-hidden:hidden text-gray-800 dark:text-white/90 data-[placeholder]:text-gray-400 dark:data-[placeholder]:text-gray-500',
   },
   template: ``,
 })
@@ -104,7 +118,9 @@ export class SelectValueComponent {
   // Directiva estructural (*taSelectPortal): su selector debe ir en camelCase.
   // eslint-disable-next-line @angular-eslint/directive-selector
   selector: '[taSelectPortal]',
-  hostDirectives: [{ directive: BrnPopoverContent, inputs: ['context', 'class'] }],
+  hostDirectives: [
+    { directive: BrnPopoverContent, inputs: ['context', 'class'] },
+  ],
 })
 export class SelectPortalDirective {}
 
@@ -127,7 +143,9 @@ export class SelectContentComponent {}
 
 @Component({
   selector: 'ta-select-item',
-  hostDirectives: [{ directive: BrnSelectItem, inputs: ['id', 'disabled', 'value'] }],
+  hostDirectives: [
+    { directive: BrnSelectItem, inputs: ['id', 'disabled', 'value'] },
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     'data-slot': 'select-item',

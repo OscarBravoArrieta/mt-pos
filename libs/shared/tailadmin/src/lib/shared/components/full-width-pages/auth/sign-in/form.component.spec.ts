@@ -19,7 +19,9 @@ describe('SignInFormFieldsComponent', () => {
     expect(root.textContent).toContain('Correo');
     expect(root.textContent).toContain('Contraseña');
     expect(root.textContent).toContain('Mantener la sesión iniciada');
-    expect(root.querySelector('button[type="submit"]')?.textContent?.trim()).toBe('Ingresar');
+    expect(
+      root.querySelector('button[type="submit"]')?.textContent?.trim(),
+    ).toBe('Ingresar');
   });
 
   it('valida los campos obligatorios sin emitir', () => {
@@ -34,7 +36,11 @@ describe('SignInFormFieldsComponent', () => {
 
   it('rechaza un correo inválido', () => {
     const { fixture, root, submit } = render();
-    fixture.componentInstance.signInForm.setValue({ email: 'no-es-correo', password: 'x', keepLoggedIn: false });
+    fixture.componentInstance.signInForm.setValue({
+      email: 'no-es-correo',
+      password: 'x',
+      keepLoggedIn: false,
+    });
     submit();
     expect(root.textContent).toContain('Escriba un correo válido.');
   });
@@ -43,16 +49,24 @@ describe('SignInFormFieldsComponent', () => {
     const { fixture, submit } = render();
     const emitted: SignInFormData[] = [];
     fixture.componentInstance.formSubmit.subscribe((d) => emitted.push(d));
-    fixture.componentInstance.signInForm.setValue({ email: 'ana@tienda.co', password: 'secreta', keepLoggedIn: true });
+    fixture.componentInstance.signInForm.setValue({
+      email: 'ana@tienda.co',
+      password: 'secreta',
+      keepLoggedIn: true,
+    });
     submit();
-    expect(emitted).toEqual([{ email: 'ana@tienda.co', password: 'secreta', keepLoggedIn: true }]);
+    expect(emitted).toEqual([
+      { email: 'ana@tienda.co', password: 'secreta', keepLoggedIn: true },
+    ]);
   });
 
   it('mientras la app valida, deshabilita el botón y cambia su texto', () => {
     const { fixture, root } = render();
     fixture.componentRef.setInput('submitting', true);
     fixture.detectChanges();
-    const button = root.querySelector('button[type="submit"]') as HTMLButtonElement;
+    const button = root.querySelector(
+      'button[type="submit"]',
+    ) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
     expect(button.textContent?.trim()).toBe('Ingresando…');
   });

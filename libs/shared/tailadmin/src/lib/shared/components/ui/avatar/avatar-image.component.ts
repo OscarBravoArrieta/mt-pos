@@ -1,4 +1,11 @@
-import { Component, Input, inject, ViewChild, ElementRef, AfterViewInit } from '@angular/core';
+import {
+  Component,
+  Input,
+  inject,
+  ViewChild,
+  ElementRef,
+  AfterViewInit,
+} from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { AvatarComponent } from './avatar.component';
 
@@ -21,7 +28,7 @@ import { AvatarComponent } from './avatar.component';
     :host {
       display: contents;
     }
-  `
+  `,
 })
 export class AvatarImageComponent implements AfterViewInit {
   @Input() src!: string;

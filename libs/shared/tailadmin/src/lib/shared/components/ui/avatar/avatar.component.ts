@@ -42,7 +42,9 @@ export type AvatarStatus = 'online' | 'offline' | 'busy' | 'none';
       <span
         brnAvatarFallback
         data-slot="avatar-fallback"
-        class="absolute inset-0 flex size-full items-center justify-center rounded-full bg-[#F3F4F6] text-gray-700 dark:bg-[rgba(255,255,255,0.05)] dark:text-gray-400 {{ fallbackTextSizeClasses[normalizedSize] }}"
+        class="absolute inset-0 flex size-full items-center justify-center rounded-full bg-[#F3F4F6] text-gray-700 dark:bg-[rgba(255,255,255,0.05)] dark:text-gray-400 {{
+          fallbackTextSizeClasses[normalizedSize]
+        }}"
       >
         {{ fallback }}
       </span>
@@ -52,7 +54,9 @@ export type AvatarStatus = 'online' | 'offline' | 'busy' | 'none';
       <span
         data-slot="avatar-badge"
         [attr.data-variant]="status"
-        class="text-primary-foreground absolute top-0 end-0 z-10 inline-flex items-center justify-center rounded-full bg-blend-color ring-2 ring-white select-none dark:ring-black {{ statusSizeClasses[normalizedSize] }} {{ statusColorClasses[status] }}"
+        class="text-primary-foreground absolute top-0 end-0 z-10 inline-flex items-center justify-center rounded-full bg-blend-color ring-2 ring-white select-none dark:ring-black {{
+          statusSizeClasses[normalizedSize]
+        }} {{ statusColorClasses[status] }}"
       ></span>
     }
 
@@ -114,7 +118,10 @@ export class AvatarComponent {
     xl: 'size-14',
   };
 
-  fallbackTextSizeClasses: Record<'xs' | 'sm' | 'default' | 'lg' | 'xl', string> = {
+  fallbackTextSizeClasses: Record<
+    'xs' | 'sm' | 'default' | 'lg' | 'xl',
+    string
+  > = {
     xs: 'text-xs',
     sm: 'text-xs',
     default: 'text-sm',

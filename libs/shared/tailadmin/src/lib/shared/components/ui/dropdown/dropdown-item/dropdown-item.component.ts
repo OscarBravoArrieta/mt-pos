@@ -5,7 +5,7 @@ import { RouterModule } from '@angular/router';
 @Component({
   selector: 'ta-dropdown-item',
   templateUrl: './dropdown-item.component.html',
-  imports: [CommonModule, RouterModule]
+  imports: [CommonModule, RouterModule],
 })
 export class DropdownItemComponent {
   @Input() baseClassName =
@@ -23,7 +23,13 @@ export class DropdownItemComponent {
       const strip = (v: string) =>
         v
           .split(/\s+/)
-          .filter((c) => c && !/^(dark:)?(hover:|focus-visible:)?(text|bg)-(gray|white|red|black)/.test(c))
+          .filter(
+            (c) =>
+              c &&
+              !/^(dark:)?(hover:|focus-visible:)?(text|bg)-(gray|white|red|black)/.test(
+                c,
+              ),
+          )
           .join(' ');
       return `${strip(this.baseClassName)} ${strip(this.className)} ${DropdownItemComponent.DESTRUCTIVE}`.trim();
     }

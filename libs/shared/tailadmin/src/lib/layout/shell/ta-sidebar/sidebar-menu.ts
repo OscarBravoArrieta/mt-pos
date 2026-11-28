@@ -30,9 +30,12 @@ export interface TaSidebarMenu {
   others?: TaNavItem[];
 }
 
-export const TA_SIDEBAR_MENU = new InjectionToken<TaSidebarMenu>('TA_SIDEBAR_MENU', {
-  factory: () => ({ main: [] }),
-});
+export const TA_SIDEBAR_MENU = new InjectionToken<TaSidebarMenu>(
+  'TA_SIDEBAR_MENU',
+  {
+    factory: () => ({ main: [] }),
+  },
+);
 
 /** Registra el menú del sidebar de la app (en `app.config.ts`). */
 export function provideSidebarMenu(menu: TaSidebarMenu): Provider {

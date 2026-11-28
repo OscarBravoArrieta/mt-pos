@@ -2,7 +2,10 @@
   <div class="mx-auto flex w-full max-w-md flex-1 flex-col justify-center">
     <div>
       <ta-sign-in-header />
-      <ta-sign-in-form-fields [submitting]="submitting" (formSubmit)="signIn.emit($event)" />
+      <ta-sign-in-form-fields
+        [submitting]="submitting"
+        (formSubmit)="signIn.emit($event)"
+      />
     </div>
   </div>
 </div>

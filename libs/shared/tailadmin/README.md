@@ -9,14 +9,14 @@ Se tomó la versión 1.3.1 del template (commit `849c77c`, 17 de noviembre de 20
 
 ## Contenido
 
-| Parte | Qué hay |
-| --- | --- |
-| Layout | `TaLayoutComponent` (sidebar, header, backdrop), `AuthPageLayoutComponent`, `SidebarService`, `DropdownService` |
-| Menú lateral | `provideSidebarMenu({ main, others? })`: cada app define su menú, con nombres traducidos con `$localize` e íconos SVG constantes |
-| Sesión del header | `provideUserSession({ user, signInPath, signOut })`: sin sesión muestra «Ingresar»; con sesión, iniciales, nombre, correo y «Cerrar sesión» |
-| Páginas | `SignInContentComponent` (emite `signIn` con las credenciales y recibe `submitting`), `Error404Component` |
-| UI | alert, avatar, badge, button, button-group, dropdown, input, radio, select, separator, switch, table, textarea, component-card, page-breadcrumb, grid-shape |
-| Estilos | `src/styles/tailadmin.css`: tema, capa base y utilidades del menú del template |
+| Parte             | Qué hay                                                                                                                                                     |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Layout            | `TaLayoutComponent` (sidebar, header, backdrop), `AuthPageLayoutComponent`, `SidebarService`, `DropdownService`                                             |
+| Menú lateral      | `provideSidebarMenu({ main, others? })`: cada app define su menú, con nombres traducidos con `$localize` e íconos SVG constantes                            |
+| Sesión del header | `provideUserSession({ user, signInPath, signOut })`: sin sesión muestra «Ingresar»; con sesión, iniciales, nombre, correo y «Cerrar sesión»                 |
+| Páginas           | `SignInContentComponent` (emite `signIn` con las credenciales y recibe `submitting`), `Error404Component`                                                   |
+| UI                | alert, avatar, badge, button, button-group, dropdown, input, radio, select, separator, switch, table, textarea, component-card, page-breadcrumb, grid-shape |
+| Estilos           | `src/styles/tailadmin.css`: tema, capa base y utilidades del menú del template                                                                              |
 
 Selectores con prefijo `ta-`, por ejemplo `<ta-layout>` o `<button ta-button>`.
 
@@ -25,10 +25,10 @@ Selectores con prefijo `ta-`, por ejemplo `<ta-layout>` o `<button ta-button>`.
 En `styles.css`, en este orden:
 
 ```css
-@import "tailwindcss";
-@import "../../../libs/shared/ui/src/styles/brand.css";
-@import "../../../libs/shared/ui/src/styles/theme.css";
-@import "../../../libs/shared/tailadmin/src/styles/tailadmin.css";
+@import 'tailwindcss';
+@import '../../../libs/shared/ui/src/styles/brand.css';
+@import '../../../libs/shared/ui/src/styles/theme.css';
+@import '../../../libs/shared/tailadmin/src/styles/tailadmin.css';
 ```
 
 En `project.json`, publicar las imágenes de la librería (la cuadrícula decorativa):

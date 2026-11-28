@@ -8,7 +8,10 @@ export type { BadgeColor, BadgeSize, BadgeVariant } from './badge.directive';
   selector: 'ta-badge',
   imports: [SafeHtmlPipe],
   hostDirectives: [
-    { directive: BadgeDirective, inputs: ['variant', 'size', 'color', 'className'] },
+    {
+      directive: BadgeDirective,
+      inputs: ['variant', 'size', 'color', 'className'],
+    },
   ],
   templateUrl: './badge.component.html',
 })

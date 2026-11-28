@@ -4,17 +4,11 @@
   "projectType": "application",
   "prefix": "pub",
   "sourceRoot": "apps/app-public/src",
-  "tags": [
-    "scope:public",
-    "type:app",
-    "platform:angular"
-  ],
+  "tags": ["scope:public", "type:app", "platform:angular"],
   "targets": {
     "build": {
       "executor": "@angular/build:application",
-      "outputs": [
-        "{options.outputPath}"
-      ],
+      "outputs": ["{options.outputPath}"],
       "defaultConfiguration": "production",
       "options": {
         "outputPath": "dist/apps/app-public",
@@ -36,9 +30,7 @@
             "output": "."
           }
         ],
-        "styles": [
-          "apps/app-public/src/styles.css"
-        ],
+        "styles": ["apps/app-public/src/styles.css"],
         "server": "apps/app-public/src/main.server.ts",
         "ssr": {
           "entry": "apps/app-public/src/server.ts"
@@ -47,9 +39,7 @@
         "security": {
           "allowedHosts": []
         },
-        "polyfills": [
-          "@angular/localize/init"
-        ]
+        "polyfills": ["@angular/localize/init"]
       },
       "configurations": {
         "production": {
@@ -95,9 +85,7 @@
       "readyWhen": {
         "signal": true
       },
-      "dependsOn": [
-        "build"
-      ],
+      "dependsOn": ["build"],
       "executor": "@nx/web:file-server",
       "options": {
         "buildTarget": "app-public:build",

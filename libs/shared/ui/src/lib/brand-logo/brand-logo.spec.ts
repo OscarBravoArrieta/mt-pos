@@ -8,7 +8,9 @@ describe('BrandLogo', () => {
       fixture.componentRef.setInput(name, value);
     }
     fixture.detectChanges();
-    return (fixture.nativeElement as HTMLElement).querySelector('img') as HTMLImageElement;
+    return (fixture.nativeElement as HTMLElement).querySelector(
+      'img',
+    ) as HTMLImageElement;
   }
 
   it('usa por defecto el logotipo principal a color', () => {

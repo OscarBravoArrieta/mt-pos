@@ -22,7 +22,9 @@ export interface SelectFieldOption {
       </ta-select-trigger>
       <ta-select-content *taSelectPortal>
         @for (option of normalizedOptions; track option.value) {
-          <ta-select-item [value]="option.value">{{ option.label }}</ta-select-item>
+          <ta-select-item [value]="option.value">{{
+            option.label
+          }}</ta-select-item>
         }
       </ta-select-content>
     </ta-select>
@@ -31,7 +33,8 @@ export interface SelectFieldOption {
 export class SelectFieldComponent {
   @Input() options: (SelectFieldOption | string)[] = [];
   @Input() value: string | undefined;
-  @Input() placeholder = $localize`:Texto por defecto de una lista desplegable@@ta.select.placeholder:Seleccione una opción`;
+  @Input() placeholder =
+    $localize`:Texto por defecto de una lista desplegable@@ta.select.placeholder:Seleccione una opción`;
   @Input() ariaLabel = '';
   @Input() disabled = false;
   /** Extra classes appended to the trigger button. */
@@ -39,12 +42,15 @@ export class SelectFieldComponent {
   @Output() valueChange = new EventEmitter<string>();
 
   get normalizedOptions(): SelectFieldOption[] {
-    return this.options.map((o) => (typeof o === 'string' ? { value: o, label: o } : o));
+    return this.options.map((o) =>
+      typeof o === 'string' ? { value: o, label: o } : o,
+    );
   }
 
   /** Shows the option label (not the raw value) in the trigger, even before the list is opened. */
   itemToString = (value: unknown): string =>
-    this.normalizedOptions.find((o) => o.value === value)?.label ?? String(value ?? '');
+    this.normalizedOptions.find((o) => o.value === value)?.label ??
+    String(value ?? '');
 
   onValueChange(value: unknown) {
     this.valueChange.emit(value as string);

@@ -18,7 +18,9 @@ import { BrnRadio } from '@spartan-ng/brain/radio-group';
       class="group/radio inline-flex items-center"
     >
       <span indicator [class]="circleClasses">
-        <span class="hidden size-2 rounded-full bg-white group-data-[checked=true]/radio:block"></span>
+        <span
+          class="hidden size-2 rounded-full bg-white group-data-[checked=true]/radio:block"
+        ></span>
       </span>
     </brn-radio>
   `,
@@ -29,7 +31,7 @@ export class RadioComponent {
   @Input() disabled = false;
   @Input() ariaLabel = '';
 
-    get circleClasses(): string {
+  get circleClasses(): string {
     return [
       'relative flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full border shadow-theme-xs outline-hidden transition-colors',
       'border-gray-300 bg-white hover:border-brand-500 dark:border-gray-700 dark:bg-gray-900 dark:hover:border-brand-400',

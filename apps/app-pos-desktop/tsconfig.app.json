@@ -3,12 +3,8 @@
   "compilerOptions": {
     "outDir": "../../dist/out-tsc",
     "module": "node16",
-    "types": [
-      "node"
-    ],
+    "types": ["node"],
     "moduleResolution": "node16"
   },
-  "include": [
-    "src/**/*.ts"
-  ]
+  "include": ["src/**/*.ts"]
 }

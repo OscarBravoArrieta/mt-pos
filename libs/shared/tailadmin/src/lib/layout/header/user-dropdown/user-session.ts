@@ -18,9 +18,16 @@ export interface TaUserSession {
   signOut(): void;
 }
 
-export const TA_USER_SESSION = new InjectionToken<TaUserSession>('TA_USER_SESSION', {
-  factory: () => ({ user: signal(null), signInPath: '/ingresar', signOut: () => undefined }),
-});
+export const TA_USER_SESSION = new InjectionToken<TaUserSession>(
+  'TA_USER_SESSION',
+  {
+    factory: () => ({
+      user: signal(null),
+      signInPath: '/ingresar',
+      signOut: () => undefined,
+    }),
+  },
+);
 
 /** Registra la sesión que muestra el header (en `app.config.ts`). */
 export function provideUserSession(session: TaUserSession): Provider {

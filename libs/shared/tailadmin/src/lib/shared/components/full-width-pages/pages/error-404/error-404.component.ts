@@ -12,12 +12,16 @@ import { Error404Props } from './types';
   },
   template: `
     <div
-      class="relative z-1 flex min-h-screen flex-col items-center justify-center overflow-hidden p-6 {{ className }}"
+      class="relative z-1 flex min-h-screen flex-col items-center justify-center overflow-hidden p-6 {{
+        className
+      }}"
     >
       <ta-grid-shape />
 
       <div class="mx-auto w-full max-w-60.5 text-center sm:max-w-118">
-        <h1 class="text-title-md xl:text-title-2xl mb-8 font-bold text-gray-800 dark:text-white/90">
+        <h1
+          class="text-title-md xl:text-title-2xl mb-8 font-bold text-gray-800 dark:text-white/90"
+        >
           {{ title }}
         </h1>
 
@@ -28,7 +32,9 @@ import { Error404Props } from './types';
           404
         </p>
 
-        <p class="mt-10 mb-6 text-base text-gray-700 sm:text-lg dark:text-gray-400">
+        <p
+          class="mt-10 mb-6 text-base text-gray-700 sm:text-lg dark:text-gray-400"
+        >
           {{ description }}
         </p>
 
@@ -40,16 +46,21 @@ import { Error404Props } from './types';
         </a>
       </div>
 
-      <p class="absolute start-1/2 bottom-6 -translate-x-1/2 text-center text-sm text-gray-500 dark:text-gray-400">
+      <p
+        class="absolute start-1/2 bottom-6 -translate-x-1/2 text-center text-sm text-gray-500 dark:text-gray-400"
+      >
         &copy; {{ currentYear }} Marjo Technology S.A.S.
       </p>
     </div>
   `,
 })
 export class Error404Component implements Error404Props {
-  @Input() title = $localize`:Título de la página 404@@ta.error404.title:Página no encontrada`;
-  @Input() description = $localize`:Texto de la página 404@@ta.error404.description:No encontramos la página que busca.`;
-  @Input() homeLinkText = $localize`:Enlace de la página 404@@ta.error404.home:Volver al inicio`;
+  @Input() title =
+    $localize`:Título de la página 404@@ta.error404.title:Página no encontrada`;
+  @Input() description =
+    $localize`:Texto de la página 404@@ta.error404.description:No encontramos la página que busca.`;
+  @Input() homeLinkText =
+    $localize`:Enlace de la página 404@@ta.error404.home:Volver al inicio`;
   @Input() homeHref = '/';
   @Input() className = '';
 

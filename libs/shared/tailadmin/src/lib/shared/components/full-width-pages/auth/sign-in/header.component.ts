@@ -15,7 +15,9 @@ import { Component, Input } from '@angular/core';
   ],
 })
 export class SignInHeaderComponent {
-  @Input() title = $localize`:Título de la pantalla de ingreso@@ta.signIn.title:Ingresar`;
-  @Input() description = $localize`:Instrucción de la pantalla de ingreso@@ta.signIn.description:Escriba su correo y su contraseña para ingresar.`;
+  @Input() title =
+    $localize`:Título de la pantalla de ingreso@@ta.signIn.title:Ingresar`;
+  @Input() description =
+    $localize`:Instrucción de la pantalla de ingreso@@ta.signIn.description:Escriba su correo y su contraseña para ingresar.`;
   @Input() className = '';
 }

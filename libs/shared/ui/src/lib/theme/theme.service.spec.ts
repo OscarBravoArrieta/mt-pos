@@ -6,7 +6,10 @@ describe('ThemeService', () => {
   const html = document.documentElement;
 
   function mockSystemPreference(dark: boolean): void {
-    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: dark }) as MediaQueryList));
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn(() => ({ matches: dark }) as MediaQueryList),
+    );
   }
 
   beforeEach(() => {
@@ -64,7 +67,9 @@ describe('ThemeService', () => {
   });
 
   it('en el servidor (SSR) no toca el documento', () => {
-    TestBed.configureTestingModule({ providers: [{ provide: PLATFORM_ID, useValue: 'server' }] });
+    TestBed.configureTestingModule({
+      providers: [{ provide: PLATFORM_ID, useValue: 'server' }],
+    });
     const theme = TestBed.inject(ThemeService);
     theme.setMode('dark');
     expect(theme.mode()).toBe('dark');

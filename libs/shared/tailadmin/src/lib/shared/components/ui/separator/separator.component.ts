@@ -7,7 +7,9 @@ const BASE =
 /** Separator built on spartan-ng `BrnSeparator`. Mirrors the Next.js `Separator`. */
 @Component({
   selector: 'ta-separator',
-  hostDirectives: [{ directive: BrnSeparator, inputs: ['orientation', 'decorative'] }],
+  hostDirectives: [
+    { directive: BrnSeparator, inputs: ['orientation', 'decorative'] },
+  ],
   host: { 'data-slot': 'separator', '[class]': 'hostClass' },
   template: '',
 })

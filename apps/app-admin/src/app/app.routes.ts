@@ -9,14 +9,16 @@ export const appRoutes: Route[] = [
       {
         path: '',
         title: $localize`:Título de la pestaña@@admin.title.home:Inicio · MT Administración`,
-        loadComponent: () => import('./pages/home/home-page').then((m) => m.HomePage),
+        loadComponent: () =>
+          import('./pages/home/home-page').then((m) => m.HomePage),
       },
     ],
   },
   {
     path: 'ingresar',
     title: $localize`:Título de la pestaña@@admin.title.signIn:Ingresar · MT Administración`,
-    loadComponent: () => import('./pages/sign-in/sign-in-page').then((m) => m.SignInPage),
+    loadComponent: () =>
+      import('./pages/sign-in/sign-in-page').then((m) => m.SignInPage),
   },
   {
     path: '**',

@@ -1,5 +1,8 @@
 import { Component } from '@angular/core';
-import { ComponentCardComponent, PageBreadcrumbComponent } from '@mt-pos/shared-tailadmin';
+import {
+  ComponentCardComponent,
+  PageBreadcrumbComponent,
+} from '@mt-pos/shared-tailadmin';
 
 /** Inicio provisional: el tablero real llega con los módulos del MVP. */
 @Component({
@@ -8,9 +11,12 @@ import { ComponentCardComponent, PageBreadcrumbComponent } from '@mt-pos/shared-
   template: `
     <ta-page-breadcrumb [pageTitle]="title" />
     <ta-component-card [title]="title">
-      <p class="text-sm text-gray-500 dark:text-gray-400" i18n="Texto de la página de inicio provisional@@admin.home.placeholder">
-        El panel de administración se irá llenando con los módulos del MVP: catálogo, inventario, caja,
-        facturación y reportes.
+      <p
+        class="text-sm text-gray-500 dark:text-gray-400"
+        i18n="Texto de la página de inicio provisional@@admin.home.placeholder"
+      >
+        El panel de administración se irá llenando con los módulos del MVP:
+        catálogo, inventario, caja, facturación y reportes.
       </p>
     </ta-component-card>
   `,

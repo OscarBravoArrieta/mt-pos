@@ -29,7 +29,9 @@ function createMainWindow(): BrowserWindow {
   } else {
     // Salida de `nx build app-pos`. El empaquetado (instalador y protocolo
     // propio para servir el shell) se define en la prueba de concepto.
-    void window.loadFile(join(__dirname, '..', 'app-pos', 'browser', 'index.html'));
+    void window.loadFile(
+      join(__dirname, '..', 'app-pos', 'browser', 'index.html'),
+    );
   }
 
   return window;

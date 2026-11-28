@@ -22,7 +22,7 @@ import { CommonModule } from '@angular/common';
     :host {
       display: contents;
     }
-  `
+  `,
 })
 export class AvatarBadgeComponent {
   @Input() variant: 'online' | 'offline' | 'busy' = 'online';

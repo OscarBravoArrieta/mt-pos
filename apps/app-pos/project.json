@@ -4,17 +4,11 @@
   "projectType": "application",
   "prefix": "pos",
   "sourceRoot": "apps/app-pos/src",
-  "tags": [
-    "scope:pos",
-    "type:app",
-    "platform:angular"
-  ],
+  "tags": ["scope:pos", "type:app", "platform:angular"],
   "targets": {
     "build": {
       "executor": "@angular/build:application",
-      "outputs": [
-        "{options.outputPath}"
-      ],
+      "outputs": ["{options.outputPath}"],
       "defaultConfiguration": "production",
       "options": {
         "outputPath": "dist/apps/app-pos",
@@ -36,12 +30,8 @@
             "output": "."
           }
         ],
-        "styles": [
-          "apps/app-pos/src/styles.css"
-        ],
-        "polyfills": [
-          "@angular/localize/init"
-        ]
+        "styles": ["apps/app-pos/src/styles.css"],
+        "polyfills": ["@angular/localize/init"]
       },
       "configurations": {
         "production": {
@@ -87,9 +77,7 @@
       "readyWhen": {
         "signal": true
       },
-      "dependsOn": [
-        "build"
-      ],
+      "dependsOn": ["build"],
       "executor": "@nx/web:file-server",
       "options": {
         "buildTarget": "app-pos:build",

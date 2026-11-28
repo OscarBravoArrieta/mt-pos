@@ -9,7 +9,8 @@
       (isHovered$ | async)
     ),
     'translate-x-0': isMobileOpen$ | async,
-    'max-xl:-translate-x-full max-xl:rtl:translate-x-full': (isMobileOpen$ | async) === false
+    'max-xl:-translate-x-full max-xl:rtl:translate-x-full':
+      (isMobileOpen$ | async) === false,
   }"
   (mouseenter)="onSidebarMouseEnter()"
   (mouseleave)="sidebarService.setHovered(false)"
@@ -18,11 +19,17 @@
     class="py-8 flex"
     [ngClass]="{
       'xl:justify-center': !((isExpanded$ | async) || (isHovered$ | async)),
-      'justify-start': (isExpanded$ | async) || (isHovered$ | async)
+      'justify-start': (isExpanded$ | async) || (isHovered$ | async),
     }"
   >
-    <a routerLink="/" i18n-aria-label="@@ta.sidebar.home" aria-label="Ir al inicio">
-      @if ((isExpanded$ | async) || (isHovered$ | async) || (isMobileOpen$ | async)) {
+    <a
+      routerLink="/"
+      i18n-aria-label="@@ta.sidebar.home"
+      aria-label="Ir al inicio"
+    >
+      @if (
+        (isExpanded$ | async) || (isHovered$ | async) || (isMobileOpen$ | async)
+      ) {
         <ui-brand-logo form="principal" [tone]="logoTone()" class="w-[150px]" />
       } @else {
         <!-- Contraído: el ícono de la app (MT sobre azul). El isotipo exige 100 px mínimo. -->
@@ -31,7 +38,9 @@
     </a>
   </div>
 
-  <div class="flex flex-col overflow-y-auto duration-300 ease-linear no-scrollbar">
+  <div
+    class="flex flex-col overflow-y-auto duration-300 ease-linear no-scrollbar"
+  >
     <nav class="mb-6">
       <div class="flex flex-col gap-4">
         <!-- Menu Section -->
@@ -42,11 +51,20 @@
               'xl:justify-center': !(
                 (isExpanded$ | async) || (isHovered$ | async)
               ),
-              'justify-start': (isExpanded$ | async) || (isHovered$ | async)
+              'justify-start': (isExpanded$ | async) || (isHovered$ | async),
             }"
           >
-            @if ((isExpanded$ | async) || (isHovered$ | async) || (isMobileOpen$ | async)) {
-              <ng-container i18n="Título de la sección principal del menú lateral@@ta.sidebar.menu">Menú</ng-container>
+            @if (
+              (isExpanded$ | async) ||
+              (isHovered$ | async) ||
+              (isMobileOpen$ | async)
+            ) {
+              <ng-container
+                i18n="
+                  Título de la sección principal del menú
+                  lateral@@ta.sidebar.menu"
+                >Menú</ng-container
+              >
             } @else {
               <svg
                 width="1em"
@@ -69,7 +87,9 @@
             @for (nav of navItems; track $index; let i = $index) {
               <li>
                 @if (nav.subItems) {
-                  <button ta-button variant="unstyled"
+                  <button
+                    ta-button
+                    variant="unstyled"
                     type="button"
                     (click)="toggleSubmenu('main', i)"
                     class="menu-item group cursor-pointer"
@@ -80,30 +100,55 @@
                         (isExpanded$ | async) || (isHovered$ | async)
                       ),
                       'xl:justify-start':
-                        (isExpanded$ | async) || (isHovered$ | async)
+                        (isExpanded$ | async) || (isHovered$ | async),
                     }"
                   >
                     <span
                       class="menu-item-icon-size"
-                      [class.menu-item-icon-active]="isItemActive(nav, 'main', i)"
-                      [class.menu-item-icon-inactive]="!isItemActive(nav, 'main', i)"
+                      [class.menu-item-icon-active]="
+                        isItemActive(nav, 'main', i)
+                      "
+                      [class.menu-item-icon-inactive]="
+                        !isItemActive(nav, 'main', i)
+                      "
                       [innerHTML]="nav.icon | safeHtml"
                     ></span>
-                    @if ((isExpanded$ | async) || (isHovered$ | async) || (isMobileOpen$ | async)) {
+                    @if (
+                      (isExpanded$ | async) ||
+                      (isHovered$ | async) ||
+                      (isMobileOpen$ | async)
+                    ) {
                       <span class="menu-item-text">
                         {{ nav.name }}
                       </span>
                     }
-                    @if (nav.new && ((isExpanded$ | async) || (isHovered$ | async) || (isMobileOpen$ | async))) {
+                    @if (
+                      nav.new &&
+                      ((isExpanded$ | async) ||
+                        (isHovered$ | async) ||
+                        (isMobileOpen$ | async))
+                    ) {
                       <span
                         class="ms-auto absolute end-10 menu-dropdown-badge"
-                        [class.menu-dropdown-badge-active]="isItemActive(nav, 'main', i)"
-                        [class.menu-dropdown-badge-inactive]="!isItemActive(nav, 'main', i)"
+                        [class.menu-dropdown-badge-active]="
+                          isItemActive(nav, 'main', i)
+                        "
+                        [class.menu-dropdown-badge-inactive]="
+                          !isItemActive(nav, 'main', i)
+                        "
                       >
-                        <ng-container i18n="Insignia de opción nueva en el menú@@ta.sidebar.new">nuevo</ng-container>
+                        <ng-container
+                          i18n="
+                            Insignia de opción nueva en el menú@@ta.sidebar.new"
+                          >nuevo</ng-container
+                        >
                       </span>
                     }
-                    @if ((isExpanded$ | async) || (isHovered$ | async) || (isMobileOpen$ | async)) {
+                    @if (
+                      (isExpanded$ | async) ||
+                      (isHovered$ | async) ||
+                      (isMobileOpen$ | async)
+                    ) {
                       <svg
                         class="ms-auto size-5 transition-transform duration-200"
                         [class.rotate-180]="openSubmenu === 'main-' + i"
@@ -128,7 +173,9 @@
                     class="overflow-hidden transition-all duration-300"
                     [id]="'main-' + i"
                     [style.display]="
-                      (isExpanded$ | async) || (isHovered$ | async) || (isMobileOpen$ | async)
+                      (isExpanded$ | async) ||
+                      (isHovered$ | async) ||
+                      (isMobileOpen$ | async)
                         ? 'block'
                         : 'none'
                     "
@@ -136,7 +183,7 @@
                       height:
                         openSubmenu === 'main-' + i
                           ? (subMenuHeights['main-' + i] || 0) + 'px'
-                          : '0px'
+                          : '0px',
                     }"
                   >
                     <ul class="mt-2 space-y-1 ms-9">
@@ -144,30 +191,56 @@
                         <li>
                           <a
                             [routerLink]="subItem.path"
-                            [target]="subItem.path.startsWith('/layout-') ? '_blank' : '_self'"
+                            [target]="
+                              subItem.path.startsWith('/layout-')
+                                ? '_blank'
+                                : '_self'
+                            "
                             (click)="onSubmenuClick()"
                             class="group menu-dropdown-item"
-                            [class.menu-dropdown-item-active]="isActive(subItem.path)"
-                            [class.menu-dropdown-item-inactive]="!isActive(subItem.path)"
+                            [class.menu-dropdown-item-active]="
+                              isActive(subItem.path)
+                            "
+                            [class.menu-dropdown-item-inactive]="
+                              !isActive(subItem.path)
+                            "
                           >
                             {{ subItem.name }}
                             <span class="flex items-center gap-1 ms-auto">
                               @if (subItem.new) {
                                 <span
                                   class="ms-auto menu-dropdown-badge"
-                                  [class.menu-dropdown-badge-active]="isActive(subItem.path)"
-                                  [class.menu-dropdown-badge-inactive]="!isActive(subItem.path)"
+                                  [class.menu-dropdown-badge-active]="
+                                    isActive(subItem.path)
+                                  "
+                                  [class.menu-dropdown-badge-inactive]="
+                                    !isActive(subItem.path)
+                                  "
                                 >
-                                  <ng-container i18n="Insignia de opción nueva en el menú@@ta.sidebar.new">nuevo</ng-container>
+                                  <ng-container
+                                    i18n="
+                                      Insignia de opción nueva en el
+                                      menú@@ta.sidebar.new"
+                                    >nuevo</ng-container
+                                  >
                                 </span>
                               }
                               @if (subItem.pro) {
                                 <span
                                   class="ms-auto menu-dropdown-badge-pro"
-                                  [class.menu-dropdown-badge-pro-active]="isActive(subItem.path)"
-                                  [class.menu-dropdown-badge-pro-inactive]="!isActive(subItem.path)"
+                                  [class.menu-dropdown-badge-pro-active]="
+                                    isActive(subItem.path)
+                                  "
+                                  [class.menu-dropdown-badge-pro-inactive]="
+                                    !isActive(subItem.path)
+                                  "
                                 >
-                                  <ng-container i18n="Insignia de opción de pago en el menú@@ta.sidebar.pro">pro</ng-container>
+                                  <ng-container
+                                    i18n="
+                                      Insignia de opción de pago en el
+                                      menú@@ta.sidebar.pro"
+                                    >pro</ng-container
+                                  >
                                 </span>
                               }
                             </span>
@@ -189,7 +262,7 @@
                           (isExpanded$ | async) || (isHovered$ | async)
                         ),
                         'xl:justify-start':
-                          (isExpanded$ | async) || (isHovered$ | async)
+                          (isExpanded$ | async) || (isHovered$ | async),
                       }"
                     >
                       <span
@@ -198,7 +271,11 @@
                         [class.menu-item-icon-inactive]="!isActive(nav.path)"
                         [innerHTML]="nav.icon | safeHtml"
                       ></span>
-                      @if ((isExpanded$ | async) || (isHovered$ | async) || (isMobileOpen$ | async)) {
+                      @if (
+                        (isExpanded$ | async) ||
+                        (isHovered$ | async) ||
+                        (isMobileOpen$ | async)
+                      ) {
                         <span class="menu-item-text">
                           {{ nav.name }}
                         </span>
@@ -220,7 +297,7 @@
                 'xl:justify-center': !(
                   (isExpanded$ | async) || (isHovered$ | async)
                 ),
-                'justify-start': (isExpanded$ | async) || (isHovered$ | async)
+                'justify-start': (isExpanded$ | async) || (isHovered$ | async),
               }"
             >
               @if (
@@ -228,7 +305,12 @@
                 (isHovered$ | async) ||
                 (isMobileOpen$ | async)
               ) {
-                <ng-container i18n="Título de la sección secundaria del menú lateral@@ta.sidebar.others">Otros</ng-container>
+                <ng-container
+                  i18n="
+                    Título de la sección secundaria del menú
+                    lateral@@ta.sidebar.others"
+                  >Otros</ng-container
+                >
               } @else {
                 <svg
                   width="1em"
@@ -247,46 +329,76 @@
                 </svg>
               }
             </h2>
-  
+
             <ul class="flex flex-col gap-1">
               @for (nav of othersItems; track $index; let i = $index) {
                 <li>
                   @if (nav.subItems) {
-                    <button ta-button variant="unstyled"
+                    <button
+                      ta-button
+                      variant="unstyled"
                       type="button"
                       (click)="toggleSubmenu('others', i)"
                       class="menu-item group cursor-pointer"
                       [class.menu-item-active]="isItemActive(nav, 'others', i)"
-                      [class.menu-item-inactive]="!isItemActive(nav, 'others', i)"
+                      [class.menu-item-inactive]="
+                        !isItemActive(nav, 'others', i)
+                      "
                       [ngClass]="{
                         'xl:justify-center': !(
                           (isExpanded$ | async) || (isHovered$ | async)
                         ),
                         'xl:justify-start':
-                          (isExpanded$ | async) || (isHovered$ | async)
+                          (isExpanded$ | async) || (isHovered$ | async),
                       }"
                     >
                       <span
                         class="menu-item-icon-size"
-                        [class.menu-item-icon-active]="isItemActive(nav, 'others', i)"
-                        [class.menu-item-icon-inactive]="!isItemActive(nav, 'others', i)"
+                        [class.menu-item-icon-active]="
+                          isItemActive(nav, 'others', i)
+                        "
+                        [class.menu-item-icon-inactive]="
+                          !isItemActive(nav, 'others', i)
+                        "
                         [innerHTML]="nav.icon | safeHtml"
                       ></span>
-                      @if ((isExpanded$ | async) || (isHovered$ | async) || (isMobileOpen$ | async)) {
+                      @if (
+                        (isExpanded$ | async) ||
+                        (isHovered$ | async) ||
+                        (isMobileOpen$ | async)
+                      ) {
                         <span class="menu-item-text">
                           {{ nav.name }}
                         </span>
                       }
-                      @if (nav.new && ((isExpanded$ | async) || (isHovered$ | async) || (isMobileOpen$ | async))) {
+                      @if (
+                        nav.new &&
+                        ((isExpanded$ | async) ||
+                          (isHovered$ | async) ||
+                          (isMobileOpen$ | async))
+                      ) {
                         <span
                           class="ms-auto absolute end-10 menu-dropdown-badge"
-                          [class.menu-dropdown-badge-active]="isItemActive(nav, 'others', i)"
-                          [class.menu-dropdown-badge-inactive]="!isItemActive(nav, 'others', i)"
+                          [class.menu-dropdown-badge-active]="
+                            isItemActive(nav, 'others', i)
+                          "
+                          [class.menu-dropdown-badge-inactive]="
+                            !isItemActive(nav, 'others', i)
+                          "
                         >
-                          <ng-container i18n="Insignia de opción nueva en el menú@@ta.sidebar.new">nuevo</ng-container>
+                          <ng-container
+                            i18n="
+                              Insignia de opción nueva en el
+                              menú@@ta.sidebar.new"
+                            >nuevo</ng-container
+                          >
                         </span>
                       }
-                      @if ((isExpanded$ | async) || (isHovered$ | async) || (isMobileOpen$ | async)) {
+                      @if (
+                        (isExpanded$ | async) ||
+                        (isHovered$ | async) ||
+                        (isMobileOpen$ | async)
+                      ) {
                         <svg
                           class="ms-auto size-5 transition-transform duration-200"
                           [class.rotate-180]="openSubmenu === 'others-' + i"
@@ -311,7 +423,9 @@
                       class="overflow-hidden transition-all duration-300"
                       [id]="'others-' + i"
                       [style.display]="
-                        (isExpanded$ | async) || (isHovered$ | async) || (isMobileOpen$ | async)
+                        (isExpanded$ | async) ||
+                        (isHovered$ | async) ||
+                        (isMobileOpen$ | async)
                           ? 'block'
                           : 'none'
                       "
@@ -319,7 +433,7 @@
                         height:
                           openSubmenu === 'others-' + i
                             ? (subMenuHeights['others-' + i] || 0) + 'px'
-                            : '0px'
+                            : '0px',
                       }"
                     >
                       <ul class="mt-2 space-y-1 ms-9">
@@ -329,27 +443,49 @@
                               [routerLink]="subItem.path"
                               (click)="onSubmenuClick()"
                               class="group menu-dropdown-item"
-                              [class.menu-dropdown-item-active]="isActive(subItem.path)"
-                              [class.menu-dropdown-item-inactive]="!isActive(subItem.path)"
+                              [class.menu-dropdown-item-active]="
+                                isActive(subItem.path)
+                              "
+                              [class.menu-dropdown-item-inactive]="
+                                !isActive(subItem.path)
+                              "
                             >
                               {{ subItem.name }}
                               <span class="flex items-center gap-1 ms-auto">
                                 @if (subItem.new) {
                                   <span
                                     class="ms-auto menu-dropdown-badge"
-                                    [class.menu-dropdown-badge-active]="isActive(subItem.path)"
-                                    [class.menu-dropdown-badge-inactive]="!isActive(subItem.path)"
+                                    [class.menu-dropdown-badge-active]="
+                                      isActive(subItem.path)
+                                    "
+                                    [class.menu-dropdown-badge-inactive]="
+                                      !isActive(subItem.path)
+                                    "
                                   >
-                                    <ng-container i18n="Insignia de opción nueva en el menú@@ta.sidebar.new">nuevo</ng-container>
+                                    <ng-container
+                                      i18n="
+                                        Insignia de opción nueva en el
+                                        menú@@ta.sidebar.new"
+                                      >nuevo</ng-container
+                                    >
                                   </span>
                                 }
                                 @if (subItem.pro) {
                                   <span
                                     class="ms-auto menu-dropdown-badge-pro"
-                                    [class.menu-dropdown-badge-pro-active]="isActive(subItem.path)"
-                                    [class.menu-dropdown-badge-pro-inactive]="!isActive(subItem.path)"
+                                    [class.menu-dropdown-badge-pro-active]="
+                                      isActive(subItem.path)
+                                    "
+                                    [class.menu-dropdown-badge-pro-inactive]="
+                                      !isActive(subItem.path)
+                                    "
                                   >
-                                    <ng-container i18n="Insignia de opción de pago en el menú@@ta.sidebar.pro">pro</ng-container>
+                                    <ng-container
+                                      i18n="
+                                        Insignia de opción de pago en el
+                                        menú@@ta.sidebar.pro"
+                                      >pro</ng-container
+                                    >
                                   </span>
                                 }
                               </span>
@@ -371,7 +507,7 @@
                             (isExpanded$ | async) || (isHovered$ | async)
                           ),
                           'xl:justify-start':
-                            (isExpanded$ | async) || (isHovered$ | async)
+                            (isExpanded$ | async) || (isHovered$ | async),
                         }"
                       >
                         <span
@@ -380,7 +516,11 @@
                           [class.menu-item-icon-inactive]="!isActive(nav.path)"
                           [innerHTML]="nav.icon | safeHtml"
                         ></span>
-                        @if ((isExpanded$ | async) || (isHovered$ | async) || (isMobileOpen$ | async)) {
+                        @if (
+                          (isExpanded$ | async) ||
+                          (isHovered$ | async) ||
+                          (isMobileOpen$ | async)
+                        ) {
                           <span class="menu-item-text">
                             {{ nav.name }}
                           </span>

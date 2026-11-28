@@ -6,26 +6,27 @@ UI compartida entre las apps Angular. Por ahora contiene la identidad visual de 
 
 Archivos en `src/assets/brand/`. Cada app los publica en `/brand`.
 
-| Forma | Uso | Ancho mínimo en pantalla |
-| --- | --- | --- |
+| Forma              | Uso                                                            | Ancho mínimo en pantalla     |
+| ------------------ | -------------------------------------------------------------- | ---------------------------- |
 | `logo-principal-*` | Siglas MT con el nombre «Marjo Technology s.a.s.». Uso general | 130 px (35 mm en serigrafía) |
-| `isotipo-*` | Solo las siglas MT. Web, apps Android/iOS y tamaños pequeños | 100 px |
+| `isotipo-*`        | Solo las siglas MT. Web, apps Android/iOS y tamaños pequeños   | 100 px                       |
 
 Variaciones cromáticas (sufijo del archivo):
 
-| Sufijo | Cuándo |
-| --- | --- |
-| `color` | Sobre blanco. Versión principal |
+| Sufijo   | Cuándo                                                        |
+| -------- | ------------------------------------------------------------- |
+| `color`  | Sobre blanco. Versión principal                               |
 | `blanco` | Sobre el azul corporativo, sobre negro o sobre gris `#3D3D3D` |
-| `negro` | Sobre blanco, cuando no se puede usar color |
-| `gris` | Gris `#3D3D3D` sobre blanco |
+| `negro`  | Sobre blanco, cuando no se puede usar color                   |
+| `gris`   | Gris `#3D3D3D` sobre blanco                                   |
 
 También hay PNG a color de 1024 px de ancho (`*-color-1024.png`) para correos y documentos.
 
 En Angular:
 
 ```html
-<ui-brand-logo />                                 <!-- principal, color -->
+<ui-brand-logo />
+<!-- principal, color -->
 <ui-brand-logo form="isotipo" tone="blanco" />
 ```
 
@@ -38,14 +39,14 @@ En Angular:
 
 Están en `src/styles/brand.css` como tokens de Tailwind 4. Se importan en el `styles.css` de la app después de `@import "tailwindcss";`.
 
-| Token | Valor | Clases de Tailwind |
-| --- | --- | --- |
-| `--color-brand-primary` | `#42A3B1` | `bg-brand-primary`, `border-brand-primary`… |
-| `--color-brand-dark` | `#211915` | `text-brand-dark`… |
-| `--color-brand-gray` | `#3D3D3D` | `bg-brand-gray`… |
-| `--color-brand-white` | `#FFFFFF` | `text-brand-white`… |
-| `--font-brand-display` | Neuropolitical | `font-brand-display` |
-| `--font-brand-sans` | Acumin Variable Concept, Myriad Pro | `font-brand-sans` |
+| Token                   | Valor                               | Clases de Tailwind                          |
+| ----------------------- | ----------------------------------- | ------------------------------------------- |
+| `--color-brand-primary` | `#42A3B1`                           | `bg-brand-primary`, `border-brand-primary`… |
+| `--color-brand-dark`    | `#211915`                           | `text-brand-dark`…                          |
+| `--color-brand-gray`    | `#3D3D3D`                           | `bg-brand-gray`…                            |
+| `--color-brand-white`   | `#FFFFFF`                           | `text-brand-white`…                         |
+| `--font-brand-display`  | Neuropolitical                      | `font-brand-display`                        |
+| `--font-brand-sans`     | Acumin Variable Concept, Myriad Pro | `font-brand-sans`                           |
 
 **Contraste:** el azul corporativo sobre blanco da 2.96:1 y no cumple WCAG AA para texto. No lo uses como color de texto sobre blanco ni pongas texto blanco sobre botones azules. Sobre fondos azules, usa `text-brand-dark` (5.85:1).
 
@@ -59,13 +60,13 @@ Están en `src/styles/brand.css` como tokens de Tailwind 4. Se importan en el `s
 - `<ui-theme-toggle />` es el botón accesible de alternancia (`aria-pressed`). Su etiqueta va por `$localize` con el ID `ui.theme.toggle`.
 - Cada `index.html` lleva un script en línea que aplica el tema guardado antes de que arranque Angular, para que no haya parpadeo.
 
-| Variable | Claro | Oscuro |
-| --- | --- | --- |
-| `--mt-surface` | `#FFFFFF` | `#211915` |
-| `--mt-surface-raised` | `#FFFFFF` | `#3D3D3D` |
-| `--mt-on-surface` | `#211915` | `#FFFFFF` |
-| `--mt-on-surface-muted` | `#3D3D3D` | blanco al 72 % (9.40:1) |
-| `--mt-accent` / `--mt-on-accent` | `#42A3B1` / `#211915` | igual |
+| Variable                         | Claro                 | Oscuro                  |
+| -------------------------------- | --------------------- | ----------------------- |
+| `--mt-surface`                   | `#FFFFFF`             | `#211915`               |
+| `--mt-surface-raised`            | `#FFFFFF`             | `#3D3D3D`               |
+| `--mt-on-surface`                | `#211915`             | `#FFFFFF`               |
+| `--mt-on-surface-muted`          | `#3D3D3D`             | blanco al 72 % (9.40:1) |
+| `--mt-accent` / `--mt-on-accent` | `#42A3B1` / `#211915` | igual                   |
 
 ## Íconos
 

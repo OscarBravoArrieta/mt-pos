@@ -1,5 +1,12 @@
 import { CommonModule } from '@angular/common';
-import { AfterViewInit, Component, ElementRef, OnDestroy, ViewChild, inject } from '@angular/core';
+import {
+  AfterViewInit,
+  Component,
+  ElementRef,
+  OnDestroy,
+  ViewChild,
+  inject,
+} from '@angular/core';
 import { RouterModule } from '@angular/router';
 import { ThemeToggle } from '@mt-pos/shared-ui';
 import { UserDropdownComponent } from '../../header/user-dropdown/user-dropdown.component';
@@ -10,7 +17,9 @@ import { InputDirective } from '../../../shared/components/ui/input/input.direct
 
 @Component({
   selector: 'ta-header',
-  imports: [InputDirective, ButtonComponent, 
+  imports: [
+    InputDirective,
+    ButtonComponent,
     CommonModule,
     RouterModule,
     ThemeToggle,

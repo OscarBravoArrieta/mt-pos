@@ -1,5 +1,11 @@
 import { DOCUMENT, isPlatformBrowser } from '@angular/common';
-import { Injectable, PLATFORM_ID, computed, inject, signal } from '@angular/core';
+import {
+  Injectable,
+  PLATFORM_ID,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
 
 export type ThemeMode = 'light' | 'dark';
 
@@ -46,7 +52,9 @@ export class ThemeService {
     if (stored === 'light' || stored === 'dark') {
       return stored;
     }
-    return this.document.defaultView?.matchMedia?.('(prefers-color-scheme: dark)').matches
+    return this.document.defaultView?.matchMedia?.(
+      '(prefers-color-scheme: dark)',
+    ).matches
       ? 'dark'
       : 'light';
   }
@@ -64,7 +72,10 @@ export class ThemeService {
   // localStorage puede no estar disponible (modo privado, almacenamiento bloqueado).
   private read(): string | null {
     try {
-      return this.document.defaultView?.localStorage.getItem(THEME_STORAGE_KEY) ?? null;
+      return (
+        this.document.defaultView?.localStorage.getItem(THEME_STORAGE_KEY) ??
+        null
+      );
     } catch {
       return null;
     }

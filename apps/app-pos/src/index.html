@@ -17,9 +17,12 @@
         try {
           var mode = localStorage.getItem('mt-theme');
           if (mode !== 'light' && mode !== 'dark') {
-            mode = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+            mode = window.matchMedia('(prefers-color-scheme: dark)').matches
+              ? 'dark'
+              : 'light';
           }
-          if (mode === 'dark') document.documentElement.classList.add('dark', 'ion-palette-dark');
+          if (mode === 'dark')
+            document.documentElement.classList.add('dark', 'ion-palette-dark');
         } catch (e) {}
       })();
     </script>

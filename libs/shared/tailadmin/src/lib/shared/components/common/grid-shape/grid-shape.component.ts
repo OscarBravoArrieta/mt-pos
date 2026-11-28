@@ -4,8 +4,6 @@ import { Component } from '@angular/core';
   selector: 'ta-grid-shape',
   imports: [],
   templateUrl: './grid-shape.component.html',
-  styles: ``
+  styles: ``,
 })
-export class GridShapeComponent {
-
-}
+export class GridShapeComponent {}

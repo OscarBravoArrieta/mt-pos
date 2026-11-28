@@ -1,8 +1,8 @@
 /* Tailwind 4 */
-@import "tailwindcss";
+@import 'tailwindcss';
 /* Marca (libs/shared/ui): colores, tipografía y variante dark: */
-@import "../../../libs/shared/ui/src/styles/brand.css";
+@import '../../../libs/shared/ui/src/styles/brand.css';
 /* Tema claro / oscuro: variables --mt-* que cambia ThemeService. */
-@import "../../../libs/shared/ui/src/styles/theme.css";
+@import '../../../libs/shared/ui/src/styles/theme.css';
 /* TailAdmin adaptado a la marca (libs/shared/tailadmin). Va después de theme.css. */
-@import "../../../libs/shared/tailadmin/src/styles/tailadmin.css";
+@import '../../../libs/shared/tailadmin/src/styles/tailadmin.css';

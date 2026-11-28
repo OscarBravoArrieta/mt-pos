@@ -3,14 +3,12 @@ import { RouterModule } from '@angular/router';
 
 @Component({
   selector: 'ta-page-breadcrumb',
-  imports: [
-    RouterModule,
-  ],
+  imports: [RouterModule],
   host: {
     class: 'block',
   },
   templateUrl: './page-breadcrumb.component.html',
-  styles: ``
+  styles: ``,
 })
 export class PageBreadcrumbComponent {
   @Input() pageTitle = '';

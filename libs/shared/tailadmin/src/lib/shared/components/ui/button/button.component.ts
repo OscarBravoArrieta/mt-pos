@@ -1,5 +1,15 @@
 import { CommonModule } from '@angular/common';
-import { booleanAttribute, Component, Input, Output, EventEmitter, ElementRef, inject, OnInit, OnChanges } from '@angular/core';
+import {
+  booleanAttribute,
+  Component,
+  Input,
+  Output,
+  EventEmitter,
+  ElementRef,
+  inject,
+  OnInit,
+  OnChanges,
+} from '@angular/core';
 import { BrnButton } from '@spartan-ng/brain/button';
 import { SafeHtmlPipe } from '../../../pipe/safe-html.pipe';
 
@@ -39,11 +49,17 @@ export type ButtonSize =
   },
   template: `
     @if (startIcon) {
-      <span class="inline-flex shrink-0 items-center" [innerHTML]="startIcon | safeHtml"></span>
+      <span
+        class="inline-flex shrink-0 items-center"
+        [innerHTML]="startIcon | safeHtml"
+      ></span>
     }
     <ng-content></ng-content>
     @if (endIcon) {
-      <span class="inline-flex shrink-0 items-center" [innerHTML]="endIcon | safeHtml"></span>
+      <span
+        class="inline-flex shrink-0 items-center"
+        [innerHTML]="endIcon | safeHtml"
+      ></span>
     }
   `,
 })
@@ -80,7 +96,8 @@ export class ButtonComponent implements OnInit, OnChanges {
     const el = this.elementRef.nativeElement as HTMLElement;
     const next = this.buttonClasses.split(/\s+/).filter(Boolean);
     const keep = new Set(next);
-    for (const c of this.appliedClasses) if (!keep.has(c)) el.classList.remove(c);
+    for (const c of this.appliedClasses)
+      if (!keep.has(c)) el.classList.remove(c);
     for (const c of next) el.classList.add(c);
     this.appliedClasses = next;
   }
@@ -126,12 +143,21 @@ export class ButtonComponent implements OnInit, OnChanges {
   // eslint-disable-next-line @angular-eslint/no-input-rename
   @Input('class') classOverride?: string;
 
-  get normalizedVariant(): 'default' | 'outline' | 'ghost' | 'destructive' | 'link' | 'unstyled' {
+  get normalizedVariant():
+    'default' | 'outline' | 'ghost' | 'destructive' | 'link' | 'unstyled' {
     if (this.variant === 'primary') return 'default';
     return this.variant;
   }
 
-  get normalizedSize(): 'default' | 'xs' | 'sm' | 'lg' | 'icon' | 'icon-xs' | 'icon-sm' | 'icon-lg' {
+  get normalizedSize():
+    | 'default'
+    | 'xs'
+    | 'sm'
+    | 'lg'
+    | 'icon'
+    | 'icon-xs'
+    | 'icon-sm'
+    | 'icon-lg' {
     if (this.size === 'md') return 'default';
     return this.size;
   }
@@ -151,15 +177,15 @@ export class ButtonComponent implements OnInit, OnChanges {
         !c.includes(':') &&
         c.startsWith('text-') &&
         !/^(text-(xs|sm|base|lg|xl|2xl|3xl|4xl|5xl|title|heading|left|right|center|justify|start|end))/.test(
-          c
-        )
+          c,
+        ),
     );
     const hasCustomDarkTextColor = userClasses.some(
       (c) =>
         c.startsWith('dark:text-') &&
         !/^(dark:text-(xs|sm|base|lg|xl|2xl|3xl|4xl|5xl|title|heading|left|right|center|justify|start|end))/.test(
-          c
-        )
+          c,
+        ),
     );
 
     const defaultLinkColors = [
@@ -196,17 +222,15 @@ export class ButtonComponent implements OnInit, OnChanges {
 
     const hasCustomGap = userClasses.some((c) => /^gap-[\d.]+$/.test(c));
     const hasCustomRadius = userClasses.some((c) =>
-      /\brounded(-[\w[\]]+)?\b/.test(c)
+      /\brounded(-[\w[\]]+)?\b/.test(c),
     );
     const hasCustomHeight = userClasses.some((c) =>
-      /^(h-[\w[\]]+|size-[\w[\]]+)/.test(c)
+      /^(h-[\w[\]]+|size-[\w[\]]+)/.test(c),
     );
     const hasCustomPadding = userClasses.some((c) =>
-      /^p[xyse-]?-[\w[\]]+/.test(c)
+      /^p[xyse-]?-[\w[\]]+/.test(c),
     );
-    const hasCustomSize = userClasses.some((c) =>
-      /^size-[\w[\]]+/.test(c)
-    );
+    const hasCustomSize = userClasses.some((c) => /^size-[\w[\]]+/.test(c));
 
     let sizeClass = sizeClasses[this.normalizedSize] || sizeClasses['default'];
     if (hasCustomGap) {
@@ -220,7 +244,10 @@ export class ButtonComponent implements OnInit, OnChanges {
     }
     if (hasCustomPadding || hasCustomSize) {
       sizeClass = sizeClass.replace(/\bp[xyse-]?-[\w[\]]+\b/g, '');
-      sizeClass = sizeClass.replace(/\[&:has\(>svg:[^\]]+\)\]:p[se]-[\w[\]]+/g, '');
+      sizeClass = sizeClass.replace(
+        /\[&:has\(>svg:[^\]]+\)\]:p[se]-[\w[\]]+/g,
+        '',
+      );
     }
 
     return `${baseClasses} ${variantClasses[this.normalizedVariant] || variantClasses['default']} ${sizeClass} ${this.className}`

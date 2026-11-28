@@ -1,4 +1,9 @@
-import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  input,
+} from '@angular/core';
 
 /** Forma del logotipo según el manual de identidad. */
 export type BrandLogoForm = 'principal' | 'isotipo';
@@ -23,7 +28,11 @@ export const BRAND_LOGO_MIN_WIDTH_PX: Record<BrandLogoForm, number> = {
 @Component({
   selector: 'ui-brand-logo',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  template: `<img [src]="src()" [alt]="alt()" [style.min-width.px]="minWidth()" />`,
+  template: `<img
+    [src]="src()"
+    [alt]="alt()"
+    [style.min-width.px]="minWidth()"
+  />`,
   styles: `
     :host {
       display: inline-block;
@@ -45,5 +54,7 @@ export class BrandLogo {
     const file = this.form() === 'principal' ? 'logo-principal' : 'isotipo';
     return `brand/${file}-${this.tone()}.svg`;
   });
-  protected readonly minWidth = computed(() => BRAND_LOGO_MIN_WIDTH_PX[this.form()]);
+  protected readonly minWidth = computed(
+    () => BRAND_LOGO_MIN_WIDTH_PX[this.form()],
+  );
 }

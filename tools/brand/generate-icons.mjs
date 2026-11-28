@@ -24,7 +24,10 @@ const ANDROID_RES = join(ROOT, 'apps/app-pos-mobile/android/app/src/main/res');
 const BRAND_PRIMARY = '#42A3B1';
 
 // Isotipo blanco: se incrusta como <svg> anidado dentro de cada lienzo.
-const isotipoSource = readFileSync(join(BRAND_DIR, 'isotipo-blanco.svg'), 'utf8');
+const isotipoSource = readFileSync(
+  join(BRAND_DIR, 'isotipo-blanco.svg'),
+  'utf8',
+);
 const viewBox = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(isotipoSource);
 if (!viewBox) {
   throw new Error('isotipo-blanco.svg no tiene un viewBox "0 0 ancho alto".');
@@ -111,7 +114,14 @@ console.log('Íconos web:');
 write(join(ICONS_DIR, 'favicon.svg'), FAVICON);
 write(
   join(ICONS_DIR, 'favicon.ico'),
-  ico(await Promise.all([16, 32, 48].map(async (size) => ({ size, data: await png(FAVICON, size) })))),
+  ico(
+    await Promise.all(
+      [16, 32, 48].map(async (size) => ({
+        size,
+        data: await png(FAVICON, size),
+      })),
+    ),
+  ),
 );
 write(join(ICONS_DIR, 'apple-touch-icon.png'), await png(FULL_BLEED, 180));
 write(join(ICONS_DIR, 'icon-192.png'), await png(FAVICON, 192));
@@ -123,8 +133,14 @@ const DENSITIES = { mdpi: 1, hdpi: 1.5, xhdpi: 2, xxhdpi: 3, xxxhdpi: 4 };
 for (const [density, factor] of Object.entries(DENSITIES)) {
   const dir = join(ANDROID_RES, `mipmap-${density}`);
   write(join(dir, 'ic_launcher.png'), await png(ANDROID_LEGACY, 48 * factor));
-  write(join(dir, 'ic_launcher_round.png'), await png(ANDROID_ROUND, 48 * factor));
-  write(join(dir, 'ic_launcher_foreground.png'), await png(ANDROID_FOREGROUND, 108 * factor));
+  write(
+    join(dir, 'ic_launcher_round.png'),
+    await png(ANDROID_ROUND, 48 * factor),
+  );
+  write(
+    join(dir, 'ic_launcher_foreground.png'),
+    await png(ANDROID_FOREGROUND, 108 * factor),
+  );
 }
 write(
   join(ANDROID_RES, 'values/ic_launcher_background.xml'),

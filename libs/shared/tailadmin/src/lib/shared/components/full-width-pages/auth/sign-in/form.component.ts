@@ -1,5 +1,10 @@
 import { Component, EventEmitter, Input, Output } from '@angular/core';
-import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
+import {
+  FormControl,
+  FormGroup,
+  ReactiveFormsModule,
+  Validators,
+} from '@angular/forms';
 import { SignInFormData } from './schema';
 import { ButtonComponent } from '../../../ui/button/button.component';
 import { InputDirective } from '../../../ui/input/input.directive';
@@ -74,7 +79,9 @@ export class SignInFormFieldsComponent {
     if (!controlErrors) {
       return '';
     }
-    const key = Object.keys(this.errors[fieldName]).find((k) => controlErrors[k]);
+    const key = Object.keys(this.errors[fieldName]).find(
+      (k) => controlErrors[k],
+    );
     return key ? this.errors[fieldName][key] : '';
   }
 

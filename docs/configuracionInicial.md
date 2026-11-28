@@ -4,40 +4,40 @@ Registro del arranque del monorrepo Nx del POS (20 de noviembre de 2026, con el 
 
 ## Resultado
 
-| Verificación | Estado |
-| --- | --- |
-| `build` en los 10 proyectos | Pasa |
-| `lint` en los 10 proyectos | Pasa |
-| `test` en los 10 proyectos | Pasa (Vitest) |
+| Verificación                                             | Estado        |
+| -------------------------------------------------------- | ------------- |
+| `build` en los 10 proyectos                              | Pasa          |
+| `lint` en los 10 proyectos                               | Pasa          |
+| `test` en los 10 proyectos                               | Pasa (Vitest) |
 | `prisma validate` en los esquemas tenant y control-plane | Ambos válidos |
-| `app-backend` arranca y responde en `/api` | Verificado |
+| `app-backend` arranca y responde en `/api`               | Verificado    |
 
 ## Versiones fijadas
 
 Verificadas en npm el 20 de noviembre de 2026. Todas van exactas en `package.json`, sin `^` ni `~`.
 
-| Pieza | Versión | Motivo de la elección |
-| --- | --- | --- |
-| Nx (`nx`, `@nx/*`) | 24.0.6 | Última estable |
-| NestJS (`@nestjs/core`, `common`, `platform-express`, `testing`) | 12.6.0 | Última estable; supera el ^12.5 del documento de arquitectura |
-| `@nestjs/graphql`, `@nestjs/apollo` | 14.2.1 | Última estable compatible con Nest 12 |
-| `@apollo/server` | 5.5.2 | Última estable |
-| `graphql` | 16.15.0 | Apollo Server 5 exige `^16.11`; la 17 no es compatible |
-| Angular (`@angular/*`, `@angular-devkit/*`, `@schematics/angular`) | 22.2.7 / 22.2.8 | La 22.3.0 existe, pero rompe Nx 24.0.6 (ver [Decisiones](#decisiones-tomadas)) |
-| Prisma (`prisma`, `@prisma/client`, `@prisma/adapter-pg`) | 7.10.1 | El tag `latest` de npm apunta a `8.0.0-rc.34` (release candidate); además `@casl/prisma` solo admite Prisma ≤ 7 |
-| TypeScript | 6.0.3 | Angular 22 exige `>=6.0 <6.1`; TypeScript 7 no es compatible |
-| `@casl/ability` / `@casl/prisma` | 7.1.3 / 2.2.0 | Última estable |
-| `nestjs-cls` | 7.0.2 | Última estable |
-| Express | 5.3.0 | Lo exige `@nestjs/platform-express` 12 |
-| Electron | 45.4.1 | Última estable |
-| Capacitor (`core`, `cli`, `android`) | 8.6.2 | Última estable |
-| Ionic (`@ionic/angular`) / `ionicons` | 9.0.13 / 8.1.1 | Última estable |
-| Tailwind (`tailwindcss`, `@tailwindcss/postcss`) | 4.3.5 | Última estable |
-| Vitest / Vite | 4.1.12 / 8.3.5 | Vite alineado con la versión que fija `@angular/build` para no duplicarlo. Se probó Vitest 5.1.1, pero el runner de Analog solo admite Vitest 4 |
-| `@analogjs/vite-plugin-angular`, `@analogjs/vitest-angular` | 2.7.5 | Runner de pruebas de las apps Angular (ver [Decisiones](#decisiones-tomadas)) |
-| `@vitest/coverage-v8`, `@vitest/ui` | 4.1.12 | Cobertura e interfaz de Vitest, agregadas por el generador de Nx |
-| jsdom | 27.4.0 | Entorno DOM de las pruebas Angular |
-| Node.js | 26.2.0 | Instalado en la máquina; cumple el mínimo de NestJS 12 y Prisma 7. Ya existe Node 26.13.1 LTS, instalado con nvm pero sin activar |
+| Pieza                                                              | Versión         | Motivo de la elección                                                                                                                           |
+| ------------------------------------------------------------------ | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Nx (`nx`, `@nx/*`)                                                 | 24.0.6          | Última estable                                                                                                                                  |
+| NestJS (`@nestjs/core`, `common`, `platform-express`, `testing`)   | 12.6.0          | Última estable; supera el ^12.5 del documento de arquitectura                                                                                   |
+| `@nestjs/graphql`, `@nestjs/apollo`                                | 14.2.1          | Última estable compatible con Nest 12                                                                                                           |
+| `@apollo/server`                                                   | 5.5.2           | Última estable                                                                                                                                  |
+| `graphql`                                                          | 16.15.0         | Apollo Server 5 exige `^16.11`; la 17 no es compatible                                                                                          |
+| Angular (`@angular/*`, `@angular-devkit/*`, `@schematics/angular`) | 22.2.7 / 22.2.8 | La 22.3.0 existe, pero rompe Nx 24.0.6 (ver [Decisiones](#decisiones-tomadas))                                                                  |
+| Prisma (`prisma`, `@prisma/client`, `@prisma/adapter-pg`)          | 7.10.1          | El tag `latest` de npm apunta a `8.0.0-rc.34` (release candidate); además `@casl/prisma` solo admite Prisma ≤ 7                                 |
+| TypeScript                                                         | 6.0.3           | Angular 22 exige `>=6.0 <6.1`; TypeScript 7 no es compatible                                                                                    |
+| `@casl/ability` / `@casl/prisma`                                   | 7.1.3 / 2.2.0   | Última estable                                                                                                                                  |
+| `nestjs-cls`                                                       | 7.0.2           | Última estable                                                                                                                                  |
+| Express                                                            | 5.3.0           | Lo exige `@nestjs/platform-express` 12                                                                                                          |
+| Electron                                                           | 45.4.1          | Última estable                                                                                                                                  |
+| Capacitor (`core`, `cli`, `android`)                               | 8.6.2           | Última estable                                                                                                                                  |
+| Ionic (`@ionic/angular`) / `ionicons`                              | 9.0.13 / 8.1.1  | Última estable                                                                                                                                  |
+| Tailwind (`tailwindcss`, `@tailwindcss/postcss`)                   | 4.3.5           | Última estable                                                                                                                                  |
+| Vitest / Vite                                                      | 4.1.12 / 8.3.5  | Vite alineado con la versión que fija `@angular/build` para no duplicarlo. Se probó Vitest 5.1.1, pero el runner de Analog solo admite Vitest 4 |
+| `@analogjs/vite-plugin-angular`, `@analogjs/vitest-angular`        | 2.7.5           | Runner de pruebas de las apps Angular (ver [Decisiones](#decisiones-tomadas))                                                                   |
+| `@vitest/coverage-v8`, `@vitest/ui`                                | 4.1.12          | Cobertura e interfaz de Vitest, agregadas por el generador de Nx                                                                                |
+| jsdom                                                              | 27.4.0          | Entorno DOM de las pruebas Angular                                                                                                              |
+| Node.js                                                            | 26.2.0          | Instalado en la máquina; cumple el mínimo de NestJS 12 y Prisma 7. Ya existe Node 26.13.1 LTS, instalado con nvm pero sin activar               |
 
 ### Scripts de instalación aprobados
 
@@ -45,18 +45,18 @@ npm 12 bloquea los scripts de instalación por defecto. Se aprobaron en `allowSc
 
 ## Proyectos creados
 
-| Proyecto | Ruta | Tipo | Tags | Contenido |
-| --- | --- | --- | --- | --- |
-| `app-backend` | `apps/app-backend` | NestJS 12 (webpack) | `scope:backend`, `type:app` | Aplicación base con `AppController`; dependencias de GraphQL, Prisma, CASL y `nestjs-cls` instaladas, sin conectar |
-| `app-pos` | `apps/app-pos` | Angular standalone, zoneless | `scope:pos`, `type:app` | Shell con `router-outlet`; prefijo `pos` |
-| `app-pos-desktop` | `apps/app-pos-desktop` | Electron (esbuild) | `scope:pos`, `type:app` | `main.ts` y `preload.ts`; carga `app-pos` |
-| `app-pos-mobile` | `apps/app-pos-mobile` | Capacitor | `scope:pos`, `type:app` | `capacitor.config.ts` y plataforma Android agregada |
-| `app-admin` | `apps/app-admin` | Angular standalone + Tailwind 4 | `scope:admin`, `type:app` | Shell; prefijo `adm` |
-| `app-public` | `apps/app-public` | Angular standalone + SSR + Tailwind 4 | `scope:public`, `type:app` | Shell con servidor Express; prefijo `pub` |
-| `app-movil` | `apps/app-movil` | Angular + Ionic + Capacitor | `scope:movil`, `type:app` | Shell con `ion-app`; prefijo `mov` |
-| `backend-tenancy` | `libs/backend/tenancy` | Librería TS (no compilable) | `scope:backend`, `type:data-access` | Aloja los esquemas Prisma; alias `@mt-pos/backend-tenancy` |
-| `pos-local-db` | `libs/pos/local-db` | Librería TS (no compilable) | `scope:pos`, `type:data-access` | Aloja las tablas locales de la caja; alias `@mt-pos/pos-local-db` |
-| `shared-ui` | `libs/shared/ui` | Librería Angular (no compilable) | `scope:shared`, `type:ui` | Identidad de marca: logotipos, tokens de Tailwind y el componente `ui-brand-logo`; alias `@mt-pos/shared-ui` |
+| Proyecto          | Ruta                   | Tipo                                  | Tags                                | Contenido                                                                                                          |
+| ----------------- | ---------------------- | ------------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `app-backend`     | `apps/app-backend`     | NestJS 12 (webpack)                   | `scope:backend`, `type:app`         | Aplicación base con `AppController`; dependencias de GraphQL, Prisma, CASL y `nestjs-cls` instaladas, sin conectar |
+| `app-pos`         | `apps/app-pos`         | Angular standalone, zoneless          | `scope:pos`, `type:app`             | Shell con `router-outlet`; prefijo `pos`                                                                           |
+| `app-pos-desktop` | `apps/app-pos-desktop` | Electron (esbuild)                    | `scope:pos`, `type:app`             | `main.ts` y `preload.ts`; carga `app-pos`                                                                          |
+| `app-pos-mobile`  | `apps/app-pos-mobile`  | Capacitor                             | `scope:pos`, `type:app`             | `capacitor.config.ts` y plataforma Android agregada                                                                |
+| `app-admin`       | `apps/app-admin`       | Angular standalone + Tailwind 4       | `scope:admin`, `type:app`           | Shell; prefijo `adm`                                                                                               |
+| `app-public`      | `apps/app-public`      | Angular standalone + SSR + Tailwind 4 | `scope:public`, `type:app`          | Shell con servidor Express; prefijo `pub`                                                                          |
+| `app-movil`       | `apps/app-movil`       | Angular + Ionic + Capacitor           | `scope:movil`, `type:app`           | Shell con `ion-app`; prefijo `mov`                                                                                 |
+| `backend-tenancy` | `libs/backend/tenancy` | Librería TS (no compilable)           | `scope:backend`, `type:data-access` | Aloja los esquemas Prisma; alias `@mt-pos/backend-tenancy`                                                         |
+| `pos-local-db`    | `libs/pos/local-db`    | Librería TS (no compilable)           | `scope:pos`, `type:data-access`     | Aloja las tablas locales de la caja; alias `@mt-pos/pos-local-db`                                                  |
+| `shared-ui`       | `libs/shared/ui`       | Librería Angular (no compilable)      | `scope:shared`, `type:ui`           | Identidad de marca: logotipos, tokens de Tailwind y el componente `ui-brand-logo`; alias `@mt-pos/shared-ui`       |
 
 Las páginas de bienvenida de Nx se reemplazaron por shells mínimos con su prueba unitaria.
 
@@ -80,11 +80,11 @@ Las páginas de bienvenida de Nx se reemplazaron por shells mínimos con su prue
 
 Los tres archivos se copiaron desde Descargas. Se comprobó con SHA-256 que las copias son idénticas a los originales.
 
-| Archivo original | Ubicación en el repo | Contenido |
-| --- | --- | --- |
-| `schema.prisma` | `libs/backend/tenancy/prisma/tenant/schema.prisma` | Base de cada cliente (1.541 líneas) |
-| `schema(1).prisma` | `libs/backend/tenancy/prisma/control-plane/schema.prisma` | Plano de control (235 líneas) |
-| `local-sync.sql` | `libs/pos/local-db/migrations/local-sync.sql` | Tablas propias de la caja: outbox y demás (109 líneas) |
+| Archivo original   | Ubicación en el repo                                      | Contenido                                              |
+| ------------------ | --------------------------------------------------------- | ------------------------------------------------------ |
+| `schema.prisma`    | `libs/backend/tenancy/prisma/tenant/schema.prisma`        | Base de cada cliente (1.541 líneas)                    |
+| `schema(1).prisma` | `libs/backend/tenancy/prisma/control-plane/schema.prisma` | Plano de control (235 líneas)                          |
+| `local-sync.sql`   | `libs/pos/local-db/migrations/local-sync.sql`             | Tablas propias de la caja: outbox y demás (109 líneas) |
 
 Validación con Prisma 7.10.1:
 
@@ -138,14 +138,14 @@ Las reglas de uso del logotipo (área de protección y usos no permitidos) está
 
 En [`eslint.config.mjs`](../eslint.config.mjs), `@nx/enforce-module-boundaries` aplica estas restricciones:
 
-| Origen | Puede depender de | Prohibido |
-| --- | --- | --- |
-| `scope:shared` | `scope:shared` | — |
-| `scope:pos` | `scope:pos`, `scope:shared` | — |
-| `scope:backend` | `scope:backend`, `scope:shared` | — |
-| `scope:admin` | `scope:admin`, `scope:shared` | — |
-| `scope:public` | `scope:public`, `scope:shared` | `domain:fiscal`, `scope:pos` |
-| `scope:movil` | `scope:movil`, `scope:shared` | `domain:fiscal`, `scope:pos` |
+| Origen          | Puede depender de               | Prohibido                    |
+| --------------- | ------------------------------- | ---------------------------- |
+| `scope:shared`  | `scope:shared`                  | —                            |
+| `scope:pos`     | `scope:pos`, `scope:shared`     | —                            |
+| `scope:backend` | `scope:backend`, `scope:shared` | —                            |
+| `scope:admin`   | `scope:admin`, `scope:shared`   | —                            |
+| `scope:public`  | `scope:public`, `scope:shared`  | `domain:fiscal`, `scope:pos` |
+| `scope:movil`   | `scope:movil`, `scope:shared`   | `domain:fiscal`, `scope:pos` |
 
 Cuando se cree `libs/shared/fiscal-co`, debe llevar los tags `scope:shared` y `domain:fiscal`.
 
@@ -160,15 +160,23 @@ Estas decisiones no estaban en `arquitectura.md`. Conviene confirmarlas.
    - Apps Angular: runner de Analog (`@analogjs/vitest-angular`), con `vite.config.mts` y `src/test-setup.ts` en cada app. Lo generó `@nx/vitest:configuration --uiFramework=angular`.
    - En ambos casos, el plugin `@nx/vitest` infiere el target `test`, y la raíz tiene un `vitest.config.mts` que agrupa todos los proyectos.
 4. **Se quitó `@nx/nest`.** Su versión estable declara `@nestjs/common <12`. Solo aporta generadores y ningún target del backend lo usa: el build es con `@nx/webpack` y el serve con `@nx/js`. Las librerías de backend se generan con `@nx/js:library`.
-5. **Prisma con `@prisma/adapter-pg`** para conectar a Neon con la cadena *pooled* desde un servidor de larga vida. La alternativa es `@prisma/adapter-neon`; se decide en la prueba de concepto de Neon.
+5. **Prisma con `@prisma/adapter-pg`** para conectar a Neon con la cadena _pooled_ desde un servidor de larga vida. La alternativa es `@prisma/adapter-neon`; se decide en la prueba de concepto de Neon.
 6. **Rutas de `app-public` adaptadas a Express 5.** El `server.ts` generado usaba `'/**'`, que path-to-regexp 8 rechaza, y ahora usa un middleware sin ruta. Express 5 es obligatorio porque lo exige Nest 12.
 7. **`appId` provisionales de Capacitor:** `co.mtpos.pos` (caja) y `co.mtpos.tienda` (app-movil). Se cambian al definir el dominio de la marca.
 8. **Prefijo de alias de importación `@mt-pos/`**, por ejemplo `@mt-pos/backend-tenancy`.
 9. **Sin pruebas e2e por ahora.** Las apps se generaron con `--e2eTestRunner=none`.
 10. **Raíz de Vite con la unidad en mayúscula (Windows).** Los tests de Angular fallaban por la variable `NX_WORKSPACE_ROOT_PATH=c:\projects\nx\mt-pos`, que el editor (VS Code con Nx Console) define con la unidad en minúscula. Nx la usa como raíz del workspace, y Vite termina cargando los mismos módulos dos veces: una con `c:` y otra con `C:`. Los síntomas eran `Vitest failed to find the runner` con el builder oficial y `Need to call TestBed.initTestEnvironment() first` con Analog.
-   - Arreglo: cada `vite.config.mts` y `vitest.config.mts` usa `root: import.meta.dirname.replace(/^[a-z]:/, (d) => d.toUpperCase())`.
-   - Por qué Analog y no el builder oficial `@angular/build:unit-test`: el builder oficial también pasa cuando la raíz está en mayúscula, pero toma la raíz de Nx, así que no se puede corregir desde el repo; habría que cambiar la variable en cada máquina. Con Analog la corrección vive en el repo y funciona en cualquier proceso lanzado desde VS Code (Nx Console, Claude Code, hooks).
-   - Se descartaron como causa: la versión de Node (falla igual con 24.22.3 y 26.13.1), Vitest 5 y jsdom 30. En Linux (CI) el problema no existe.
+
+- Arreglo: cada `vite.config.mts` y `vitest.config.mts` usa `root: import.meta.dirname.replace(/^[a-z]:/, (d) => d.toUpperCase())`.
+- Por qué Analog y no el builder oficial `@angular/build:unit-test`: el builder oficial también pasa cuando la raíz está en mayúscula, pero toma la raíz de Nx, así que no se puede corregir desde el repo; habría que cambiar la variable en cada máquina. Con Analog la corrección vive en el repo y funciona en cualquier proceso lanzado desde VS Code (Nx Console, Claude Code, hooks).
+- Se descartaron como causa: la versión de Node (falla igual con 24.22.3 y 26.13.1), Vitest 5 y jsdom 30. En Linux (CI) el problema no existe.
+
+11. **CI sin Nx Cloud (28 de noviembre).** El workspace de Nx Cloud no se reclamó a tiempo y el CI fallaba con un 401. Se quitó `nxCloudId` de `nx.json`, y `.github/workflows/ci.yml` corre en GitHub Actions con Node 26:
+    - `nx format:check`;
+    - `prisma validate` de los dos esquemas;
+    - `nx affected -t lint test build`, con la base calculada por `nrwl/nx-set-shas`.
+
+    Prettier usa `endOfLine: "auto"` para que `format:check` no falle en Windows por CRLF. Si el equipo crece y el CI se vuelve lento, se puede reconectar Nx Cloud para la caché remota.
 
 ## Pendientes
 
@@ -213,20 +221,21 @@ Estos comandos también quedaron en la sección «Comandos» de `CLAUDE.md`.
    ```
 
    Compila y queda sirviendo en **http://localhost:4200**. Si el puerto está ocupado, se puede usar otro con `--port=4300`. Al guardar un archivo, la página se recarga sola.
+
 2. Abrir http://localhost:4200 en el navegador.
 3. Para detener el servidor: `Ctrl+C` en la terminal donde corre.
 
 ### Qué revisar
 
-| Ruta o acción | Qué se ve |
-| --- | --- |
-| `/` | Layout de administración con el sidebar (logotipo MT y menú «Inicio»), el header (búsqueda, botón de tema y «Ingresar») y la página «Inicio» provisional |
-| Botón sol/luna del header | Alterna el modo claro y el oscuro. Sin una elección guardada, sigue la preferencia del sistema. La elección se guarda en el navegador (`localStorage`, clave `mt-theme`) y se mantiene al recargar |
-| Botón de tres líneas del header | Contrae y expande el sidebar. Contraído, muestra solo el ícono MT |
-| Ventana de menos de 1280 px | Vista móvil: el sidebar se abre como panel lateral y las acciones del header quedan bajo el botón «⋯» |
-| `/ingresar` (o «Ingresar» en el header) | Pantalla de ingreso con el panel de marca. Si se envía vacío o con un correo inválido, muestra las validaciones en español. Todavía no autentica: falta conectar `app-backend` |
-| Cualquier ruta inexistente, p. ej. `/no-existe` | Página 404 con enlace «Volver al inicio» |
-| Pestaña del navegador | Favicon MT y títulos en español, p. ej. «Inicio · MT Administración» |
+| Ruta o acción                                   | Qué se ve                                                                                                                                                                                          |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/`                                             | Layout de administración con el sidebar (logotipo MT y menú «Inicio»), el header (búsqueda, botón de tema y «Ingresar») y la página «Inicio» provisional                                           |
+| Botón sol/luna del header                       | Alterna el modo claro y el oscuro. Sin una elección guardada, sigue la preferencia del sistema. La elección se guarda en el navegador (`localStorage`, clave `mt-theme`) y se mantiene al recargar |
+| Botón de tres líneas del header                 | Contrae y expande el sidebar. Contraído, muestra solo el ícono MT                                                                                                                                  |
+| Ventana de menos de 1280 px                     | Vista móvil: el sidebar se abre como panel lateral y las acciones del header quedan bajo el botón «⋯»                                                                                              |
+| `/ingresar` (o «Ingresar» en el header)         | Pantalla de ingreso con el panel de marca. Si se envía vacío o con un correo inválido, muestra las validaciones en español. Todavía no autentica: falta conectar `app-backend`                     |
+| Cualquier ruta inexistente, p. ej. `/no-existe` | Página 404 con enlace «Volver al inicio»                                                                                                                                                           |
+| Pestaña del navegador                           | Favicon MT y títulos en español, p. ej. «Inicio · MT Administración»                                                                                                                               |
 
 Las demás apps Angular se levantan igual:
 

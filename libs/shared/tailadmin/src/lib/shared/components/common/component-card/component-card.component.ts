@@ -1,4 +1,3 @@
-
 import { Component, Input } from '@angular/core';
 
 @Component({
@@ -9,10 +8,9 @@ import { Component, Input } from '@angular/core';
     :host {
       display: block;
     }
-  `
+  `,
 })
 export class ComponentCardComponent {
-
   @Input() title!: string;
   @Input() desc = '';
   @Input() className = '';

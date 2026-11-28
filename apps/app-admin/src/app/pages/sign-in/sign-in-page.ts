@@ -1,5 +1,9 @@
 import { Component } from '@angular/core';
-import { AuthPageLayoutComponent, SignInContentComponent, SignInFormData } from '@mt-pos/shared-tailadmin';
+import {
+  AuthPageLayoutComponent,
+  SignInContentComponent,
+  SignInFormData,
+} from '@mt-pos/shared-tailadmin';
 
 /** Pantalla de ingreso. Solo presenta el formulario: aún no hay autenticación. */
 @Component({

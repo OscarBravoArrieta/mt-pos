@@ -13,11 +13,10 @@ import { TaHeaderComponent } from '../ta-header/ta-header.component';
     RouterModule,
     TaHeaderComponent,
     TaSidebarComponent,
-    BackdropComponent
+    BackdropComponent,
   ],
   templateUrl: './ta-layout.component.html',
 })
-
 export class TaLayoutComponent {
   readonly isExpanded$;
   readonly isHovered$;
@@ -44,9 +43,8 @@ export class TaLayoutComponent {
       'transition-all',
       'duration-300',
       'ease-in-out',
-      (this.isExpanded$ || this.isHovered$) ? 'xl:ml-[290px]' : 'xl:ml-[90px]',
-      this.isMobileOpen$ ? 'ml-0' : ''
+      this.isExpanded$ || this.isHovered$ ? 'xl:ml-[290px]' : 'xl:ml-[90px]',
+      this.isMobileOpen$ ? 'ml-0' : '',
     ];
   }
-
 }

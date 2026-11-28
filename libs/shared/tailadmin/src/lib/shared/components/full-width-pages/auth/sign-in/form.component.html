@@ -11,13 +11,24 @@
     class="group/field flex w-full gap-2 flex-col *:w-full [&>.sr-only]:w-auto"
     [attr.data-invalid]="isFieldInvalid('email') ? 'true' : null"
   >
-    <label for="sign-in-email" class="group/field-label peer/field-label flex w-fit gap-2 text-sm leading-snug font-medium text-gray-700 select-none dark:text-gray-400 mb-1.5 block">
-      <ng-container i18n="Etiqueta del campo@@ta.signIn.emailLabel">Correo</ng-container> <span class="text-red-500" aria-hidden="true">*</span>
+    <label
+      for="sign-in-email"
+      class="group/field-label peer/field-label flex w-fit gap-2 text-sm leading-snug font-medium text-gray-700 select-none dark:text-gray-400 mb-1.5 block"
+    >
+      <ng-container i18n="Etiqueta del campo@@ta.signIn.emailLabel"
+        >Correo</ng-container
+      >
+      <span class="text-red-500" aria-hidden="true">*</span>
     </label>
-    <input ta-input unstyled
+    <input
+      ta-input
+      unstyled
       formControlName="email"
       type="email"
-      i18n-placeholder="@@ta.signIn.emailPlaceholder" placeholder="nombre@empresa.com" autocomplete="username" id="sign-in-email"
+      i18n-placeholder="@@ta.signIn.emailPlaceholder"
+      placeholder="nombre@empresa.com"
+      autocomplete="username"
+      id="sign-in-email"
       class="h-11 w-full min-w-0 rounded-[10px] border border-gray-300 bg-white py-2.5 ps-4 pe-4 text-sm font-normal text-gray-800 shadow-theme-xs outline-hidden transition-colors placeholder:text-gray-400 focus:border-brand-300 focus:ring-3 focus:ring-brand-500/20 dark:border-gray-700 dark:bg-gray-900 dark:text-white/90 dark:placeholder:text-gray-500 dark:focus:border-brand-500/40"
       [class.border-red-500]="isFieldInvalid('email')"
       [class.ring-3]="isFieldInvalid('email')"
@@ -25,7 +36,10 @@
       [attr.aria-invalid]="isFieldInvalid('email') ? 'true' : null"
     />
     @if (isFieldInvalid('email')) {
-      <div role="alert" class="text-sm font-normal text-red-500 dark:text-red-400">
+      <div
+        role="alert"
+        class="text-sm font-normal text-red-500 dark:text-red-400"
+      >
         {{ getFieldError('email') }}
       </div>
     }
@@ -38,8 +52,14 @@
     class="group/field flex w-full gap-2 flex-col *:w-full [&>.sr-only]:w-auto"
     [attr.data-invalid]="isFieldInvalid('password') ? 'true' : null"
   >
-    <label for="sign-in-password" class="group/field-label peer/field-label flex w-fit gap-2 text-sm leading-snug font-medium text-gray-700 select-none dark:text-gray-400 mb-1.5 block">
-      <ng-container i18n="Etiqueta del campo@@ta.signIn.passwordLabel">Contraseña</ng-container> <span class="text-red-500" aria-hidden="true">*</span>
+    <label
+      for="sign-in-password"
+      class="group/field-label peer/field-label flex w-fit gap-2 text-sm leading-snug font-medium text-gray-700 select-none dark:text-gray-400 mb-1.5 block"
+    >
+      <ng-container i18n="Etiqueta del campo@@ta.signIn.passwordLabel"
+        >Contraseña</ng-container
+      >
+      <span class="text-red-500" aria-hidden="true">*</span>
     </label>
     <div
       class="group/input-group relative flex h-11 w-full min-w-0 items-center rounded-[10px] border border-gray-300 bg-white shadow-theme-xs outline-hidden transition-colors focus-within:border-brand-300 focus-within:ring-3 focus-within:ring-brand-500/20 dark:border-gray-700 dark:bg-gray-900 dark:focus-within:border-brand-500/40"
@@ -50,15 +70,24 @@
       <input
         formControlName="password"
         [type]="showPassword ? 'text' : 'password'"
-        i18n-placeholder="@@ta.signIn.passwordPlaceholder" placeholder="Su contraseña" autocomplete="current-password" id="sign-in-password"
+        i18n-placeholder="@@ta.signIn.passwordPlaceholder"
+        placeholder="Su contraseña"
+        autocomplete="current-password"
+        id="sign-in-password"
         class="h-full flex-1 min-w-0 rounded-none border-0 bg-transparent py-2.5 ps-4 pe-2 text-sm font-normal text-gray-800 shadow-none outline-hidden placeholder:text-gray-400 focus:outline-hidden dark:text-white/90 dark:placeholder:text-gray-500"
         [attr.aria-invalid]="isFieldInvalid('password') ? 'true' : null"
       />
-      <div class="order-last flex h-auto items-center justify-center pe-3.5 select-none">
-        <button ta-button variant="unstyled"
+      <div
+        class="order-last flex h-auto items-center justify-center pe-3.5 select-none"
+      >
+        <button
+          ta-button
+          variant="unstyled"
           type="button"
           (click)="togglePasswordVisibility()"
-          [attr.aria-label]="showPassword ? text.hidePassword : text.showPassword"
+          [attr.aria-label]="
+            showPassword ? text.hidePassword : text.showPassword
+          "
           class="flex size-7 items-center justify-center rounded-md p-0 text-gray-500 transition-colors hover:bg-gray-50 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-700/50 dark:hover:text-white"
         >
           @if (showPassword) {
@@ -96,7 +125,10 @@
       </div>
     </div>
     @if (isFieldInvalid('password')) {
-      <div role="alert" class="text-sm font-normal text-red-500 dark:text-red-400">
+      <div
+        role="alert"
+        class="text-sm font-normal text-red-500 dark:text-red-400"
+      >
         {{ getFieldError('password') }}
       </div>
     }
@@ -109,7 +141,10 @@
       data-orientation="horizontal"
       class="group/field flex w-auto items-center gap-3"
     >
-      <label for="keep-logged-in" class="flex items-center gap-3 cursor-pointer">
+      <label
+        for="keep-logged-in"
+        class="flex items-center gap-3 cursor-pointer"
+      >
         <div class="relative flex size-4 shrink-0 items-center justify-center">
           <input
             type="checkbox"
@@ -130,15 +165,22 @@
             <path d="M20 6L9 17l-5-5" />
           </svg>
         </div>
-        <span class="text-theme-sm block cursor-pointer font-normal text-gray-700 dark:text-gray-400">
-          <ng-container i18n="Casilla para mantener la sesión@@ta.signIn.keepLoggedIn">Mantener la sesión iniciada</ng-container>
+        <span
+          class="text-theme-sm block cursor-pointer font-normal text-gray-700 dark:text-gray-400"
+        >
+          <ng-container
+            i18n="Casilla para mantener la sesión@@ta.signIn.keepLoggedIn"
+            >Mantener la sesión iniciada</ng-container
+          >
         </span>
       </label>
     </div>
   </div>
 
   <div>
-    <button ta-button variant="unstyled"
+    <button
+      ta-button
+      variant="unstyled"
       type="submit"
       [disabled]="submitting"
       class="inline-flex items-center justify-center gap-2 rounded-[10px] transition-all h-11 px-5 py-3 text-sm bg-brand-500 text-brand-dark shadow-theme-xs hover:bg-brand-400 disabled:bg-brand-200 dark:disabled:bg-brand-800 w-full disabled:cursor-not-allowed font-medium"

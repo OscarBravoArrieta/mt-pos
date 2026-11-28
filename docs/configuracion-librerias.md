@@ -27,31 +27,31 @@ Antes de esta configuración nada lo impedía:
 
 Cada proyecto lleva un tag de cada dimensión. `@nx/enforce-module-boundaries` (en `eslint.config.mjs`) los hace cumplir al correr el lint.
 
-| Dimensión | Valores | Qué controla |
-| --- | --- | --- |
-| `scope:` | `shared`, `pos`, `backend`, `admin`, `public`, `movil` | A qué app pertenece el código |
-| `type:` | `app`, `feature`, `ui`, `data-access`, `domain`, `util` | La capa: quién puede depender de quién |
-| `platform:` | `agnostic`, `angular`, `node` | El runtime en el que corre |
-| `domain:fiscal` | (único valor) | Marca el código fiscal de Colombia |
+| Dimensión       | Valores                                                 | Qué controla                           |
+| --------------- | ------------------------------------------------------- | -------------------------------------- |
+| `scope:`        | `shared`, `pos`, `backend`, `admin`, `public`, `movil`  | A qué app pertenece el código          |
+| `type:`         | `app`, `feature`, `ui`, `data-access`, `domain`, `util` | La capa: quién puede depender de quién |
+| `platform:`     | `agnostic`, `angular`, `node`                           | El runtime en el que corre             |
+| `domain:fiscal` | (único valor)                                           | Marca el código fiscal de Colombia     |
 
 ### Asignación actual
 
-| Proyecto | Tags |
-| --- | --- |
-| `libs/shared/domain` | `scope:shared` `type:domain` `platform:agnostic` |
-| `libs/shared/contracts` | `scope:shared` `type:domain` `platform:agnostic` |
-| `libs/shared/tax` | `scope:shared` `type:domain` `platform:agnostic` |
-| `libs/shared/fiscal-co` | `scope:shared` `type:domain` `platform:agnostic` `domain:fiscal` |
-| `libs/shared/ui` | `scope:shared` `type:ui` `platform:angular` |
-| `libs/pos/local-db` | `scope:pos` `type:data-access` `platform:agnostic` |
-| `libs/backend/tenancy` | `scope:backend` `type:data-access` `platform:node` |
-| `apps/app-backend` | `scope:backend` `type:app` `platform:node` |
-| `apps/app-pos-desktop` | `scope:pos` `type:app` `platform:node` |
-| `apps/app-pos` | `scope:pos` `type:app` `platform:angular` |
-| `apps/app-admin` | `scope:admin` `type:app` `platform:angular` |
-| `apps/app-public` | `scope:public` `type:app` `platform:angular` |
-| `apps/app-movil` | `scope:movil` `type:app` `platform:angular` |
-| `apps/app-pos-mobile` | `scope:pos` `type:app` (sin `platform`: no tiene código TypeScript propio) |
+| Proyecto                | Tags                                                                       |
+| ----------------------- | -------------------------------------------------------------------------- |
+| `libs/shared/domain`    | `scope:shared` `type:domain` `platform:agnostic`                           |
+| `libs/shared/contracts` | `scope:shared` `type:domain` `platform:agnostic`                           |
+| `libs/shared/tax`       | `scope:shared` `type:domain` `platform:agnostic`                           |
+| `libs/shared/fiscal-co` | `scope:shared` `type:domain` `platform:agnostic` `domain:fiscal`           |
+| `libs/shared/ui`        | `scope:shared` `type:ui` `platform:angular`                                |
+| `libs/pos/local-db`     | `scope:pos` `type:data-access` `platform:agnostic`                         |
+| `libs/backend/tenancy`  | `scope:backend` `type:data-access` `platform:node`                         |
+| `apps/app-backend`      | `scope:backend` `type:app` `platform:node`                                 |
+| `apps/app-pos-desktop`  | `scope:pos` `type:app` `platform:node`                                     |
+| `apps/app-pos`          | `scope:pos` `type:app` `platform:angular`                                  |
+| `apps/app-admin`        | `scope:admin` `type:app` `platform:angular`                                |
+| `apps/app-public`       | `scope:public` `type:app` `platform:angular`                               |
+| `apps/app-movil`        | `scope:movil` `type:app` `platform:angular`                                |
+| `apps/app-pos-mobile`   | `scope:pos` `type:app` (sin `platform`: no tiene código TypeScript propio) |
 
 Las apps también llevan `platform:*`. Sin ese tag, la regla no aplica a la app: por ejemplo, `app-backend` podría importar `shared-ui`.
 
@@ -74,14 +74,14 @@ app ─► feature ─► ui ──────────┐
                └► data-access ─┴► domain ─► util
 ```
 
-| Origen | Puede depender de |
-| --- | --- |
-| `type:app` | cualquier capa |
-| `type:feature` | `feature`, `ui`, `data-access`, `domain`, `util` |
-| `type:ui` | `ui`, `domain`, `util` |
-| `type:data-access` | `data-access`, `domain`, `util` |
-| `type:domain` | `domain`, `util` |
-| `type:util` | `util` |
+| Origen             | Puede depender de                                |
+| ------------------ | ------------------------------------------------ |
+| `type:app`         | cualquier capa                                   |
+| `type:feature`     | `feature`, `ui`, `data-access`, `domain`, `util` |
+| `type:ui`          | `ui`, `domain`, `util`                           |
+| `type:data-access` | `data-access`, `domain`, `util`                  |
+| `type:domain`      | `domain`, `util`                                 |
+| `type:util`        | `util`                                           |
 
 ### Por runtime (`platform:*`)
 
@@ -159,25 +159,25 @@ Resultado de la verificación hecha al configurar (27 nov 2026):
 - `tsc --noEmit` correcto en `shared-domain`, `shared-contracts`, `shared-tax`, `shared-fiscal-co` y `pos-local-db`.
 - Prueba negativa con archivos temporales (ya borrados). Las cinco violaciones fallaron como se esperaba:
 
-| Import prohibido | Dónde | Lo detecta |
-| --- | --- | --- |
-| `@angular/core` | `shared-tax` | lint: `platform:agnostic` no puede importar `@angular/core` |
-| `@mt-pos/shared-ui` | `shared-tax` | lint: `type:domain` solo depende de `domain` y `util` |
-| `@mt-pos/shared-ui` | `app-backend` | lint: `platform:node` no depende de `platform:angular` |
-| `@mt-pos/shared-fiscal-co` | `app-public` | lint: `scope:public` no depende de `domain:fiscal` |
-| tipo `Window` | `shared-domain` | `tsc`: `Cannot find name 'Window'` |
+| Import prohibido           | Dónde           | Lo detecta                                                  |
+| -------------------------- | --------------- | ----------------------------------------------------------- |
+| `@angular/core`            | `shared-tax`    | lint: `platform:agnostic` no puede importar `@angular/core` |
+| `@mt-pos/shared-ui`        | `shared-tax`    | lint: `type:domain` solo depende de `domain` y `util`       |
+| `@mt-pos/shared-ui`        | `app-backend`   | lint: `platform:node` no depende de `platform:angular`      |
+| `@mt-pos/shared-fiscal-co` | `app-public`    | lint: `scope:public` no depende de `domain:fiscal`          |
+| tipo `Window`              | `shared-domain` | `tsc`: `Cannot find name 'Window'`                          |
 
 ## 9. Archivos que se tocaron
 
-| Archivo | Cambio |
-| --- | --- |
-| `eslint.config.mjs` | Reglas `type:*`, `platform:*` y `bannedExternalImports` |
-| `nx.json` | Valores por defecto de `@nx/js:library` |
-| `tsconfig.base.json` | Aliases de las cuatro librerías nuevas |
-| `apps/*/project.json`, `libs/*/*/project.json` | Tag `platform:*` |
-| `libs/shared/{domain,contracts,tax,fiscal-co}/` | Librerías nuevas, vacías |
-| `libs/pos/local-db/tsconfig*.json` | Sin `dom` ni tipos de Node |
-| `docs/arquitectura.md` §1 | Resumen de la convención |
+| Archivo                                         | Cambio                                                  |
+| ----------------------------------------------- | ------------------------------------------------------- |
+| `eslint.config.mjs`                             | Reglas `type:*`, `platform:*` y `bannedExternalImports` |
+| `nx.json`                                       | Valores por defecto de `@nx/js:library`                 |
+| `tsconfig.base.json`                            | Aliases de las cuatro librerías nuevas                  |
+| `apps/*/project.json`, `libs/*/*/project.json`  | Tag `platform:*`                                        |
+| `libs/shared/{domain,contracts,tax,fiscal-co}/` | Librerías nuevas, vacías                                |
+| `libs/pos/local-db/tsconfig*.json`              | Sin `dom` ni tipos de Node                              |
+| `docs/arquitectura.md` §1                       | Resumen de la convención                                |
 
 ## 10. Pendientes
 

@@ -1,5 +1,15 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectorRef, Component, ElementRef, OnDestroy, OnInit, QueryList, ViewChildren, computed, inject } from '@angular/core';
+import {
+  ChangeDetectorRef,
+  Component,
+  ElementRef,
+  OnDestroy,
+  OnInit,
+  QueryList,
+  ViewChildren,
+  computed,
+  inject,
+} from '@angular/core';
 import { NavigationEnd, Router, RouterModule } from '@angular/router';
 import { combineLatest, Subscription } from 'rxjs';
 import { SafeHtmlPipe } from '../../../shared/pipe/safe-html.pipe';
@@ -10,7 +20,8 @@ import { ButtonComponent } from '../../../shared/components/ui/button/button.com
 
 @Component({
   selector: 'ta-sidebar',
-  imports: [ButtonComponent, 
+  imports: [
+    ButtonComponent,
     CommonModule,
     RouterModule,
     SafeHtmlPipe,
@@ -19,7 +30,6 @@ import { ButtonComponent } from '../../../shared/components/ui/button/button.com
   templateUrl: './ta-sidebar.component.html',
 })
 export class TaSidebarComponent implements OnInit, OnDestroy {
-
   // Menú provisto por la app con provideSidebarMenu().
   private readonly menu = inject(TA_SIDEBAR_MENU);
   readonly navItems: TaNavItem[] = this.menu.main;
@@ -27,7 +37,9 @@ export class TaSidebarComponent implements OnInit, OnDestroy {
 
   // Logotipo: blanco sobre el fondo oscuro del sidebar, a color en modo claro.
   private readonly theme = inject(ThemeService);
-  readonly logoTone = computed(() => (this.theme.isDark() ? 'blanco' : 'color'));
+  readonly logoTone = computed(() =>
+    this.theme.isDark() ? 'blanco' : 'color',
+  );
 
   openSubmenu: string | null | number = null;
   subMenuHeights: { [key: string]: number } = {};
@@ -52,29 +64,31 @@ export class TaSidebarComponent implements OnInit, OnDestroy {
   ngOnInit() {
     // Subscribe to router events
     this.subscription.add(
-      this.router.events.subscribe(event => {
+      this.router.events.subscribe((event) => {
         if (event instanceof NavigationEnd) {
           this.setActiveMenuFromRoute(this.router.url);
         }
-      })
+      }),
     );
 
     // Subscribe to combined observables to close submenus when all are false
     this.subscription.add(
-      combineLatest([this.isExpanded$, this.isMobileOpen$, this.isHovered$]).subscribe(
-        ([isExpanded, isMobileOpen, isHovered]) => {
-          if (!isExpanded && !isMobileOpen && !isHovered) {
-            // this.openSubmenu = null;
-            // this.savedSubMenuHeights = { ...this.subMenuHeights };
-            // this.subMenuHeights = {};
-            this.cdr.detectChanges();
-          } else {
-            // Restore saved heights when reopening
-            // this.subMenuHeights = { ...this.savedSubMenuHeights };
-            // this.cdr.detectChanges();
-          }
+      combineLatest([
+        this.isExpanded$,
+        this.isMobileOpen$,
+        this.isHovered$,
+      ]).subscribe(([isExpanded, isMobileOpen, isHovered]) => {
+        if (!isExpanded && !isMobileOpen && !isHovered) {
+          // this.openSubmenu = null;
+          // this.savedSubMenuHeights = { ...this.subMenuHeights };
+          // this.subMenuHeights = {};
+          this.cdr.detectChanges();
+        } else {
+          // Restore saved heights when reopening
+          // this.subMenuHeights = { ...this.savedSubMenuHeights };
+          // this.cdr.detectChanges();
         }
-      )
+      }),
     );
 
     // Initial load
@@ -123,11 +137,13 @@ export class TaSidebarComponent implements OnInit, OnDestroy {
   }
 
   onSidebarMouseEnter() {
-    this.isExpanded$.subscribe(expanded => {
-      if (!expanded) {
-        this.sidebarService.setHovered(true);
-      }
-    }).unsubscribe();
+    this.isExpanded$
+      .subscribe((expanded) => {
+        if (!expanded) {
+          this.sidebarService.setHovered(true);
+        }
+      })
+      .unsubscribe();
   }
 
   private setActiveMenuFromRoute(currentUrl: string) {
@@ -136,13 +152,14 @@ export class TaSidebarComponent implements OnInit, OnDestroy {
       { items: this.othersItems, prefix: 'others' },
     ];
 
-    menuGroups.forEach(group => {
+    menuGroups.forEach((group) => {
       group.items.forEach((nav, i) => {
         if (nav.subItems) {
-          nav.subItems.forEach(subItem => {
+          nav.subItems.forEach((subItem) => {
             if (
               currentUrl === subItem.path ||
-              (subItem.path === '/ai-settings' && currentUrl.startsWith('/ai-settings'))
+              (subItem.path === '/ai-settings' &&
+                currentUrl.startsWith('/ai-settings'))
             ) {
               const key = `${group.prefix}-${i}`;
               this.openSubmenu = key;
@@ -162,26 +179,27 @@ export class TaSidebarComponent implements OnInit, OnDestroy {
   }
 
   onSubmenuClick() {
-    this.isMobileOpen$.subscribe(isMobile => {
-      if (isMobile) {
-        this.sidebarService.setMobileOpen(false);
-      }
-    }).unsubscribe();
-  }  
-
+    this.isMobileOpen$
+      .subscribe((isMobile) => {
+        if (isMobile) {
+          this.sidebarService.setMobileOpen(false);
+        }
+      })
+      .unsubscribe();
+  }
 
   onSingleMenuClick() {
     // Close any open submenu
     this.openSubmenu = null;
     this.subMenuHeights = {};
-  
+
     // Also close sidebar if mobile
-    this.isMobileOpen$.subscribe(isMobile => {
-      if (isMobile) {
-        this.sidebarService.setMobileOpen(false);
-      }
-    }).unsubscribe();
+    this.isMobileOpen$
+      .subscribe((isMobile) => {
+        if (isMobile) {
+          this.sidebarService.setMobileOpen(false);
+        }
+      })
+      .unsubscribe();
   }
-  
-  
 }

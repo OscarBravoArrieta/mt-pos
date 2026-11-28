@@ -3,11 +3,15 @@ import { provideRouter } from '@angular/router';
 import { TaSidebarComponent } from './ta-sidebar.component';
 import { provideSidebarMenu, TaSidebarMenu } from './sidebar-menu';
 
-const ICON = '<svg viewBox="0 0 24 24"><path d="M0 0h24v24H0z" fill="currentColor"></path></svg>';
+const ICON =
+  '<svg viewBox="0 0 24 24"><path d="M0 0h24v24H0z" fill="currentColor"></path></svg>';
 
 describe('TaSidebarComponent', () => {
   beforeEach(() => {
-    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false }) as MediaQueryList));
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn(() => ({ matches: false }) as MediaQueryList),
+    );
   });
 
   afterEach(() => vi.unstubAllGlobals());

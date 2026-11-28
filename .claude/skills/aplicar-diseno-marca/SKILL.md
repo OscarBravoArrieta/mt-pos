@@ -20,9 +20,9 @@ Antes de empezar, lee:
 1. Copia `apps/app-admin/.postcssrc.json` a la raíz de la app.
 2. En `src/styles.css`, en este orden:
    ```css
-   @import "tailwindcss";
-   @import "../../../libs/shared/ui/src/styles/brand.css";
-   @import "../../../libs/shared/ui/src/styles/theme.css";
+   @import 'tailwindcss';
+   @import '../../../libs/shared/ui/src/styles/brand.css';
+   @import '../../../libs/shared/ui/src/styles/theme.css';
    ```
    La ruta relativa depende de la profundidad de la app.
 

@@ -8,15 +8,15 @@ Casi todo lo definido en la arquitectura puede convertirse en configuración de 
 
 Se ejecutan solos, en momentos fijos, y no dependen del criterio del modelo. Se configuran en `.claude/settings.json`.
 
-| Hook | Cuándo se ejecuta | Qué hace | Regla que protege |
-| --- | --- | --- | --- |
-| Validar Prisma | Después de editar un `*.prisma` | `prisma format` y `prisma validate`; si falla, Claude lo ve y corrige | Datos |
-| Formato y lint | Después de editar `*.ts` | Formatea y aplica lint solo al archivo tocado | Convenciones |
-| Bloquear migraciones peligrosas | Antes de escribir un `migration.sql` | Rechaza `DROP COLUMN` o `RENAME` sin el paso expand/contract | 12 |
-| Bloquear comandos destructivos | Antes de un comando de terminal | Impide `prisma migrate reset` o `db push` contra cualquier base que no sea local | 7 y 12 |
-| Proteger secretos | Antes de escribir un archivo | Bloquea `.env`, credenciales y cadenas de conexión | 13 |
-| Revisión al terminar | Cuando Claude termina una tarea | Corre `nx affected -t lint,test` y no da el trabajo por terminado si algo falla | Todas |
-| Contexto al iniciar | Al abrir una sesión | Muestra la rama, la fase actual y las decisiones abiertas | — |
+| Hook                            | Cuándo se ejecuta                    | Qué hace                                                                         | Regla que protege |
+| ------------------------------- | ------------------------------------ | -------------------------------------------------------------------------------- | ----------------- |
+| Validar Prisma                  | Después de editar un `*.prisma`      | `prisma format` y `prisma validate`; si falla, Claude lo ve y corrige            | Datos             |
+| Formato y lint                  | Después de editar `*.ts`             | Formatea y aplica lint solo al archivo tocado                                    | Convenciones      |
+| Bloquear migraciones peligrosas | Antes de escribir un `migration.sql` | Rechaza `DROP COLUMN` o `RENAME` sin el paso expand/contract                     | 12                |
+| Bloquear comandos destructivos  | Antes de un comando de terminal      | Impide `prisma migrate reset` o `db push` contra cualquier base que no sea local | 7 y 12            |
+| Proteger secretos               | Antes de escribir un archivo         | Bloquea `.env`, credenciales y cadenas de conexión                               | 13                |
+| Revisión al terminar            | Cuando Claude termina una tarea      | Corre `nx affected -t lint,test` y no da el trabajo por terminado si algo falla  | Todas             |
+| Contexto al iniciar             | Al abrir una sesión                  | Muestra la rama, la fase actual y las decisiones abiertas                        | —                 |
 
 Los números de la última columna son las reglas de `CLAUDE.md`.
 
@@ -24,25 +24,25 @@ Los números de la última columna son las reglas de `CLAUDE.md`.
 
 Trabajan con su propio contexto, así que no llenan la conversación principal. Son ideales para revisar contra reglas. Se definen en `.claude/agents/` y conviene darles herramientas de solo lectura: revisan e informan, no editan.
 
-| Subagente | Qué revisa | Reglas |
-| --- | --- | --- |
-| `revisor-fiscal` | Cambios en `shared/fiscal-co` y `shared/tax`: cálculo del CUDE, tarifas con vigencia, que nada salga de `FiscalGateway`. Es el más valioso: un error aquí es un problema con la DIAN. | 9 y 10 |
-| `guardian-offline` | Que no haya llamadas de red en el camino de la venta, outbox en la misma transacción, hechos inmutables, stock como movimientos, consecutivos por terminal | 1 a 6 |
-| `revisor-migraciones` | Patrón expand/contract, compatibilidad con cajas de versión anterior, aplicación en oleadas | 12 |
-| `revisor-tenancy-seguridad` | `PrismaClient` globales, providers `Scope.REQUEST`, secretos, permisos CASL faltantes | 7, 8 y 13 |
+| Subagente                   | Qué revisa                                                                                                                                                                            | Reglas    |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
+| `revisor-fiscal`            | Cambios en `shared/fiscal-co` y `shared/tax`: cálculo del CUDE, tarifas con vigencia, que nada salga de `FiscalGateway`. Es el más valioso: un error aquí es un problema con la DIAN. | 9 y 10    |
+| `guardian-offline`          | Que no haya llamadas de red en el camino de la venta, outbox en la misma transacción, hechos inmutables, stock como movimientos, consecutivos por terminal                            | 1 a 6     |
+| `revisor-migraciones`       | Patrón expand/contract, compatibilidad con cajas de versión anterior, aplicación en oleadas                                                                                           | 12        |
+| `revisor-tenancy-seguridad` | `PrismaClient` globales, providers `Scope.REQUEST`, secretos, permisos CASL faltantes                                                                                                 | 7, 8 y 13 |
 
 ## Skills: procedimientos que se repiten
 
 Cada skill explica cómo hacer bien una tarea típica de este proyecto. Se guardan en `.claude/skills/<nombre>/SKILL.md`.
 
-| Skill | Qué enseña | Cuándo crearla |
-| --- | --- | --- |
+| Skill               | Qué enseña                                                                                                                        | Cuándo crearla                                          |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
 | `nuevo-evento-sync` | Contrato en `shared/contracts`, escritura en el outbox, handler idempotente en el backend, registro en `ProcessedEvent` y pruebas | Al iniciar la prueba offline; se usará decenas de veces |
-| `nueva-migracion` | Checklist expand/contract, SQL que Prisma no genera (como `NULLS NOT DISTINCT`) y cómo probarla contra varios tenants | Con la primera migración |
-| `nueva-lib-nx` | Crear una librería con los tags correctos para que funcionen las reglas de dependencias | Al crear el monorrepo |
-| `impuesto-colombia` | Modelar una tarifa nueva (porcentual o por unidad, como los impuestos saludables) y sus casos de prueba | Al construir `shared/tax` |
-| `plantilla-escpos` | Tiquete o comanda para 58 y 80 mm, con tildes y QR | En la prueba de hardware |
-| `adaptador-fiscal` | Implementar `FiscalGateway` para el proveedor elegido | Cuando se tenga la documentación del proveedor |
+| `nueva-migracion`   | Checklist expand/contract, SQL que Prisma no genera (como `NULLS NOT DISTINCT`) y cómo probarla contra varios tenants             | Con la primera migración                                |
+| `nueva-lib-nx`      | Crear una librería con los tags correctos para que funcionen las reglas de dependencias                                           | Al crear el monorrepo                                   |
+| `impuesto-colombia` | Modelar una tarifa nueva (porcentual o por unidad, como los impuestos saludables) y sus casos de prueba                           | Al construir `shared/tax`                               |
+| `plantilla-escpos`  | Tiquete o comanda para 58 y 80 mm, con tildes y QR                                                                                | En la prueba de hardware                                |
+| `adaptador-fiscal`  | Implementar `FiscalGateway` para el proveedor elegido                                                                             | Cuando se tenga la documentación del proveedor          |
 
 ## Plugin: empaquetar cuando haya equipo
 

@@ -12,7 +12,6 @@ export type BadgeColor =
   | 'light'
   | 'dark';
 
-
 @Directive({
   selector: 'span[ta-badge], a[ta-badge]',
   host: {
@@ -34,11 +33,11 @@ export class BadgeDirective implements OnChanges {
   ngOnChanges(): void {
     const next = this.badgeClasses.split(/\s+/).filter(Boolean);
     const keep = new Set(next);
-    for (const c of this.applied) if (!keep.has(c)) this.el.nativeElement.classList.remove(c);
+    for (const c of this.applied)
+      if (!keep.has(c)) this.el.nativeElement.classList.remove(c);
     for (const c of next) this.el.nativeElement.classList.add(c);
     this.applied = next;
   }
-
 
   get normalizedSize(): 'sm' | 'default' | 'lg' {
     if (this.size === 'sm') return 'sm';
@@ -70,14 +69,11 @@ export class BadgeDirective implements OnChanges {
       }
     } else {
       if (this.normalizedSize === 'sm') {
-        sizeClass =
-          `h-5.5 ${radiusClass} px-2 py-0.5 text-xs [&:has(>svg:first-child)]:ps-1.5 [&:has(>svg:last-child)]:pe-1.5 [&>svg]:size-3`;
+        sizeClass = `h-5.5 ${radiusClass} px-2 py-0.5 text-xs [&:has(>svg:first-child)]:ps-1.5 [&:has(>svg:last-child)]:pe-1.5 [&>svg]:size-3`;
       } else if (this.normalizedSize === 'lg') {
-        sizeClass =
-          `h-7 ${radiusClass} px-3 py-1 text-sm [&:has(>svg:first-child)]:ps-2.5 [&:has(>svg:last-child)]:pe-2.5 [&>svg]:size-3.5`;
+        sizeClass = `h-7 ${radiusClass} px-3 py-1 text-sm [&:has(>svg:first-child)]:ps-2.5 [&:has(>svg:last-child)]:pe-2.5 [&>svg]:size-3.5`;
       } else {
-        sizeClass =
-          `h-6 ${radiusClass} px-2.5 py-0.5 text-sm [&:has(>svg:first-child)]:ps-2 [&:has(>svg:last-child)]:pe-2 [&>svg]:size-3.5`;
+        sizeClass = `h-6 ${radiusClass} px-2.5 py-0.5 text-sm [&:has(>svg:first-child)]:ps-2 [&:has(>svg:last-child)]:pe-2 [&>svg]:size-3.5`;
       }
     }
 
@@ -99,8 +95,7 @@ export class BadgeDirective implements OnChanges {
           'bg-amber-50 text-amber-600 [text-shadow:0_4px_4px_rgba(254,223,137,0.60)] dark:bg-amber-500/15 dark:text-orange-400 dark:[text-shadow:0_4px_4px_rgba(247,144,9,0.20)]',
         info: 'bg-sky-50 text-sky-500 [text-shadow:0_4px_4px_var(--color-sky-200)] dark:bg-sky-500/15 dark:text-sky-500 dark:[text-shadow:0_4px_4px_rgba(11,165,236,0.20)]',
         gray: 'bg-gray-100 text-gray-700 [text-shadow:0_4px_4px_var(--color-gray-300)] dark:bg-white/5 dark:text-white/80 dark:[text-shadow:0_4px_4px_rgba(255,255,255,0.10)]',
-        light:
-          'bg-gray-100 text-gray-700 dark:bg-white/5 dark:text-white/80',
+        light: 'bg-gray-100 text-gray-700 dark:bg-white/5 dark:text-white/80',
         dark: 'bg-gray-500/15 text-gray-800 dark:bg-white/5 dark:text-white',
       },
       solid: {
@@ -114,8 +109,7 @@ export class BadgeDirective implements OnChanges {
           'bg-amber-500 text-white shadow-[0_4px_8px_0_rgba(254,223,137,0.60)] dark:shadow-[0_4px_8px_0_rgba(247,144,9,0.20)]',
         info: 'bg-sky-500 text-white shadow-[0_4px_8px_0_rgba(184,230,254,1)] dark:shadow-[0_4px_8px_0_rgba(11,165,236,0.20)]',
         gray: 'bg-gray-700 text-white shadow-[0_4px_8px_0_rgba(209,213,220,1)] dark:bg-gray-700 dark:text-white dark:shadow-[0_4px_8px_0_rgba(255,255,255,0.10)]',
-        light:
-          'bg-gray-400 text-white dark:bg-white/5 dark:text-white/80',
+        light: 'bg-gray-400 text-white dark:bg-white/5 dark:text-white/80',
         dark: 'bg-gray-800 text-white dark:bg-gray-700 dark:text-white',
       },
       ghost: {

@@ -13,9 +13,7 @@ export type ButtonGroupOrientation = 'horizontal' | 'vertical';
     '[attr.aria-label]': 'ariaLabel || null',
     '[class]': 'groupClasses',
   },
-  template: `
-    <ng-content></ng-content>
-  `,
+  template: ` <ng-content></ng-content> `,
 })
 export class ButtonGroupComponent {
   @Input() orientation: ButtonGroupOrientation = 'horizontal';

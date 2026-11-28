@@ -4,17 +4,11 @@
   "projectType": "application",
   "prefix": "adm",
   "sourceRoot": "apps/app-admin/src",
-  "tags": [
-    "scope:admin",
-    "type:app",
-    "platform:angular"
-  ],
+  "tags": ["scope:admin", "type:app", "platform:angular"],
   "targets": {
     "build": {
       "executor": "@angular/build:application",
-      "outputs": [
-        "{options.outputPath}"
-      ],
+      "outputs": ["{options.outputPath}"],
       "defaultConfiguration": "production",
       "options": {
         "outputPath": "dist/apps/app-admin",
@@ -41,12 +35,8 @@
             "output": "."
           }
         ],
-        "styles": [
-          "apps/app-admin/src/styles.css"
-        ],
-        "polyfills": [
-          "@angular/localize/init"
-        ]
+        "styles": ["apps/app-admin/src/styles.css"],
+        "polyfills": ["@angular/localize/init"]
       },
       "configurations": {
         "production": {
@@ -92,9 +82,7 @@
       "readyWhen": {
         "signal": true
       },
-      "dependsOn": [
-        "build"
-      ],
+      "dependsOn": ["build"],
       "executor": "@nx/web:file-server",
       "options": {
         "buildTarget": "app-admin:build",

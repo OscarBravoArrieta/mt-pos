@@ -4,12 +4,9 @@ import { CommonModule } from '@angular/common';
 
 @Component({
   selector: 'ta-backdrop',
-  imports: [
-    CommonModule,
-  ],
+  imports: [CommonModule],
   templateUrl: './backdrop.component.html',
 })
-
 export class BackdropComponent {
   private readonly sidebarService = inject(SidebarService);
   readonly isMobileOpen$ = this.sidebarService.isMobileOpen$;

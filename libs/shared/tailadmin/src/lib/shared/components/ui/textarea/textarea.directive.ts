@@ -7,7 +7,11 @@ import { BrnTextarea } from '@spartan-ng/brain/textarea';
 @Directive({
   selector: 'textarea[ta-textarea]',
   hostDirectives: [{ directive: BrnTextarea, inputs: ['id'] }],
-  host: { 'data-slot': 'textarea', '[class]': 'hostClass', '[disabled]': 'disabled' },
+  host: {
+    'data-slot': 'textarea',
+    '[class]': 'hostClass',
+    '[disabled]': 'disabled',
+  },
 })
 export class TextareaDirective {
   @Input({ transform: booleanAttribute }) disabled = false;

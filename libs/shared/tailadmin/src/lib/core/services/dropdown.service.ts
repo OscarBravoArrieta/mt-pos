@@ -2,13 +2,14 @@ import { Injectable } from '@angular/core';
 import { BehaviorSubject, Observable } from 'rxjs';
 
 @Injectable({
-  providedIn: 'root'
+  providedIn: 'root',
 })
 export class DropdownService {
   private activeDropdownSubject = new BehaviorSubject<string | null>(null);
 
   /** Observable emitting the ID of the currently open dropdown, or null if none */
-  activeDropdown$: Observable<string | null> = this.activeDropdownSubject.asObservable();
+  activeDropdown$: Observable<string | null> =
+    this.activeDropdownSubject.asObservable();
 
   /** Get active dropdown ID synchronously */
   get activeDropdown(): string | null {

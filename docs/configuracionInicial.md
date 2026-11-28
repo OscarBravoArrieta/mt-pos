@@ -171,6 +171,13 @@ Estas decisiones no estaban en `arquitectura.md`. Conviene confirmarlas.
 - Por qué Analog y no el builder oficial `@angular/build:unit-test`: el builder oficial también pasa cuando la raíz está en mayúscula, pero toma la raíz de Nx, así que no se puede corregir desde el repo; habría que cambiar la variable en cada máquina. Con Analog la corrección vive en el repo y funciona en cualquier proceso lanzado desde VS Code (Nx Console, Claude Code, hooks).
 - Se descartaron como causa: la versión de Node (falla igual con 24.22.3 y 26.13.1), Vitest 5 y jsdom 30. En Linux (CI) el problema no existe.
 
+11. **CI sin Nx Cloud (28 de noviembre).** El workspace de Nx Cloud no se reclamó a tiempo y el CI fallaba con un 401. Se quitó `nxCloudId` de `nx.json`, y `.github/workflows/ci.yml` corre en GitHub Actions con Node 26:
+    - `nx format:check`;
+    - `prisma validate` de los dos esquemas;
+    - `nx affected -t lint test build`, con la base calculada por `nrwl/nx-set-shas`.
+
+    Prettier usa `endOfLine: "auto"` para que `format:check` no falle en Windows por CRLF. Si el equipo crece y el CI se vuelve lento, se puede reconectar Nx Cloud para la caché remota.
+
 ## Pendientes
 
 - **Node.js.** La máquina usa 26.2.0 y ya existe 26.13.1 LTS, instalada con nvm pero sin activar. Conviene activarla y fijarla en `.nvmrc` y en `engines`.

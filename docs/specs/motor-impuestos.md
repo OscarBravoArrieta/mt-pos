@@ -81,7 +81,8 @@ Tarifas 2026 verificadas, para pruebas y datos iniciales:
 
    Que un producto no tenga IVA por error se valida en el catálogo, no en el motor.
 
-7. **Vigencias:** `resolveRate(tarifas, fecha)` devuelve la tarifa con `validFrom ≤ fecha < validTo` (`validTo` nulo = sin fin). Si hay cero o más de una tarifa vigente, es error. Las fechas de vigencia son medianoche en hora de Colombia (UTC−5, sin horario de verano). Ejemplo: 1 ene 2026 = `2026-01-01T05:00:00Z`.
+7. **Vigencias:** `resolveRate(serie, fecha)` devuelve la tarifa con `validFrom ≤ fecha < validTo` (`validTo` nulo = sin fin). Si hay cero o más de una tarifa vigente, es error. Las fechas de vigencia son medianoche en hora de Colombia (UTC−5, sin horario de verano). Ejemplo: 1 ene 2026 = `2026-01-01T05:00:00Z`.
+8. **Series de tarifas:** `TaxRate.seriesCode` agrupa las versiones de una misma tarifa en el tiempo (`INC_BOLSA`: $70 en 2025, $73 en 2026). `ProductTax` apunta a una tarifa concreta, y `resolveAssignedRate(asignada, tarifas, fecha)` devuelve la versión de su serie vigente en la fecha. Sin `seriesCode`, la tarifa asignada debe estar vigente; nunca se mezcla con otras tarifas del mismo impuesto (IVA 19 % y 5 % son series distintas).
 
 ## 5. Errores
 
@@ -99,24 +100,25 @@ Tarifas 2026 verificadas, para pruebas y datos iniciales:
 
 ## 6. Casos de prueba (reales)
 
-| #   | Caso                                                                             | Resultado esperado                                                                       |
-| --- | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| 1   | $2.380 con IVA 19 % incluido                                                     | base 2000.00, IVA 380.00, total 2380.00                                                  |
-| 2   | $2.000 + IVA 19 %, precio sin impuestos                                          | base 2000.00, IVA 380.00, total 2380.00                                                  |
-| 3   | 2 × $2.380 con descuento de $476                                                 | base 3600.00, IVA 684.00, total 4284.00                                                  |
-| 4   | Pesado: 0,735 kg × $12.990 con IVA 19 %                                          | bruto 9547.65; base 8023.23, IVA 1524.42, total 9547.65 (ajuste de 1 centavo en la base) |
-| 5   | Excluido: arroz $3.200 sin IVA                                                   | base 3200.00, sin impuestos                                                              |
-| 6   | Exento: IVA 0 % sobre $8.500                                                     | base 8500.00, IVA 0.00                                                                   |
-| 7   | Bolsa plástica: precio $73 con INC bolsas $73                                    | base 0.00, INC 73.00, total 73.00                                                        |
-| 8   | IBUA: 1.500 ml a $68 por 100 ml (`unitsPerItem` 15), precio sin impuestos $3.000 | IBUA 1020.00, total 4020.00                                                              |
-| 9   | Canasta: casos 1, IVA 5 % sobre $5.250, 5 y 7                                    | total 10903.00; resumen IVA 19 % (2000/380), IVA 5 % (5000/250), INC bolsas (1/73)       |
-| 10  | Vigencia de la bolsa: $70 hasta el 31 dic 2025, $73 desde el 1 ene 2026          | 23:59:59 del 31 dic → $70; 00:00 del 1 ene → $73                                         |
-| 11  | Errores de la sección 5                                                          | Lanza el código correspondiente                                                          |
+| #   | Caso                                                                                    | Resultado esperado                                                                       |
+| --- | --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| 1   | $2.380 con IVA 19 % incluido                                                            | base 2000.00, IVA 380.00, total 2380.00                                                  |
+| 2   | $2.000 + IVA 19 %, precio sin impuestos                                                 | base 2000.00, IVA 380.00, total 2380.00                                                  |
+| 3   | 2 × $2.380 con descuento de $476                                                        | base 3600.00, IVA 684.00, total 4284.00                                                  |
+| 4   | Pesado: 0,735 kg × $12.990 con IVA 19 %                                                 | bruto 9547.65; base 8023.23, IVA 1524.42, total 9547.65 (ajuste de 1 centavo en la base) |
+| 5   | Excluido: arroz $3.200 sin IVA                                                          | base 3200.00, sin impuestos                                                              |
+| 6   | Exento: IVA 0 % sobre $8.500                                                            | base 8500.00, IVA 0.00                                                                   |
+| 7   | Bolsa plástica: precio $73 con INC bolsas $73                                           | base 0.00, INC 73.00, total 73.00                                                        |
+| 8   | IBUA: 1.500 ml a $68 por 100 ml (`unitsPerItem` 15), precio sin impuestos $3.000        | IBUA 1020.00, total 4020.00                                                              |
+| 9   | Canasta: casos 1, IVA 5 % sobre $5.250, 5 y 7                                           | total 10903.00; resumen IVA 19 % (2000/380), IVA 5 % (5000/250), INC bolsas (1/73)       |
+| 10  | Vigencia de la bolsa: $70 hasta el 31 dic 2025, $73 desde el 1 ene 2026                 | 23:59:59 del 31 dic → $70; 00:00 del 1 ene → $73                                         |
+| 11  | Errores de la sección 5                                                                 | Lanza el código correspondiente                                                          |
+| 12  | El producto apunta a la bolsa de 2025 (`seriesCode` INC_BOLSA) y vende en marzo de 2026 | Se cobra la versión de $73                                                               |
 
 ## 7. Preguntas abiertas
 
 1. **Asesor tributario:** confirmar que un minimercado que revende no cobra IBUA ni ICUI en su venta (son monofásicos).
 2. **Asesor tributario:** si la bolsa plástica se cobra, ¿lleva IVA? ¿El INC de bolsas forma parte de la base del IVA? Hoy el motor los trata por separado.
 3. **Proveedor fiscal:** con precio incluido no siempre existe una base que cumpla a la vez `base + IVA = precio` e `IVA = round(base × tarifa)`. Por ejemplo, en el caso 4 el IVA sobre la base ajustada daría 1524.41, no 1524.42. ¿La DIAN tolera 1 centavo por línea? Si no lo tolera, la alternativa es dejar la base y el IVA exactos y llevar la diferencia al redondeo del documento (`PayableRoundingAmount` del UBL).
-4. **Esquema:** `ProductTax` apunta a una tarifa concreta y el esquema no dice cuál es su sucesora. Por ejemplo, la bolsa de $70 → $73 frente a IVA 19 % y 5 %, que son del mismo impuesto. Propuesta: agregar a `TaxRate` un campo `seriesCode` (`IVA_19`, `INC_BOLSA`) para agrupar las versiones de una tarifa. Es una migración expand (columna nueva y opcional). Mientras tanto, `resolveRate` recibe la serie ya agrupada.
+4. ~~**Esquema:** cómo saber la sucesora de una tarifa.~~ **Resuelta el 28 nov 2026:** campo opcional `TaxRate.seriesCode` (migración expand) y `resolveAssignedRate` (regla 8).
 5. **Proyecto de ley 224 de 2026:** propone derogar los impuestos saludables. Si se aprueba, basta cerrar la vigencia de esas tarifas; no hay cambio de código.

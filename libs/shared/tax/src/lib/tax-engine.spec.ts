@@ -3,7 +3,11 @@
 import { calculateDocument } from './calculate-document';
 import { calculateLine } from './calculate-line';
 import { TaxEngineError, type TaxEngineErrorCode } from './errors';
-import { colombiaStartOfDay, resolveRate } from './resolve-rate';
+import {
+  colombiaStartOfDay,
+  resolveAssignedRate,
+  resolveRate,
+} from './resolve-rate';
 import type { TaxLineInput, TaxRateData } from './types';
 
 const from2025 = colombiaStartOfDay('2025-01-01');
@@ -35,6 +39,7 @@ const BAG_2025: TaxRateData = {
   calculation: 'PER_UNIT',
   amountPerUnit: '70',
   unitBasis: 'unidad',
+  seriesCode: 'INC_BOLSA',
   validFrom: from2025,
   validTo: from2026,
 };
@@ -306,6 +311,40 @@ describe('resolveRate', () => {
           new Date('2025-06-01T12:00:00-05:00'),
         ),
       'OVERLAPPING_RATES',
+    );
+  });
+});
+
+describe('resolveAssignedRate (seriesCode)', () => {
+  const loaded = [IVA_19, IVA_5, BAG_2025, BAG_2026];
+
+  it('12. el producto apunta a la bolsa de 2025 y en 2026 se cobra la de $73', () => {
+    const at = new Date('2026-03-15T10:00:00-05:00');
+    expect(resolveAssignedRate(BAG_2025, loaded, at).id).toBe('bolsa-2026');
+    expect(
+      resolveAssignedRate(
+        BAG_2026,
+        loaded,
+        new Date('2025-12-31T18:00:00-05:00'),
+      ).id,
+    ).toBe('bolsa-2025');
+  });
+
+  it('sin seriesCode usa la tarifa asignada y no la mezcla con otras del mismo impuesto', () => {
+    const at = new Date('2026-03-15T10:00:00-05:00');
+    expect(resolveAssignedRate(IVA_5, loaded, at).id).toBe('iva-5');
+  });
+
+  it('sin seriesCode y fuera de vigencia, falla', () => {
+    const expired = { ...IVA_19, validTo: from2026 };
+    expectTaxError(
+      () =>
+        resolveAssignedRate(
+          expired,
+          loaded,
+          new Date('2026-03-15T10:00:00-05:00'),
+        ),
+      'NO_RATE_IN_EFFECT',
     );
   });
 });

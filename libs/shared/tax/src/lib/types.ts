@@ -21,6 +21,8 @@ export interface TaxRateData {
   readonly amountPerUnit?: string | null;
   /** Unidad gravada, informativa: "unidad", "100ml". */
   readonly unitBasis?: string | null;
+  /** Agrupa las versiones de una tarifa en el tiempo ("INC_BOLSA"). Nulo = sin versiones. */
+  readonly seriesCode?: string | null;
   /** Inicio de vigencia, inclusive. Medianoche en hora de Colombia. */
   readonly validFrom: Date;
   /** Fin de vigencia, exclusivo. Nulo = sin fin. */

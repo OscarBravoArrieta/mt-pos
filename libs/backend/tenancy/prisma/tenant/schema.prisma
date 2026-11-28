@@ -414,15 +414,15 @@ model Printer {
 // =============================================================================
 
 model User {
-  id            String     @id @db.Uuid // mismo id que TenantMembership.tenantUserId en el plano de control
-  name          String
-  email         String?
-  pinHash       String? // PIN corto para cambiar de usuario en la caja y autorizar acciones
-  active        Boolean    @default(true)
-  createdAt     DateTime   @default(now())
-  updatedAt     DateTime   @updatedAt
-  deletedAt     DateTime?
-  roles         UserRole[]
+  id        String     @id @db.Uuid // mismo id que TenantMembership.tenantUserId en el plano de control
+  name      String
+  email     String?
+  pinHash   String? // PIN corto para cambiar de usuario en la caja y autorizar acciones
+  active    Boolean    @default(true)
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+  deletedAt DateTime?
+  roles     UserRole[]
 }
 
 /// `rules` guarda reglas CASL serializadas, ej.:
@@ -735,16 +735,23 @@ model TaxRate {
   rate          Decimal?       @db.Decimal(9, 4) // 19.0000 para PERCENT
   amountPerUnit Decimal?       @db.Decimal(18, 4) // para PER_UNIT
   unitBasis     String? // "100ml", "g"
-  validFrom     DateTime
-  validTo       DateTime?
+  /// Agrupa las versiones de una misma tarifa en el tiempo: "INC_BOLSA"
+  /// ($70 en 2025, $73 en 2026), "IVA_19". Nulo = tarifa sin versiones.
+  /// Opcional para que la migración sea expand (ver CLAUDE.md, regla 12).
+  seriesCode    String?
+  validFrom     DateTime // inclusive; medianoche en hora de Colombia
+  validTo       DateTime? // exclusivo; nulo = sin fin
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
   deletedAt     DateTime?
   products      ProductTax[]
+
+  @@index([seriesCode, validFrom])
 }
 
-/// El producto apunta a una tarifa concreta; el motor elige la vigente
-/// por fecha cuando una tarifa tiene sucesora.
+/// El producto apunta a una tarifa concreta. Si esa tarifa tiene
+/// `seriesCode`, el motor usa la versión de la serie vigente en la fecha de
+/// la venta (`resolveAssignedRate` en libs/shared/tax).
 model ProductTax {
   productId String  @db.Uuid
   product   Product @relation(fields: [productId], references: [id])
@@ -839,23 +846,23 @@ model StockPolicy {
 }
 
 model Supplier {
-  id             String          @id @default(uuid(7)) @db.Uuid
-  docType        DocType
-  docNumber      String
-  dv             String?
-  name           String
-  contactName    String?
-  email          String?
-  phone          String?
-  address        String?
-  cityCode       String?
-  paymentTermDays Int            @default(0)
-  active         Boolean         @default(true)
-  createdAt      DateTime        @default(now())
-  updatedAt      DateTime        @updatedAt
-  deletedAt      DateTime?
-  purchaseOrders PurchaseOrder[]
-  goodsReceipts  GoodsReceipt[]
+  id              String          @id @default(uuid(7)) @db.Uuid
+  docType         DocType
+  docNumber       String
+  dv              String?
+  name            String
+  contactName     String?
+  email           String?
+  phone           String?
+  address         String?
+  cityCode        String?
+  paymentTermDays Int             @default(0)
+  active          Boolean         @default(true)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  deletedAt       DateTime?
+  purchaseOrders  PurchaseOrder[]
+  goodsReceipts   GoodsReceipt[]
 
   @@unique([docType, docNumber])
 }
@@ -974,13 +981,13 @@ model Customer {
 }
 
 model CustomerAccount {
-  id          String           @id @default(uuid(7)) @db.Uuid
-  customerId  String           @unique @db.Uuid
-  customer    Customer         @relation(fields: [customerId], references: [id])
-  creditLimit Decimal          @default(0) @db.Decimal(18, 2)
-  balance     Decimal          @default(0) @db.Decimal(18, 2) // materializado desde movements
-  active      Boolean          @default(true)
-  updatedAt   DateTime         @updatedAt
+  id          String            @id @default(uuid(7)) @db.Uuid
+  customerId  String            @unique @db.Uuid
+  customer    Customer          @relation(fields: [customerId], references: [id])
+  creditLimit Decimal           @default(0) @db.Decimal(18, 2)
+  balance     Decimal           @default(0) @db.Decimal(18, 2) // materializado desde movements
+  active      Boolean           @default(true)
+  updatedAt   DateTime          @updatedAt
   movements   AccountMovement[]
 }
 
@@ -1063,21 +1070,21 @@ model PaymentMethod {
 }
 
 model CashShift {
-  id             String           @id @db.Uuid
-  terminalId     String           @db.Uuid
-  terminal       Terminal         @relation(fields: [terminalId], references: [id])
-  status         ShiftStatus      @default(OPEN)
-  openedBy       String           @db.Uuid
-  openedAt       DateTime
-  openingCash    Decimal          @db.Decimal(18, 2)
-  closedBy       String?          @db.Uuid
-  closedAt       DateTime?
-  notes          String?
-  receivedAt     DateTime         @default(now())
-  updatedAt      DateTime         @updatedAt
-  counts         CashShiftCount[]
-  cashMovements  CashMovement[]
-  sales          Sale[]
+  id            String           @id @db.Uuid
+  terminalId    String           @db.Uuid
+  terminal      Terminal         @relation(fields: [terminalId], references: [id])
+  status        ShiftStatus      @default(OPEN)
+  openedBy      String           @db.Uuid
+  openedAt      DateTime
+  openingCash   Decimal          @db.Decimal(18, 2)
+  closedBy      String?          @db.Uuid
+  closedAt      DateTime?
+  notes         String?
+  receivedAt    DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+  counts        CashShiftCount[]
+  cashMovements CashMovement[]
+  sales         Sale[]
 
   @@index([terminalId, openedAt])
 }
@@ -1342,16 +1349,16 @@ model DiningTable {
 }
 
 model KitchenStation {
-  id         String           @id @default(uuid(7)) @db.Uuid
-  branchId   String           @db.Uuid
-  branch     Branch           @relation(fields: [branchId], references: [id])
+  id         String          @id @default(uuid(7)) @db.Uuid
+  branchId   String          @db.Uuid
+  branch     Branch          @relation(fields: [branchId], references: [id])
   name       String
   kind       StationKind
-  printerId  String?          @db.Uuid
-  printer    Printer?         @relation(fields: [printerId], references: [id])
-  active     Boolean          @default(true)
-  createdAt  DateTime         @default(now())
-  updatedAt  DateTime         @updatedAt
+  printerId  String?         @db.Uuid
+  printer    Printer?        @relation(fields: [printerId], references: [id])
+  active     Boolean         @default(true)
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @updatedAt
   deletedAt  DateTime?
   categories Category[]
   products   Product[]
@@ -1511,15 +1518,15 @@ model ProcessedEvent {
 }
 
 model DeviceSyncState {
-  terminalId        String   @id @db.Uuid
-  terminal          Terminal @relation(fields: [terminalId], references: [id])
-  lastPulledVersion BigInt   @default(0)
-  lastPushedSeq     BigInt   @default(0)
+  terminalId        String    @id @db.Uuid
+  terminal          Terminal  @relation(fields: [terminalId], references: [id])
+  lastPulledVersion BigInt    @default(0)
+  lastPushedSeq     BigInt    @default(0)
   lastSyncAt        DateTime?
   appVersion        String?
-  protocolVersion   Int      @default(1)
+  protocolVersion   Int       @default(1)
   clockSkewMs       Int? // diferencia del reloj del dispositivo con el servidor
-  updatedAt         DateTime @updatedAt
+  updatedAt         DateTime  @updatedAt
 }
 
 /// Acciones sensibles: anulaciones, descuentos, apertura de cajón sin venta,

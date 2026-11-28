@@ -50,3 +50,26 @@ export function resolveRate(
   }
   return inEffect[0];
 }
+
+/**
+ * Tarifa que aplica a un producto en `at`. `ProductTax` apunta a una tarifa
+ * concreta (`assigned`); si tiene `seriesCode`, se usa la versión de esa
+ * serie vigente en la fecha, buscada en `rates` (las tarifas cargadas).
+ * Sin `seriesCode`, la tarifa asignada debe estar vigente.
+ */
+export function resolveAssignedRate(
+  assigned: TaxRateData,
+  rates: readonly TaxRateData[],
+  at: Date,
+): TaxRateData {
+  if (assigned.seriesCode == null) {
+    return resolveRate([assigned], at);
+  }
+  const series = [
+    assigned,
+    ...rates.filter(
+      (r) => r.seriesCode === assigned.seriesCode && r.id !== assigned.id,
+    ),
+  ];
+  return resolveRate(series, at);
+}

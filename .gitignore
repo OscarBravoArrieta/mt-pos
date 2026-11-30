@@ -59,3 +59,8 @@ vitest.config.*.timestamp*
 
 # Manual de identidad corporativa (216 MB): se versionan solo los activos extraídos en libs/shared/ui.
 docs/MANUAL CORPORATIVO.pdf
+
+# Secretos locales (regla 13): cadenas de conexión y credenciales nunca van al repo.
+.env
+.env.*
+!.env.example

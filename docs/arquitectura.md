@@ -116,10 +116,23 @@ Cada caja tiene su propia base SQLite y registra todo como eventos inmutables. L
 **Protocolo de sincronización.**
 
 1. Cada operación local se guarda en una tabla `outbox` con id UUIDv7, `terminalId`, secuencia local y hora del dispositivo, en la misma transacción que el cambio.
-2. Un worker envía lotes con la mutación `syncPush`. El servidor es idempotente: un evento repetido se ignora por su id.
+2. Un worker envía lotes con la mutación `syncPush`. El servidor es idempotente: un evento repetido se ignora por su id. Detalle del lote y de los casos de idempotencia en «Lote de `syncPush`», más abajo.
 3. El servidor escribe cada cambio de datos maestros en un `change_log` con versión creciente por tenant.
 4. La caja pide `syncPull(desdeVersion)` y aplica los cambios. Una suscripción GraphQL solo avisa que hay novedades; los datos siempre llegan por pull.
 5. Si la caja estuvo offline más de lo que guarda el `change_log`, hace una recarga completa del catálogo.
+
+**Lote de `syncPush`** (decidido el 30 nov 2026; tipos en `libs/shared/contracts/src/lib/sync-push.ts`):
+
+- **Envío:** `{ terminalId, deviceSentAt, appVersion, protocolVersion, events[] }`, con los eventos en orden de `localSeq`.
+- **Respuesta:** `{ serverTime, serverProtocolMin, results[] }`; cada resultado es `{ eventId, status, error? }`.
+- **Estados:**
+  - `APPLIED`: aplicado, ahora o antes (duplicado).
+  - `REJECTED`: regla de negocio; queda para revisión.
+  - `FAILED`: error técnico; la caja reintenta.
+  - `CONFLICT`: misma `(terminalId, localSeq)` con otro `eventId`, o el mismo `eventId` desde otra terminal; queda para revisión y la caja sigue con los eventos siguientes.
+- Los casos de idempotencia del servidor están en la skill `.claude/skills/nuevo-evento-sync`.
+
+**Caja que pierde su base local** (decidido el 30 nov 2026): se vuelve a enrolar como una terminal nueva, con otro `terminalId`, su propia secuencia `local_seq` desde 1 y su propio rango DIAN. La terminal anterior se da de baja en appAdmin. Así ningún `(terminalId, localSeq)` se repite, aunque se hayan perdido eventos sin enviar.
 
 **Stock sin conflictos.** El stock no se guarda como un número que se sobrescribe. Es la suma de movimientos del kardex. Dos cajas que venden el mismo producto offline generan dos movimientos y ambos se suman sin conflicto. Se permite stock negativo offline; al sincronizar se genera una alerta para revisión. Para lotes y vencimientos, la caja asigna por FEFO localmente y la nube concilia si el lote ya no existía.
 
@@ -127,7 +140,7 @@ Cada caja tiene su propia base SQLite y registra todo como eventos inmutables. L
 
 **Restaurantes sin internet.** Mesero, caja y cocina deben seguir comunicándose aunque se caiga internet. La caja principal (Electron) actúa como hub local: expone un servidor WebSocket en la red del local, las tabletas y la pantalla de cocina se conectan a él, y solo el hub sincroniza con la nube. Si el hub se apaga, cada tableta sigue tomando pedidos y los entrega cuando vuelva.
 
-**Reloj.** Se guardan dos horas por evento: la del dispositivo y la de recepción en el servidor. La caja compara su reloj con el servidor al sincronizar y bloquea la venta si la diferencia supera 5 minutos, porque la hora es parte del CUDE.
+**Reloj.** Se guardan dos horas por evento: la del dispositivo y la de recepción en el servidor. La caja compara su reloj con el servidor al sincronizar y bloquea la venta si la diferencia supera 5 minutos, porque la hora es parte del CUDE. La comparación usa `deviceSentAt` del lote contra `serverTime` de la respuesta, nunca la hora de un evento: una venta hecha offline a las 10:00 y enviada a las 14:00 no es desfase.
 
 ## 3. Hardware: una interfaz, varios adaptadores
 

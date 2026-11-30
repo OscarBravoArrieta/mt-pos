@@ -171,12 +171,15 @@ Las pruebas pueden usar módulos de Node aunque la librería sea `platform:agnos
 - Pide una revisión al subagente `guardian-offline` con la lista de archivos que tocaste.
 - Si el evento lleva impuestos o datos fiscales, pide también una revisión a `revisor-fiscal`.
 
-## Decisiones aún abiertas del protocolo
+## Decisiones del protocolo
 
-Se cierran al construir `syncPush` en la prueba de concepto offline. No las inventes; pregunta:
+Cerradas (ver `docs/arquitectura.md` §2):
 
-- **Reinicio de `local_seq`:** si la caja pierde su base, o se reconstruye `outbox` después de purgar filas aplicadas, `sqlite_sequence` puede volver a números ya usados. ¿Se vuelve a enrolar la caja con otro `terminalId`, o se siembra `sqlite_sequence` desde `DeviceSyncState.lastPushedSeq`? (Reconstruir la tabla copiando `local_seq` tal cual no reinicia nada.)
+- **Lote de `syncPush`:** `SyncPushRequest` y `SyncPushResponse` en `libs/shared/contracts/src/lib/sync-push.ts`. El desfase de reloj compara `deviceSentAt` con `serverTime`, nunca `occurredAt`.
+- **Caja que pierde su base:** se vuelve a enrolar con otro `terminalId`, nueva secuencia y nuevo rango DIAN. Nunca se siembra `local_seq`.
+
+Abiertas. No las inventes; pregunta:
+
 - **Rangos de numeración agotados o vencidos:** qué hace la caja si no queda ningún rango vigente para el tipo de documento (decisión fiscal; ver `docs/arquitectura.md` §8). Además, `numbering_cursor` no tiene `valid_from`, así que un rango que llega por adelantado se usaría antes de tiempo: agregar `valid_from` (expand) al construir la numeración.
 - **Pull de rangos:** el `syncPull` de `NumberingRange` nunca baja `next_number` en `numbering_cursor` (usar `MAX(next_number, ?)`); si lo baja, la caja repite consecutivos (regla 6).
 - **Formato del número del documento:** prefijo y consecutivo sin separador (`CJ11`), a confirmar con `revisor-fiscal` contra el anexo técnico. Debe salir de una sola función compartida.
-- **Lote de `syncPush`:** debe llevar `deviceSentAt`, `appVersion` y `protocolVersion`; la respuesta, `serverTime` y `serverProtocolMin`. El bloqueo por desfase de 5 minutos compara `deviceSentAt` con `serverTime`, **nunca** `occurredAt`: una venta hecha offline a las 10:00 y enviada a las 14:00 no es desfase.

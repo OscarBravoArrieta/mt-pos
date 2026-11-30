@@ -14,5 +14,45 @@
     "network": {
       "allowedDomains": ["www.google-analytics.com"]
     }
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/block-dangerous-migrations.mjs\"",
+            "timeout": 30,
+            "statusMessage": "Revisando la migración (expand/contract)..."
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/validate-prisma.mjs\"",
+            "timeout": 120,
+            "statusMessage": "Validando el esquema Prisma..."
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/stop-affected-check.mjs\"",
+            "timeout": 600,
+            "statusMessage": "Corriendo lint y pruebas de lo afectado..."
+          }
+        ]
+      }
+    ]
   }
 }

@@ -65,7 +65,7 @@ No armarlo todo de una vez. Para la primera semana en Claude Code:
 - [x] Hook: revisión al terminar.
 - [x] Subagente: `revisor-fiscal`.
 - [x] Subagente: `guardian-offline`.
-- [ ] Skill: `nuevo-evento-sync`, en cuanto empiece la prueba offline.
+- [x] Skill: `nuevo-evento-sync` (`.claude/skills/nuevo-evento-sync/SKILL.md`).
 
 El resto se agrega cuando una instrucción empiece a repetirse: esa es la señal de que debe convertirse en skill o en hook.
 

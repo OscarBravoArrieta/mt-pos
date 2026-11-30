@@ -115,7 +115,7 @@ Cada caja tiene su propia base SQLite y registra todo como eventos inmutables. L
 
 **Protocolo de sincronización.**
 
-1. Cada operación local se guarda en una tabla `outbox` con id UUIDv7, `deviceId`, secuencia local y hora del dispositivo, en la misma transacción que el cambio.
+1. Cada operación local se guarda en una tabla `outbox` con id UUIDv7, `terminalId`, secuencia local y hora del dispositivo, en la misma transacción que el cambio.
 2. Un worker envía lotes con la mutación `syncPush`. El servidor es idempotente: un evento repetido se ignora por su id.
 3. El servidor escribe cada cambio de datos maestros en un `change_log` con versión creciente por tenant.
 4. La caja pide `syncPull(desdeVersion)` y aplica los cambios. Una suscripción GraphQL solo avisa que hay novedades; los datos siempre llegan por pull.

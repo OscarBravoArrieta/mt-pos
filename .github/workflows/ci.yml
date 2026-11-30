@@ -24,10 +24,10 @@ jobs:
           filter: tree:0
           fetch-depth: 0
 
-      # Node 26 trae npm 12, que respeta "allowScripts" del package.json.
+      # La versión de Node sale de .nvmrc (26 LTS, con npm 12, que respeta "allowScripts").
       - uses: actions/setup-node@v7
         with:
-          node-version: 26
+          node-version-file: .nvmrc
           cache: 'npm'
 
       - run: npm ci

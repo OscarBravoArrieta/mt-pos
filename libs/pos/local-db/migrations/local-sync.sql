@@ -12,8 +12,26 @@
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 
--- Cada cambio local se escribe aquí EN LA MISMA TRANSACCIÓN que el cambio.
--- El worker de sync envía en orden de local_seq con la mutación syncPush.
+-- Cada cambio local se escribe aquí EN LA MISMA TRANSACCIÓN que el cambio
+-- (appendToOutbox de libs/pos/sync). El worker de sync envía en orden de
+-- local_seq con la mutación syncPush.
+--
+-- payload: el SOBRE completo del evento en JSON (SyncEventDraft), sin
+-- local_seq. Para enviarlo se usa readOutboxEvent, que le une local_seq.
+--
+-- status y la respuesta del servidor (EventStatus en Prisma):
+--   APPLIED  -> APPLIED  (se fija acked_at)
+--   REJECTED -> REJECTED (queda para revisión; la venta no se borra)
+--   FAILED   -> vuelve a PENDING con attempts + 1 y last_error (se reintenta)
+--   CONFLICT -> vuelve a PENDING con last_error, sin detener los eventos
+--               siguientes, y se alerta en la caja
+--   sin respuesta (red caída a mitad del envío) -> queda en SENT.
+-- El worker toma status IN ('PENDING','SENT') en orden de local_seq: lo que
+-- quedó en SENT se reenvía y el servidor deduplica por event_id.
+-- Ojo: cambiar el CHECK de status obliga a reconstruir la tabla. Si se
+-- reconstruye después de purgar filas aplicadas, sqlite_sequence puede volver
+-- a números ya usados (ver la skill nuevo-evento-sync). Por eso el mapeo se
+-- resuelve en el worker, no en el CHECK.
 CREATE TABLE IF NOT EXISTS outbox (
   local_seq        INTEGER PRIMARY KEY AUTOINCREMENT, -- orden estricto por dispositivo
   event_id         TEXT    NOT NULL UNIQUE,           -- UUIDv7, clave de idempotencia

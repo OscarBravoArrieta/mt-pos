@@ -105,7 +105,7 @@ Con eso, usar `window`, `document`, `localStorage`, `Buffer` o `process` es un e
 
 Reglas para el código de `shared/domain` y `shared/tax`:
 
-- Una sola librería decimal para el dinero, con versión exacta. Antes de instalarla hay que verificar la última versión estable. Nunca `number` para cálculos monetarios.
+- Una sola librería decimal para el dinero: `decimal.js` 10.6.0, con versión exacta. Cada librería usa su propia configuración con `Decimal.clone(...)` y no toca la global (ejemplo: `libs/shared/tax/src/lib/money.ts`). Nunca `number` para cálculos monetarios; los valores entran y salen como `string`.
 - Nada de `Date.now()` ni `new Date()` dentro del motor: la hora entra como parámetro. Así el cálculo se puede reproducir en el backend.
 - Las pruebas corren con Vitest en Node. Como el código es puro, el mismo resultado vale para la caja.
 
@@ -181,6 +181,6 @@ Resultado de la verificación hecha al configurar (27 nov 2026):
 
 ## 10. Pendientes
 
-- **Librería decimal:** no está instalada, porque el proyecto está en fase de pruebas de concepto. Hay que elegirla y fijar la versión antes de escribir el motor de impuestos.
+- ~~**Librería decimal.**~~ **Resuelto el 28 nov 2026:** `decimal.js` 10.6.0, instalada con el motor de impuestos (sección 6).
 - **Hash del CUDE:** `fiscal-co` es agnóstica y no puede usar el módulo `crypto` de Node. Hay que elegir una librería que funcione igual en la caja y en el backend durante la prueba de concepto del CUDE.
 - **Skill opcional:** si se crean librerías con frecuencia, conviene convertir la sección 7 en una skill, según `docs/claude-code.md`.

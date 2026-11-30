@@ -187,8 +187,11 @@ Estas decisiones no estaban en `arquitectura.md`. Conviene confirmarlas.
 - **Autenticación de `app-admin`.** La pantalla `/ingresar` emite las credenciales, pero todavía no las valida contra `app-backend`. Falta conectar `provideUserSession`.
 - **spartan 1.11.** Actualizar `@spartan-ng/brain` cuando la versión se estabilice; cambia su API.
 - **`prisma.config.ts`** para las URLs de migración (Prisma 7).
-- **Librerías restantes de la sección 1:** `shared/*`, `pos/sync`, `pos/hardware`, `backend/authz`. Se crean cuando las pidan las pruebas de concepto.
-- **Librería decimal y generador de UUIDv7.** No se instalaron; hay que elegirlas.
+- **Librerías restantes de la sección 1:** `pos/sync`, `pos/hardware`, `backend/authz`. Se crean cuando las pidan las pruebas de concepto.
+  - Ya existen `shared-domain`, `shared-contracts`, `shared-tax` y `shared-fiscal-co` (ver `docs/configuracion-librerias.md`).
+  - `shared-tax` tiene el motor de impuestos (ver `docs/specs/motor-impuestos.md`).
+- **Generador de UUIDv7.** No se ha elegido; lo exige la regla 3 y hace falta para la prueba offline.
+- **Librería decimal:** resuelto. Se eligió `decimal.js` 10.6.0 (versión exacta), la misma que usa Prisma por dentro. La usa `shared-tax` con una configuración propia (`ROUND_HALF_UP`) y valores como `string`, nunca `number`.
 - **Plataforma Android de `app-movil`.** Se agrega en la fase 3.
 - **Advertencias de `npm audit`.** Quedan vulnerabilidades moderadas en dependencias transitivas, sin revisar.
 

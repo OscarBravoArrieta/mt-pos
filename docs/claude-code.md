@@ -60,11 +60,28 @@ Un plugin agrupa hooks, subagentes, skills y comandos en un solo paquete instala
 
 No armarlo todo de una vez. Para la primera semana en Claude Code:
 
-- [ ] Hook: validar Prisma.
-- [ ] Hook: bloquear migraciones peligrosas.
-- [ ] Hook: revisión al terminar.
-- [ ] Subagente: `revisor-fiscal`.
-- [ ] Subagente: `guardian-offline`.
+- [x] Hook: validar Prisma.
+- [x] Hook: bloquear migraciones peligrosas.
+- [x] Hook: revisión al terminar.
+- [x] Subagente: `revisor-fiscal`.
+- [x] Subagente: `guardian-offline`.
 - [ ] Skill: `nuevo-evento-sync`, en cuanto empiece la prueba offline.
 
 El resto se agrega cuando una instrucción empiece a repetirse: esa es la señal de que debe convertirse en skill o en hook.
+
+## Estado de la configuración (30 nov 2026)
+
+Los hooks se registran en `.claude/settings.json`. Sus scripts están en `.claude/hooks/`, en Node, para que funcionen igual en Git Bash, PowerShell y Linux.
+
+| Hook                            | Evento                      | Script                           | Comportamiento                                                                                                                                                                                                                      |
+| ------------------------------- | --------------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Validar Prisma                  | PostToolUse (`Write\|Edit`) | `validate-prisma.mjs`            | Solo para `*.prisma`. Corre `prisma format` y `prisma validate`; si falla, devuelve el error a Claude para que lo corrija.                                                                                                          |
+| Bloquear migraciones peligrosas | PreToolUse (`Write\|Edit`)  | `block-dangerous-migrations.mjs` | Solo para `.sql` dentro de una carpeta `migrations/` (Prisma y SQLite local). Bloquea `DROP COLUMN`, `DROP TABLE`, `RENAME` y cambios de tipo. Un paso _contract_ legítimo se marca con el comentario `-- contract-step: <motivo>`. |
+| Revisión al terminar            | Stop                        | `stop-affected-check.mjs`        | Si hay cambios frente a `main`, corre `nx affected -t lint test`. Si falla, Claude sigue trabajando. No se repite en un segundo intento seguido, para evitar ciclos.                                                                |
+
+Los subagentes están en `.claude/agents/`. Solo tienen herramientas de lectura (`Read`, `Grep`, `Glob`), así que quien los invoca debe indicarles qué archivos o qué cambio revisar:
+
+- `revisor-fiscal`: reglas 9 y 10, y `docs/specs/motor-impuestos.md`.
+- `guardian-offline`: reglas 1 a 6, y `docs/arquitectura.md` §2.
+
+Para revisar, activar o desactivar los hooks: `/hooks` en Claude Code.

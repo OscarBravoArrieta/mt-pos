@@ -103,6 +103,7 @@ describe('calculateLine', () => {
         rate: '19.0000',
         amountPerUnit: null,
         base: '2000.00',
+        taxableUnits: null,
         amount: '380.00',
       },
     ]);
@@ -414,6 +415,439 @@ describe('11. errores', () => {
           line({
             unitPrice: '100',
             taxes: [{ rate: IVA_19 }, { rate: IVA_5 }],
+          }),
+        ),
+      'DUPLICATE_TAX',
+    );
+  });
+});
+
+// -----------------------------------------------------------------------------
+// Revisión de revisor-fiscal (30 nov 2026): casos límite y regresiones.
+// -----------------------------------------------------------------------------
+
+const ICUI_20: TaxRateData = {
+  ...percentRate('icui-20', 'ICUI', '20'),
+  kind: 'HEALTHY',
+};
+const IVA_19_2026: TaxRateData = {
+  ...IVA_19,
+  id: 'iva-19-2026',
+  validFrom: from2026,
+};
+
+describe('casos límite de calculateLine', () => {
+  it('13. varias tarifas porcentuales y una por unidad en la misma línea', () => {
+    const r = calculateLine(
+      line({
+        unitPrice: '1500',
+        taxes: [{ rate: IVA_19 }, { rate: ICUI_20 }, { rate: BAG_2026 }],
+      }),
+    );
+    expect(r).toMatchObject({
+      base: '1026.62',
+      taxTotal: '473.38',
+      total: '1500.00',
+    });
+    expect(r.taxes.map((t) => t.amount)).toEqual(['195.06', '205.32', '73.00']);
+  });
+
+  it('14. redondea mitad hacia arriba, no al par: 5 % de $0,50 es $0,03', () => {
+    const r = calculateLine(
+      line({
+        unitPrice: '0.50',
+        priceIncludesTax: false,
+        taxes: [{ rate: IVA_5 }],
+      }),
+    );
+    expect(r.taxTotal).toBe('0.03');
+  });
+
+  it('el bruto también redondea mitad hacia arriba: 0,5 × $0,05 = $0,03', () => {
+    expect(
+      calculateLine(line({ quantity: '0.5', unitPrice: '0.05' })).gross,
+    ).toBe('0.03');
+  });
+
+  it('15. cantidad con 4 decimales y precio incluido', () => {
+    const r = calculateLine(
+      line({
+        quantity: '1.2345',
+        unitPrice: '1000',
+        taxes: [{ rate: IVA_19 }],
+      }),
+    );
+    expect(r).toMatchObject({
+      gross: '1234.50',
+      base: '1037.40',
+      taxTotal: '197.10',
+      total: '1234.50',
+    });
+  });
+
+  it('precio 0 y descuento igual al bruto con IVA: todo en cero', () => {
+    for (const input of [
+      line({ unitPrice: '0', taxes: [{ rate: IVA_19 }] }),
+      line({ unitPrice: '2380', discount: '2380', taxes: [{ rate: IVA_19 }] }),
+    ]) {
+      expect(calculateLine(input)).toMatchObject({
+        base: '0.00',
+        taxTotal: '0.00',
+        total: '0.00',
+      });
+    }
+  });
+
+  it('19. bolsa regalada: hoy depende de la modalidad (pregunta abierta §7.2)', () => {
+    expectTaxError(
+      () =>
+        calculateLine(
+          line({
+            unitPrice: '73',
+            discount: '73',
+            taxes: [{ rate: BAG_2026 }],
+          }),
+        ),
+      'PER_UNIT_EXCEEDS_PRICE',
+    );
+    const free = calculateLine(
+      line({
+        unitPrice: '0',
+        priceIncludesTax: false,
+        taxes: [{ rate: BAG_2026 }],
+      }),
+    );
+    expect(free).toMatchObject({
+      base: '0.00',
+      taxTotal: '73.00',
+      total: '73.00',
+    });
+  });
+
+  it('precio sin impuestos con descuento, y con IVA más bolsa', () => {
+    expect(
+      calculateLine(
+        line({
+          quantity: '2',
+          unitPrice: '2000',
+          discount: '400',
+          priceIncludesTax: false,
+          taxes: [{ rate: IVA_19 }],
+        }),
+      ),
+    ).toMatchObject({ base: '3600.00', taxTotal: '684.00', total: '4284.00' });
+    expect(
+      calculateLine(
+        line({
+          unitPrice: '1000',
+          priceIncludesTax: false,
+          taxes: [{ rate: IVA_19 }, { rate: BAG_2026 }],
+        }),
+      ),
+    ).toMatchObject({ base: '1000.00', taxTotal: '263.00', total: '1263.00' });
+  });
+});
+
+describe('unidades gravadas a 4 decimales (taxableUnits)', () => {
+  it('16. IBUA con cantidad fraccionaria: taxableUnits × valor reproduce el impuesto', () => {
+    const r = calculateLine(
+      line({
+        quantity: '0.735',
+        unitPrice: '2000',
+        priceIncludesTax: false,
+        taxes: [{ rate: IBUA_68, unitsPerItem: '15' }],
+      }),
+    );
+    expect(r.taxes[0]).toMatchObject({
+      taxableUnits: '11.0250',
+      base: '11.03', // compatibilidad con cajas anteriores
+      amount: '749.70',
+    });
+  });
+
+  it('bolsa con cantidad de 4 decimales', () => {
+    const r = calculateLine(
+      line({
+        quantity: '1.2345',
+        unitPrice: '100',
+        taxes: [{ rate: BAG_2026 }],
+      }),
+    );
+    expect(r.taxes[0]).toMatchObject({
+      taxableUnits: '1.2345',
+      amount: '90.12',
+    });
+  });
+
+  it('las unidades se redondean a 4 decimales antes de calcular el valor', () => {
+    const r = calculateLine(
+      line({
+        quantity: '1.2345',
+        unitPrice: '1000',
+        priceIncludesTax: false,
+        taxes: [{ rate: IBUA_68, unitsPerItem: '3.3' }],
+      }),
+    );
+    // 1,2345 × 3,3 = 4,07385 → 4,0739; 4,0739 × 68 = 277,0252 → 277,03
+    expect(r.taxes[0]).toMatchObject({
+      taxableUnits: '4.0739',
+      amount: '277.03',
+    });
+  });
+
+  it('los impuestos porcentuales no llevan taxableUnits', () => {
+    const r = calculateLine(
+      line({ unitPrice: '2380', taxes: [{ rate: IVA_19 }] }),
+    );
+    expect(r.taxes[0].taxableUnits).toBeNull();
+  });
+});
+
+describe('resumen del documento', () => {
+  it('17. agrupa líneas de la misma tarifa, aunque sean versiones distintas del IVA 19 %', () => {
+    const doc = calculateDocument([
+      line({ unitPrice: '2380', taxes: [{ rate: IVA_19 }] }),
+      line({ unitPrice: '1190', taxes: [{ rate: IVA_19_2026 }] }),
+    ]);
+    expect(doc.taxSummary).toEqual([
+      expect.objectContaining({
+        taxCode: 'IVA',
+        rate: '19.0000',
+        base: '3000.00',
+        taxableUnits: null,
+        amount: '570.00',
+      }),
+    ]);
+  });
+
+  it('suma las unidades gravadas de los impuestos por unidad', () => {
+    const doc = calculateDocument([
+      line({ unitPrice: '73', taxes: [{ rate: BAG_2026 }] }),
+      line({ quantity: '2', unitPrice: '73', taxes: [{ rate: BAG_2026 }] }),
+    ]);
+    expect(doc.taxSummary).toEqual([
+      expect.objectContaining({ taxableUnits: '3.0000', amount: '219.00' }),
+    ]);
+  });
+
+  it('18. regresión §7.3: el ajuste de centavos se acumula en el resumen por tarifa', () => {
+    const doc = calculateDocument(
+      [1, 2, 3].map(() =>
+        line({
+          quantity: '0.735',
+          unitPrice: '12990',
+          taxes: [{ rate: IVA_19 }],
+        }),
+      ),
+    );
+    // round(24069,69 × 19 %) = 4573,24, pero la suma de las líneas da 4573,26.
+    expect(doc.taxSummary[0]).toMatchObject({
+      base: '24069.69',
+      amount: '4573.26',
+    });
+  });
+});
+
+describe('vigencias: casos límite', () => {
+  it('excluye tarifas con borrado lógico', () => {
+    const wrong = {
+      ...BAG_2026,
+      id: 'bolsa-2026-error',
+      amountPerUnit: '7300',
+      deletedAt: from2026,
+    };
+    const at = new Date('2026-03-15T10:00:00-05:00');
+    expect(resolveRate([BAG_2026, wrong], at).id).toBe('bolsa-2026');
+    expectTaxError(() => resolveRate([wrong], at), 'NO_RATE_IN_EFFECT');
+  });
+
+  it('rechaza una fecha de venta inválida con INVALID_DATE', () => {
+    expectTaxError(
+      () => resolveRate([BAG_2026], new Date('x')),
+      'INVALID_DATE',
+    );
+  });
+
+  it('ignora una tarifa borrada aunque tenga una vigencia inválida', () => {
+    const broken = {
+      ...BAG_2026,
+      id: 'bolsa-rota',
+      validTo: from2025,
+      deletedAt: from2026,
+    };
+    expect(
+      resolveRate([BAG_2026, broken], new Date('2026-03-15T10:00:00-05:00')).id,
+    ).toBe('bolsa-2026');
+  });
+
+  it('una tarifa asignada borrada con seriesCode resuelve a la otra versión de la serie', () => {
+    const deleted2025 = { ...BAG_2025, deletedAt: from2026 };
+    expect(
+      resolveAssignedRate(
+        deleted2025,
+        [deleted2025, BAG_2026],
+        new Date('2026-03-15T10:00:00-05:00'),
+      ).id,
+    ).toBe('bolsa-2026');
+  });
+
+  it('rechaza una tarifa con validFrom inválida', () => {
+    expectTaxError(
+      () =>
+        resolveRate(
+          [{ ...BAG_2026, validFrom: new Date('x') }],
+          new Date('2026-03-15T10:00:00-05:00'),
+        ),
+      'INVALID_RATE',
+    );
+  });
+
+  it('rechaza una tarifa con validTo igual o anterior a validFrom', () => {
+    expectTaxError(
+      () =>
+        resolveRate(
+          [{ ...BAG_2026, validTo: from2026 }],
+          new Date('2026-03-15T10:00:00-05:00'),
+        ),
+      'INVALID_RATE',
+    );
+  });
+
+  it('resolveAssignedRate no mezcla impuestos distintos con el mismo seriesCode', () => {
+    const iva = { ...IVA_19, seriesCode: 'S1', validTo: from2026 };
+    const inc8: TaxRateData = {
+      ...percentRate('inc-8', 'INC', '8'),
+      seriesCode: 'S1',
+      validFrom: from2026,
+    };
+    expectTaxError(
+      () =>
+        resolveAssignedRate(
+          iva,
+          [iva, inc8],
+          new Date('2026-03-15T10:00:00-05:00'),
+        ),
+      'NO_RATE_IN_EFFECT',
+    );
+  });
+
+  it('colombiaStartOfDay rechaza fechas que no existen o mal escritas', () => {
+    expectTaxError(() => colombiaStartOfDay('2026-02-30'), 'INVALID_DATE');
+    expectTaxError(() => colombiaStartOfDay('2026-1-1'), 'INVALID_DATE');
+    expect(colombiaStartOfDay('2026-02-28').toISOString()).toBe(
+      '2026-02-28T05:00:00.000Z',
+    );
+  });
+});
+
+describe('errores: escala, retenciones y tarifas inválidas', () => {
+  it('rechaza más decimales de los que guarda cada columna', () => {
+    expectTaxError(
+      () => calculateLine(line({ quantity: '0.73549', unitPrice: '12990' })),
+      'INVALID_AMOUNT',
+    );
+    expectTaxError(
+      () => calculateLine(line({ quantity: '1000', unitPrice: '0.125' })),
+      'INVALID_AMOUNT',
+    );
+    expectTaxError(
+      () => calculateLine(line({ unitPrice: '100', discount: '10.005' })),
+      'INVALID_AMOUNT',
+    );
+    expectTaxError(
+      () =>
+        calculateLine(
+          line({
+            unitPrice: '100',
+            taxes: [{ rate: { ...IVA_19, rate: '8.33333' } }],
+          }),
+        ),
+      'INVALID_RATE',
+    );
+    expectTaxError(
+      () =>
+        calculateLine(
+          line({
+            unitPrice: '100',
+            taxes: [{ rate: { ...BAG_2026, amountPerUnit: '73.00001' } }],
+          }),
+        ),
+      'INVALID_RATE',
+    );
+    expectTaxError(
+      () =>
+        calculateLine(
+          line({
+            unitPrice: '100',
+            taxes: [{ rate: BAG_2026, unitsPerItem: '1.23456' }],
+          }),
+        ),
+      'INVALID_RATE',
+    );
+  });
+
+  it('rechaza retenciones hasta la fase 2', () => {
+    const rete: TaxRateData = {
+      ...percentRate('rete-2.5', 'RTEFTE', '2.5'),
+      kind: 'WITHHOLDING',
+    };
+    expectTaxError(
+      () =>
+        calculateLine(
+          line({
+            unitPrice: '1000',
+            priceIncludesTax: false,
+            taxes: [{ rate: rete }],
+          }),
+        ),
+      'INVALID_RATE',
+    );
+  });
+
+  it('rechaza tarifa negativa, unitsPerItem 0 o no numérico, y descuento negativo', () => {
+    expectTaxError(
+      () =>
+        calculateLine(
+          line({
+            unitPrice: '100',
+            taxes: [{ rate: { ...IVA_19, rate: '-19' } }],
+          }),
+        ),
+      'INVALID_RATE',
+    );
+    expectTaxError(
+      () =>
+        calculateLine(
+          line({
+            unitPrice: '100',
+            taxes: [{ rate: BAG_2026, unitsPerItem: '0' }],
+          }),
+        ),
+      'INVALID_RATE',
+    );
+    expectTaxError(
+      () =>
+        calculateLine(
+          line({
+            unitPrice: '100',
+            taxes: [{ rate: BAG_2026, unitsPerItem: 'abc' }],
+          }),
+        ),
+      'INVALID_RATE',
+    );
+    expectTaxError(
+      () => calculateLine(line({ unitPrice: '100', discount: '-1' })),
+      'INVALID_AMOUNT',
+    );
+  });
+
+  it('rechaza dos tarifas por unidad del mismo impuesto en una línea', () => {
+    expectTaxError(
+      () =>
+        calculateLine(
+          line({
+            unitPrice: '200',
+            taxes: [{ rate: BAG_2025 }, { rate: BAG_2026 }],
           }),
         ),
       'DUPLICATE_TAX',

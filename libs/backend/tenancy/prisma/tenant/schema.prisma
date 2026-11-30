@@ -1205,7 +1205,13 @@ model SaleLineTax {
   tax           Tax      @relation(fields: [taxId], references: [id])
   rate          Decimal? @db.Decimal(9, 4)
   amountPerUnit Decimal? @db.Decimal(18, 4)
+  /// PERCENT: base gravable en pesos. PER_UNIT: unidades gravadas a 2
+  /// decimales, solo por compatibilidad con cajas anteriores; usa taxableUnits.
   base          Decimal  @db.Decimal(18, 2)
+  /// PER_UNIT: unidades gravadas a 4 decimales (taxableUnits × amountPerUnit
+  /// reproduce amount). PERCENT: nulo. Opcional para que la migración sea
+  /// expand (CLAUDE.md, regla 12): las cajas anteriores no lo envían.
+  taxableUnits  Decimal? @db.Decimal(18, 4)
   amount        Decimal  @db.Decimal(18, 2)
 }
 

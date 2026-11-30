@@ -27,6 +27,8 @@ export interface TaxRateData {
   readonly validFrom: Date;
   /** Fin de vigencia, exclusivo. Nulo = sin fin. */
   readonly validTo?: Date | null;
+  /** Borrado lógico: una tarifa borrada nunca se aplica. */
+  readonly deletedAt?: Date | null;
 }
 
 export interface AppliedTax {
@@ -57,8 +59,14 @@ export interface LineTaxResult {
   readonly calculation: TaxCalculation;
   readonly rate: string | null;
   readonly amountPerUnit: string | null;
-  /** PERCENT: base gravable en pesos. PER_UNIT: unidades gravadas. */
+  /**
+   * PERCENT: base gravable en pesos.
+   * PER_UNIT: unidades gravadas a 2 decimales, solo por compatibilidad con
+   * cajas anteriores (`SaleLineTax.base` es `Decimal(18,2)`); usa `taxableUnits`.
+   */
   readonly base: string;
+  /** PER_UNIT: unidades gravadas a 4 decimales (`SaleLineTax.taxableUnits`). PERCENT: null. */
+  readonly taxableUnits: string | null;
   readonly amount: string;
 }
 
@@ -81,7 +89,10 @@ export interface TaxSummaryEntry {
   readonly calculation: TaxCalculation;
   readonly rate: string | null;
   readonly amountPerUnit: string | null;
+  /** PERCENT: suma de bases en pesos. PER_UNIT: ver `taxableUnits`. */
   readonly base: string;
+  /** PER_UNIT: suma de unidades gravadas a 4 decimales. PERCENT: null. */
+  readonly taxableUnits: string | null;
   readonly amount: string;
 }
 

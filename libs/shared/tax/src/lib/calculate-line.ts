@@ -3,11 +3,14 @@ import {
   type Dec,
   HUNDRED,
   ONE,
+  SCALE,
   ZERO,
   formatMoney,
+  formatQuantity,
   formatRate,
   parseDecimal,
   round2,
+  round4,
   sum,
 } from './money';
 import type {
@@ -35,9 +38,9 @@ interface PerUnitTax {
  * Reglas: docs/specs/motor-impuestos.md §4.
  */
 export function calculateLine(input: TaxLineInput): TaxLineResult {
-  const quantity = parseDecimal(input.quantity, 'quantity');
-  const unitPrice = parseDecimal(input.unitPrice, 'unitPrice');
-  const discount = round2(parseDecimal(input.discount ?? '0', 'discount'));
+  const quantity = parseDecimal(input.quantity, 'quantity', SCALE.quantity);
+  const unitPrice = parseDecimal(input.unitPrice, 'unitPrice', SCALE.money);
+  const discount = parseDecimal(input.discount ?? '0', 'discount', SCALE.money);
 
   if (quantity.lte(ZERO)) {
     throw new TaxEngineError('INVALID_AMOUNT', 'quantity debe ser mayor que 0');
@@ -62,6 +65,13 @@ export function calculateLine(input: TaxLineInput): TaxLineResult {
   const percentTaxes: PercentTax[] = [];
   const perUnitTaxes: PerUnitTax[] = [];
   for (const applied of input.taxes) {
+    if (applied.rate.kind === 'WITHHOLDING') {
+      // Las retenciones no se suman al total; llegan en la fase 2 (spec §1).
+      throw new TaxEngineError(
+        'INVALID_RATE',
+        `La tarifa ${applied.rate.id} es una retención; el motor aún no las soporta`,
+      );
+    }
     if (applied.rate.calculation === 'PERCENT') {
       percentTaxes.push({
         rate: applied.rate,
@@ -105,13 +115,15 @@ export function calculateLine(input: TaxLineInput): TaxLineResult {
     rate: formatRate(t.percent),
     amountPerUnit: null,
     base: formatMoney(base),
+    taxableUnits: null,
     amount: formatMoney(percentAmounts[i]),
   }));
   const perUnitResults: LineTaxResult[] = perUnitTaxes.map((t) => ({
     ...rateCopy(t.rate),
     rate: null,
     amountPerUnit: formatRate(t.amountPerUnit),
-    base: formatMoney(t.units),
+    base: formatMoney(t.units), // compatibilidad; el valor exacto va en taxableUnits
+    taxableUnits: formatQuantity(t.units),
     amount: formatMoney(t.amount),
   }));
   const byRateId = [...percentResults, ...perUnitResults];
@@ -137,7 +149,12 @@ function percentOf(rate: TaxRateData): Dec {
       `La tarifa ${rate.id} es PERCENT y no tiene rate`,
     );
   }
-  const percent = parseDecimal(rate.rate, `rate de ${rate.id}`);
+  const percent = parseDecimal(
+    rate.rate,
+    `rate de ${rate.id}`,
+    SCALE.rate,
+    'INVALID_RATE',
+  );
   if (percent.isNegative()) {
     throw new TaxEngineError(
       'INVALID_RATE',
@@ -158,10 +175,14 @@ function perUnitTax(applied: AppliedTax, quantity: Dec): PerUnitTax {
   const amountPerUnit = parseDecimal(
     rate.amountPerUnit,
     `amountPerUnit de ${rate.id}`,
+    SCALE.rate,
+    'INVALID_RATE',
   );
   const unitsPerItem = parseDecimal(
     applied.unitsPerItem ?? '1',
     `unitsPerItem de ${rate.id}`,
+    SCALE.quantity,
+    'INVALID_RATE',
   );
   if (amountPerUnit.isNegative() || unitsPerItem.lte(ZERO)) {
     throw new TaxEngineError(
@@ -169,7 +190,9 @@ function perUnitTax(applied: AppliedTax, quantity: Dec): PerUnitTax {
       `La tarifa ${rate.id} tiene amountPerUnit negativo o unitsPerItem ≤ 0`,
     );
   }
-  const units = unitsPerItem.times(quantity);
+  // Las unidades se guardan a 4 decimales (`taxableUnits`); el valor se calcula
+  // con esas mismas unidades para que `taxableUnits × amountPerUnit` lo reproduzca.
+  const units = round4(unitsPerItem.times(quantity));
   return {
     rate,
     amountPerUnit,

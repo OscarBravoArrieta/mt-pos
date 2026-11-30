@@ -1,5 +1,12 @@
 import { calculateLine } from './calculate-line';
-import { type Dec, TaxDecimal, ZERO, formatMoney, sum } from './money';
+import {
+  type Dec,
+  TaxDecimal,
+  ZERO,
+  formatMoney,
+  formatQuantity,
+  sum,
+} from './money';
 import type {
   TaxDocumentResult,
   TaxLineInput,
@@ -29,11 +36,19 @@ export function calculateDocument(
   };
 }
 
-/** Agrupa por impuesto y tarifa, en el orden en que aparecen. */
+/**
+ * Agrupa por impuesto y tarifa, en el orden en que aparecen. Dos versiones de
+ * una tarifa con el mismo valor (IVA 19 % de 2025 y de 2026) quedan juntas.
+ */
 function summarize(lines: readonly TaxLineResult[]): TaxSummaryEntry[] {
   const groups = new Map<
     string,
-    { entry: Omit<TaxSummaryEntry, 'base' | 'amount'>; base: Dec; amount: Dec }
+    {
+      entry: Omit<TaxSummaryEntry, 'base' | 'taxableUnits' | 'amount'>;
+      base: Dec;
+      units: Dec | null;
+      amount: Dec;
+    }
   >();
 
   for (const line of lines) {
@@ -54,9 +69,13 @@ function summarize(lines: readonly TaxLineResult[]): TaxSummaryEntry[] {
           amountPerUnit: tax.amountPerUnit,
         },
         base: ZERO,
+        units: tax.taxableUnits == null ? null : ZERO,
         amount: ZERO,
       };
       group.base = group.base.plus(tax.base);
+      if (group.units != null && tax.taxableUnits != null) {
+        group.units = group.units.plus(tax.taxableUnits);
+      }
       group.amount = group.amount.plus(tax.amount);
       groups.set(key, group);
     }
@@ -65,6 +84,7 @@ function summarize(lines: readonly TaxLineResult[]): TaxSummaryEntry[] {
   return [...groups.values()].map((g) => ({
     ...g.entry,
     base: formatMoney(g.base),
+    taxableUnits: g.units == null ? null : formatQuantity(g.units),
     amount: formatMoney(g.amount),
   }));
 }

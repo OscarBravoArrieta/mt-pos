@@ -1,4 +1,43 @@
+import { builtinModules } from 'node:module';
 import nx from '@nx/eslint-plugin';
+
+// Módulos de Node que el código `platform:agnostic` no puede usar: todos los
+// de `builtinModules` (fs, crypto, async_hooks, zlib...), con o sin `node:`.
+// `bannedExternalImports` de enforce-module-boundaries solo ve paquetes de npm,
+// no los módulos de Node, así que se bloquean aquí con no-restricted-imports.
+const NODE_BUILTINS = builtinModules.filter((name) => !name.startsWith('_'));
+
+/**
+ * Reglas extra para las librerías `platform:agnostic` (código que corre igual
+ * en la caja y en el backend). Cada una la agrega en su eslint.config.mjs:
+ * `export default [...baseConfig, ...agnosticPlatformConfig];`
+ * Las pruebas quedan fuera: pueden usar Node (p. ej. `node:sqlite`).
+ */
+export const agnosticPlatformConfig = [
+  {
+    files: ['src/**/*.ts'],
+    ignores: ['src/**/*.spec.ts', 'src/**/*.test.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: NODE_BUILTINS.map((name) => ({
+            name,
+            message:
+              'Código platform:agnostic: no usa módulos de Node (ver docs/configuracion-librerias.md §4).',
+          })),
+          patterns: [
+            {
+              group: ['node:*'],
+              message:
+                'Código platform:agnostic: no usa módulos de Node (ver docs/configuracion-librerias.md §4).',
+            },
+          ],
+        },
+      ],
+    },
+  },
+];
 
 export default [
   ...nx.configs['flat/base'],

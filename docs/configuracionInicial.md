@@ -180,17 +180,18 @@ Estas decisiones no estaban en `arquitectura.md`. Conviene confirmarlas.
 
 ## Pendientes
 
-- **Node.js.** La máquina usa 26.2.0 y ya existe 26.13.1 LTS, instalada con nvm pero sin activar. Conviene activarla y fijarla en `.nvmrc` y en `engines`.
+- **Node.js:** fijado el 30 nov 2026 en 26.13.1 LTS (`.nvmrc`, `engines` de `package.json` y CI con `node-version-file`). En cada máquina: `nvm use 26.13.1`.
 - **Fuentes de marca.** Acumin Variable Concept, Neuropolitical y Myriad Pro tienen licencia comercial. Hasta licenciarlas para web, se usan las fuentes del sistema.
 - **Pantalla de arranque de Android.** El splash de `app-pos-mobile` sigue siendo el genérico de Capacitor.
 - **Nombres de las apps.** Los nombres de los manifest y de los títulos son provisionales.
 - **Autenticación de `app-admin`.** La pantalla `/ingresar` emite las credenciales, pero todavía no las valida contra `app-backend`. Falta conectar `provideUserSession`.
 - **spartan 1.11.** Actualizar `@spartan-ng/brain` cuando la versión se estabilice; cambia su API.
 - **`prisma.config.ts`** para las URLs de migración (Prisma 7).
-- **Librerías restantes de la sección 1:** `pos/sync`, `pos/hardware`, `backend/authz`. Se crean cuando las pidan las pruebas de concepto.
-  - Ya existen `shared-domain`, `shared-contracts`, `shared-tax` y `shared-fiscal-co` (ver `docs/configuracion-librerias.md`).
+- **Librerías restantes de la sección 1:** `pos/hardware`, `backend/authz`. Se crean cuando las pidan las pruebas de concepto.
+  - Ya existen `shared-domain`, `shared-contracts`, `shared-tax`, `shared-fiscal-co` y `pos-sync` (ver `docs/configuracion-librerias.md`).
   - `shared-tax` tiene el motor de impuestos (ver `docs/specs/motor-impuestos.md`).
-- **Generador de UUIDv7.** No se ha elegido; lo exige la regla 3 y hace falta para la prueba offline.
+- **Verificación de tipos de las librerías en CI.** Las librerías no tienen target `build` ni `typecheck`, y Vitest no verifica tipos: un error de tipos en una librería o en sus pruebas pasa el CI. Hoy se detecta solo con `npx tsc -p <lib>/tsconfig.lib.json --noEmit` (y `tsconfig.spec.json`). Conviene agregar un target `typecheck` y correrlo en el CI.
+- **Generador de UUIDv7:** resuelto el 30 nov 2026. `uuid` 14.0.3, envuelto en `newId()` de `shared-domain` (la única puerta a la librería).
 - **Librería decimal:** resuelto. Se eligió `decimal.js` 10.6.0 (versión exacta), la misma que usa Prisma por dentro. La usa `shared-tax` con una configuración propia (`ROUND_HALF_UP`) y valores como `string`, nunca `number`.
 - **Plataforma Android de `app-movil`.** Se agrega en la fase 3.
 - **Advertencias de `npm audit`.** Quedan vulnerabilidades moderadas en dependencias transitivas, sin revisar.

@@ -44,6 +44,7 @@ Cada proyecto lleva un tag de cada dimensión. `@nx/enforce-module-boundaries` (
 | `libs/shared/fiscal-co` | `scope:shared` `type:domain` `platform:agnostic` `domain:fiscal`           |
 | `libs/shared/ui`        | `scope:shared` `type:ui` `platform:angular`                                |
 | `libs/pos/local-db`     | `scope:pos` `type:data-access` `platform:agnostic`                         |
+| `libs/pos/sync`         | `scope:pos` `type:data-access` `platform:agnostic`                         |
 | `libs/backend/tenancy`  | `scope:backend` `type:data-access` `platform:node`                         |
 | `apps/app-backend`      | `scope:backend` `type:app` `platform:node`                                 |
 | `apps/app-pos-desktop`  | `scope:pos` `type:app` `platform:node`                                     |
@@ -86,7 +87,8 @@ app ─► feature ─► ui ──────────┐
 ### Por runtime (`platform:*`)
 
 - **`platform:agnostic`** solo depende de librerías `platform:agnostic` y tiene prohibidos estos paquetes:
-  `@angular/*`, `@ionic/*`, `@capacitor/*`, `@capacitor-community/*`, `@nestjs/*`, `@prisma/*`, `rxjs`, `electron`, `better-sqlite3`, `node:*`, `fs`, `path`, `crypto`, `os`, `buffer`.
+  `@angular/*`, `@ionic/*`, `@capacitor/*`, `@capacitor-community/*`, `@nestjs/*`, `@prisma/*`, `rxjs`, `electron`, `better-sqlite3`.
+- **Módulos de Node** (`node:*`, `fs`, `path`, `crypto`, `os`, `buffer`...): `bannedExternalImports` solo ve paquetes de npm y no los bloquea. Por eso cada librería agnóstica agrega `agnosticPlatformConfig` (exportado por `eslint.config.mjs` de la raíz), que los prohíbe con `no-restricted-imports`. Las pruebas (`*.spec.ts`) quedan fuera: pueden usar Node, por ejemplo `node:sqlite`.
 - **`platform:angular`** no depende de `platform:node`.
 - **`platform:node`** no depende de `platform:angular`.
 
@@ -94,7 +96,7 @@ Cuando el código agnóstico necesita algo de un runtime concreto (hash, SQLite,
 
 ## 5. TypeScript por runtime
 
-En las librerías `platform:agnostic` (las cuatro de `shared/` y `pos/local-db`):
+En las librerías `platform:agnostic` (las cuatro de `shared/`, `pos/local-db` y `pos/sync`):
 
 - `tsconfig.json` declara `"lib": ["es2022"]`, **sin `dom`**, y hereda `module: esnext` y `moduleResolution: bundler` de `tsconfig.base.json`.
 - `tsconfig.lib.json` declara `"types": []`, **sin los tipos de Node**.
@@ -126,6 +128,7 @@ Si es `platform:agnostic`, después de generarla:
 
 1. En `libs/.../tsconfig.json`: agregar `"lib": ["es2022"]` y quitar `"module": "commonjs"`.
 2. En `libs/.../tsconfig.lib.json`: dejar `"types": []`.
+3. En `libs/.../eslint.config.mjs`: `import baseConfig, { agnosticPlatformConfig } from '../../../eslint.config.mjs';` y `export default [...baseConfig, ...agnosticPlatformConfig];`.
 
 ### Angular (componentes, servicios de UI)
 
@@ -140,7 +143,7 @@ npx nx g @nx/angular:library libs/<carpeta>/<nombre> \
 
 - [ ] Nombre del proyecto `<carpeta>-<nombre>` y alias `@mt-pos/<carpeta>-<nombre>`.
 - [ ] Un tag `scope:`, uno `type:` y uno `platform:`; `domain:fiscal` si aplica.
-- [ ] Si es agnóstica: `tsconfig` sin `dom` ni tipos de Node.
+- [ ] Si es agnóstica: `tsconfig` sin `dom` ni tipos de Node, y `agnosticPlatformConfig` en su `eslint.config.mjs`.
 - [ ] `npx nx lint <proyecto>` y `npx nx test <proyecto>` sin errores.
 
 ## 8. Verificación

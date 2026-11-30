@@ -1,0 +1,9 @@
+{
+  "name": "pos-sync",
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "libs/pos/sync/src",
+  "projectType": "library",
+  "tags": ["scope:pos", "type:data-access", "platform:agnostic"],
+  "// targets": "to see all targets run: nx show project pos-sync --web",
+  "targets": {}
+}

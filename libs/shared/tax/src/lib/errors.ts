@@ -1,6 +1,7 @@
 /** Códigos de error del motor de impuestos (ver docs/specs/motor-impuestos.md §5). */
 export type TaxEngineErrorCode =
   | 'INVALID_AMOUNT'
+  | 'INVALID_DATE'
   | 'DISCOUNT_EXCEEDS_GROSS'
   | 'PER_UNIT_EXCEEDS_PRICE'
   | 'INVALID_RATE'

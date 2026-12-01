@@ -116,5 +116,17 @@ export function readOutboxEvent(row: OutboxRow): SyncEvent {
     throw new Error(`readOutboxEvent: local_seq inválido (${row.local_seq})`);
   }
   const draft = JSON.parse(row.payload) as SyncEventDraft;
-  return { ...draft, localSeq: row.local_seq };
+  // Solo los campos del contrato: si una versión futura agrega otro al sobre,
+  // un servidor que aún no lo conoce no rechaza el lote entero (regla 12).
+  return {
+    eventId: draft.eventId,
+    terminalId: draft.terminalId,
+    localSeq: row.local_seq,
+    eventType: draft.eventType,
+    aggregateType: draft.aggregateType,
+    aggregateId: draft.aggregateId,
+    payload: draft.payload,
+    protocolVersion: draft.protocolVersion,
+    occurredAt: draft.occurredAt,
+  };
 }

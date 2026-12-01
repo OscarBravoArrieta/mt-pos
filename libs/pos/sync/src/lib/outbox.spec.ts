@@ -3,82 +3,11 @@
 // libs/pos/local-db/migrations/local-sync.sql. La librería es agnóstica; solo
 // esta prueba usa módulos de Node. Los adaptadores reales (better-sqlite3,
 // Capacitor) deben pasar las pruebas del bloque «contrato de LocalDatabase».
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync } from 'node:sqlite';
 import { isUuidV7 } from '@mt-pos/shared-domain';
-import {
-  TRANSACTION_CONTROL,
-  type LocalDatabase,
-  type LocalTransaction,
-  type SqlRow,
-  type SqlValue,
-} from './local-database';
+import { openTestDatabase } from '../testing/test-database';
+import type { LocalTransaction } from './local-database';
 import { appendToOutbox, readOutboxEvent, type OutboxContext } from './outbox';
-
-const SCHEMA = readFileSync(
-  join(import.meta.dirname, '../../../local-db/migrations/local-sync.sql'),
-  'utf8',
-);
-
-/**
- * Adaptador de referencia de `LocalDatabase` sobre `node:sqlite`. Cumple el
- * contrato de local-database.ts: tx nuevo por transacción y cerrado al
- * terminar, transacciones en serie y control de transacción solo del adaptador.
- */
-function openTestDatabase(): { db: LocalDatabase; raw: DatabaseSync } {
-  const raw = new DatabaseSync(':memory:');
-  raw.exec(SCHEMA);
-  raw.exec('CREATE TABLE sale_probe (id TEXT PRIMARY KEY)');
-  let queue: Promise<unknown> = Promise.resolve();
-
-  const db: LocalDatabase = {
-    transaction(work) {
-      const run = async () => {
-        let open = true;
-        const guard = (sql: string) => {
-          if (!open) {
-            throw new Error(
-              'LocalTransaction cerrada: se usó después del commit o del rollback',
-            );
-          }
-          if (TRANSACTION_CONTROL.test(sql)) {
-            throw new Error('El control de la transacción es del adaptador');
-          }
-        };
-        const tx: LocalTransaction = {
-          async execute(sql: string, params: readonly SqlValue[]) {
-            guard(sql);
-            raw.prepare(sql).run(...params);
-          },
-          async query<T extends SqlRow = SqlRow>(
-            sql: string,
-            params: readonly SqlValue[],
-          ) {
-            guard(sql);
-            return raw.prepare(sql).all(...params) as unknown as T[];
-          },
-        };
-        raw.exec('BEGIN');
-        try {
-          const result = await work(tx);
-          raw.exec('COMMIT');
-          return result;
-        } catch (error) {
-          raw.exec('ROLLBACK');
-          throw error;
-        } finally {
-          open = false;
-        }
-      };
-      // Cola: una transacción espera a que termine la anterior.
-      const result = queue.then(run, run);
-      queue = result.catch(() => undefined);
-      return result;
-    },
-  };
-  return { db, raw };
-}
 
 const ctx: OutboxContext = {
   terminalId: '0193a3e0-0000-7000-8000-000000000001',

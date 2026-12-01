@@ -9,8 +9,10 @@
 --  de la operación offline.
 -- =============================================================================
 
-PRAGMA journal_mode = WAL;
-PRAGMA foreign_keys = ON;
+-- Migración local 1. Las aplica runLocalMigrations (libs/pos/local-db), cada
+-- una en su transacción. Los PRAGMA de conexión (journal_mode = WAL,
+-- foreign_keys = ON, busy_timeout) los fija configureConnection al abrir la
+-- base: WAL no se puede activar dentro de una transacción.
 
 -- Cada cambio local se escribe aquí EN LA MISMA TRANSACCIÓN que el cambio
 -- (appendToOutbox de libs/pos/sync). El worker de sync envía en orden de
@@ -23,8 +25,9 @@ PRAGMA foreign_keys = ON;
 --   APPLIED  -> APPLIED  (se fija acked_at)
 --   REJECTED -> REJECTED (queda para revisión; la venta no se borra)
 --   FAILED   -> vuelve a PENDING con attempts + 1 y last_error (se reintenta)
---   CONFLICT -> vuelve a PENDING con last_error, sin detener los eventos
---               siguientes, y se alerta en la caja
+--   CONFLICT -> vuelve a PENDING con last_error y needs_review = 1 (migración
+--               3): sale del lote sin detener a los siguientes; se alerta
+--   FAILED usa además next_attempt_at (migración 3) para esperar entre intentos.
 --   sin respuesta (red caída a mitad del envío) -> queda en SENT.
 -- El worker toma status IN ('PENDING','SENT') en orden de local_seq: lo que
 -- quedó en SENT se reenvía y el servidor deduplica por event_id.

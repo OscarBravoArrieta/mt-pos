@@ -1,0 +1,9 @@
+{
+  "name": "pos-feature-sale",
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "libs/pos/feature-sale/src",
+  "projectType": "library",
+  "tags": ["scope:pos", "type:feature", "platform:agnostic"],
+  "// targets": "to see all targets run: nx show project pos-feature-sale --web",
+  "targets": {}
+}

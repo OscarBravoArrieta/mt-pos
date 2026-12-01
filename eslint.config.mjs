@@ -16,7 +16,8 @@ const NODE_BUILTINS = builtinModules.filter((name) => !name.startsWith('_'));
 export const agnosticPlatformConfig = [
   {
     files: ['src/**/*.ts'],
-    ignores: ['src/**/*.spec.ts', 'src/**/*.test.ts'],
+    // src/testing: ayudantes de prueba en Node (p. ej. node:sqlite), fuera de la librería.
+    ignores: ['src/**/*.spec.ts', 'src/**/*.test.ts', 'src/testing/**'],
     rules: {
       'no-restricted-imports': [
         'error',

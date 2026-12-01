@@ -1544,6 +1544,25 @@ model SyncConflict {
   @@index([resolvedAt])
 }
 
+/// Eventos del push rechazados por una regla de negocio (EventStatus.REJECTED):
+/// payload inválido, tipo de evento o versión de protocolo sin soporte,
+/// consecutivo DIAN repetido... Se guarda el sobre completo para revisión en
+/// appAdmin: la caja ya no lo reenvía y la venta no puede perderse.
+model SyncRejection {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  eventId    String    @unique @db.Uuid // reenviarlo no crea otra fila
+  terminalId String    @db.Uuid
+  localSeq   BigInt
+  eventType  String
+  reason     String
+  event      Json // sobre completo recibido, tal cual
+  receivedAt DateTime  @default(now())
+  resolvedAt DateTime?
+  resolvedBy String?   @db.Uuid
+
+  @@index([resolvedAt])
+}
+
 model DeviceSyncState {
   terminalId        String    @id @db.Uuid
   terminal          Terminal  @relation(fields: [terminalId], references: [id])

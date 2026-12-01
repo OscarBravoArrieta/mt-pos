@@ -27,7 +27,10 @@
       "@mt-pos/shared-tax": ["./libs/shared/tax/src/index.ts"],
       "@mt-pos/shared-fiscal-co": ["./libs/shared/fiscal-co/src/index.ts"],
       "@mt-pos/shared-tailadmin": ["./libs/shared/tailadmin/src/index.ts"],
-      "@mt-pos/pos-sync": ["./libs/pos/sync/src/index.ts"]
+      "@mt-pos/pos-sync": ["./libs/pos/sync/src/index.ts"],
+      "@mt-pos/backend-feature-sync": [
+        "./libs/backend/feature-sync/src/index.ts"
+      ]
     }
   },
   "exclude": ["node_modules", "tmp"]

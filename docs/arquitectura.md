@@ -132,6 +132,12 @@ Cada caja tiene su propia base SQLite y registra todo como eventos inmutables. L
   - `CONFLICT`: misma `(terminalId, localSeq)` con otro `eventId`, o el mismo `eventId` desde otra terminal; queda para revisión y la caja sigue con los eventos siguientes.
 - Los casos de idempotencia del servidor están en la skill `.claude/skills/nuevo-evento-sync`.
 
+**Eventos que el servidor no puede aplicar de inmediato** (decidido el 1 dic 2026):
+
+- **Dependencia pendiente:** si una venta llega antes que algo de lo que depende (su turno abierto offline, un producto o un medio de pago que aún no está en la nube), el servidor responde `FAILED` con el código `MISSING_DEPENDENCY` y la caja reintenta. Cuando la dependencia llega, la venta se aplica. Si pasan 24 horas desde el primer intento, pasa a revisión (`REJECTED`, `DEPENDENCY_TIMEOUT`). Ninguna venta válida se pierde por el orden de llegada.
+- **Consecutivo DIAN repetido:** la venta, sus pagos y su movimiento de inventario se aplican igual, porque la venta ocurrió y el stock debe seguir siendo la suma real de movimientos. Solo el documento fiscal no se crea: queda como incidencia en `SyncConflict` para revisión fiscal antes de transmitirlo a la DIAN.
+- Al cliente solo le llega un código corto (`SyncErrorCode` en `libs/shared/contracts`); el detalle queda en el servidor.
+
 **Caja que pierde su base local** (decidido el 30 nov 2026): se vuelve a enrolar como una terminal nueva, con otro `terminalId`, su propia secuencia `local_seq` desde 1 y su propio rango DIAN. La terminal anterior se da de baja en appAdmin. Así ningún `(terminalId, localSeq)` se repite, aunque se hayan perdido eventos sin enviar.
 
 **Stock sin conflictos.** El stock no se guarda como un número que se sobrescribe. Es la suma de movimientos del kardex. Dos cajas que venden el mismo producto offline generan dos movimientos y ambos se suman sin conflicto. Se permite stock negativo offline; al sincronizar se genera una alerta para revisión. Para lotes y vencimientos, la caja asigna por FEFO localmente y la nube concilia si el lote ya no existía.

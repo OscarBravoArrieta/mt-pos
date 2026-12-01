@@ -32,11 +32,27 @@ export interface SyncPushRequest {
  */
 export type SyncEventStatus = 'APPLIED' | 'REJECTED' | 'FAILED' | 'CONFLICT';
 
+/**
+ * Código corto del motivo de un resultado distinto de APPLIED. El detalle
+ * queda solo en el servidor (`SyncRejection`, `SyncConflict` y los logs):
+ * al cliente nunca le llegan nombres de tablas, valores ni datos sensibles.
+ */
+export type SyncErrorCode =
+  | 'TERMINAL_MISMATCH' // el evento es de otra terminal que el lote
+  | 'EVENT_FROM_OTHER_TERMINAL' // el mismo eventId llegó desde otra terminal
+  | 'LOCAL_SEQ_REUSED' // la (terminalId, localSeq) ya la usó otro evento
+  | 'UNSUPPORTED_EVENT_TYPE'
+  | 'UNSUPPORTED_PROTOCOL_VERSION'
+  | 'INVALID_PAYLOAD'
+  | 'MISSING_DEPENDENCY' // falta algo de lo que depende (turno, producto...); se reintenta
+  | 'DEPENDENCY_TIMEOUT' // la dependencia no llegó a tiempo; pasa a revisión
+  | 'DUPLICATE_UNIQUE_VALUE'
+  | 'TECHNICAL_ERROR'; // error técnico; se reintenta
+
 export interface SyncEventResult {
   readonly eventId: string;
   readonly status: SyncEventStatus;
-  /** Motivo legible para soporte; nunca datos sensibles. */
-  readonly error?: string;
+  readonly error?: SyncErrorCode;
 }
 
 export interface SyncPushResponse {

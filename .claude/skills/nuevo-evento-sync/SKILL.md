@@ -130,6 +130,15 @@ El worker de la caja arma cada evento con `readOutboxEvent(fila)`, que le une `l
 - El `FAILED` se registra solo si no existe la fila (`createMany` con `skipDuplicates`), fuera de la transacción que falló; nunca sobrescribe un `APPLIED`.
 - Prueba obligatoria: dos pushes en paralelo del mismo evento aplican una sola vez.
 
+Errores al aplicar (implementado en `libs/backend/feature-sync/src/lib/sync-push.service.ts`; decisiones en `docs/arquitectura.md` §2):
+
+- **Referencia inexistente (P2003):** casi siempre es orden de llegada (el turno se abrió offline y su evento aún no se aplica). Se responde `FAILED` con `MISSING_DEPENDENCY` y se reintenta; a las 24 horas del primer intento pasa a revisión (`REJECTED`, `DEPENDENCY_TIMEOUT`).
+- **Llave única de negocio repetida:** se decide en el handler, no rechazando el evento. Por ejemplo, un consecutivo DIAN repetido aplica la venta y el inventario, y deja solo el documento fiscal como incidencia en `SyncConflict`.
+- **Dato inválido** (forma, decimal, fecha, uuid; `PrismaClientValidationError` o códigos de datos de Prisma): `REJECTED` con `INVALID_PAYLOAD`. Nunca dejar un error determinista rebotando en `FAILED`.
+- **Payload:** el handler copia los campos uno por uno, nunca propaga el objeto: un campo opcional nuevo de una caja más reciente no debe romper la escritura.
+- **Identidad antes que tipo:** primero se busca el evento en `ProcessedEvent`; un duplicado se responde con lo guardado aunque su tipo o versión ya no tengan soporte.
+- Al cliente solo le llega un código `SyncErrorCode`, nunca nombres de tablas ni valores.
+
 Nunca:
 
 - tratar la misma `(terminalId, localSeq)` como «ya aplicado»: si el `eventId` es otro, es otra venta y se perdería sin aviso;

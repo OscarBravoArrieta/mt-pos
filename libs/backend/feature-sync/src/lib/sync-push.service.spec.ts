@@ -1,0 +1,346 @@
+// Pruebas de integración de syncPush contra la base real del cliente de prueba
+// (Neon). Cubren los casos de la skill nuevo-evento-sync, paso 3, y las
+// decisiones del 1 dic 2026 (dependencia pendiente y consecutivo repetido).
+// Se saltan si no hay TENANT_DATABASE_URL (por ejemplo en el CI, sin secretos).
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  EnvSingleTenantResolver,
+  POC_TENANT_ID,
+  TenantPrismaService,
+  type TenantPrismaClient,
+} from '@mt-pos/backend-tenancy';
+import { newId } from '@mt-pos/shared-domain';
+import type { SyncEvent, SyncPushRequest } from '@mt-pos/shared-contracts';
+import type { ClsService } from 'nestjs-cls';
+import {
+  POC_IDS,
+  createTerminal,
+  saleCompletedEvent,
+  seedReferenceData,
+  type PocTerminal,
+} from '../testing/poc-fixtures';
+import type { SyncEventHandler } from './event-handler';
+import { SaleCompletedHandler } from './handlers/sale-completed.handler';
+import { SyncPushService } from './sync-push.service';
+
+const envFile = join(import.meta.dirname, '../../../../../.env');
+if (existsSync(envFile)) process.loadEnvFile(envFile);
+const hasDatabase = Boolean(process.env['TENANT_DATABASE_URL']);
+
+type Payload = Record<string, unknown>;
+const payloadOf = (e: SyncEvent) => e.payload as Payload;
+const withPayload = (e: SyncEvent, patch: Payload): SyncEvent => ({
+  ...e,
+  payload: { ...payloadOf(e), ...patch } as SyncEvent['payload'],
+});
+
+describe.skipIf(!hasDatabase)('syncPush contra la base real', () => {
+  const cls = { get: () => POC_TENANT_ID } as unknown as ClsService;
+  const tenantPrisma = new TenantPrismaService(
+    cls,
+    new EnvSingleTenantResolver(process.env),
+  );
+  let prisma: TenantPrismaClient;
+  let service: SyncPushService;
+
+  const batch = (
+    terminal: PocTerminal,
+    events: SyncEvent[],
+  ): SyncPushRequest => ({
+    terminalId: terminal.terminalId,
+    deviceSentAt: new Date().toISOString(),
+    appVersion: 'test',
+    protocolVersion: 1,
+    events,
+  });
+  const salesOf = (event: SyncEvent) =>
+    prisma.sale.count({ where: { id: event.aggregateId } });
+  const statusOf = async (s: SyncPushService, t: PocTerminal, e: SyncEvent) =>
+    (await s.push(batch(t, [e]))).results[0];
+
+  beforeAll(async () => {
+    prisma = await tenantPrisma.client();
+    await seedReferenceData(prisma);
+    service = new SyncPushService(tenantPrisma, [new SaleCompletedHandler()]);
+  });
+
+  afterAll(() => tenantPrisma.onModuleDestroy());
+
+  it('aplica una venta nueva: venta, línea, pago, movimiento de inventario y documento fiscal', async () => {
+    const terminal = await createTerminal(prisma, 'Caja prueba 1');
+    const event = saleCompletedEvent(terminal, 1, 1);
+    const response = await service.push(batch(terminal, [event]));
+
+    expect(response.results).toEqual([
+      { eventId: event.eventId, status: 'APPLIED' },
+    ]);
+    expect(response.serverProtocolMin).toBe(1);
+    const sale = await prisma.sale.findUniqueOrThrow({
+      where: { id: event.aggregateId },
+      include: { lines: true, payments: true, fiscalDocuments: true },
+    });
+    expect(sale.localSeq).toBe(1n);
+    expect(sale.lines).toHaveLength(1);
+    expect(sale.payments).toHaveLength(1);
+    expect(sale.fiscalDocuments[0]).toMatchObject({
+      prefix: terminal.prefix,
+      number: 1,
+    });
+    const movements = await prisma.inventoryMovement.findMany({
+      where: { sourceId: event.aggregateId },
+      select: { quantity: true },
+    });
+    expect(
+      movements.map((m: { quantity: { toString(): string } }) =>
+        m.quantity.toString(),
+      ),
+    ).toEqual(['-1']);
+    // Estado técnico de la caja para appAdmin.
+    await expect(
+      prisma.deviceSyncState.findUnique({
+        where: { terminalId: terminal.terminalId },
+      }),
+    ).resolves.toMatchObject({ lastPushedSeq: 1n, appVersion: 'test' });
+  });
+
+  it('el mismo eventId dos veces se aplica una sola vez', async () => {
+    const terminal = await createTerminal(prisma, 'Caja prueba 2');
+    const event = saleCompletedEvent(terminal, 1, 1);
+    await service.push(batch(terminal, [event]));
+    expect((await statusOf(service, terminal, event))?.status).toBe('APPLIED');
+    expect(await salesOf(event)).toBe(1);
+  });
+
+  it('un duplicado se responde con lo guardado aunque su tipo ya no tenga soporte', async () => {
+    const terminal = await createTerminal(prisma, 'Caja prueba 2b');
+    const event = saleCompletedEvent(terminal, 1, 1);
+    await service.push(batch(terminal, [event]));
+    const withoutSupport = new SyncPushService(tenantPrisma, []);
+    expect(await statusOf(withoutSupport, terminal, event)).toEqual({
+      eventId: event.eventId,
+      status: 'APPLIED',
+    });
+  });
+
+  it('dos envíos simultáneos del mismo evento aplican una sola vez', async () => {
+    const terminal = await createTerminal(prisma, 'Caja prueba 3');
+    const event = saleCompletedEvent(terminal, 1, 1);
+    const [a, b] = await Promise.all([
+      service.push(batch(terminal, [event])),
+      service.push(batch(terminal, [event])),
+    ]);
+    expect([a.results[0]?.status, b.results[0]?.status]).toEqual([
+      'APPLIED',
+      'APPLIED',
+    ]);
+    expect(await salesOf(event)).toBe(1);
+  });
+
+  it('misma (terminalId, localSeq) con otro eventId: CONFLICT, guardado para revisión', async () => {
+    const terminal = await createTerminal(prisma, 'Caja prueba 4');
+    const first = saleCompletedEvent(terminal, 1, 1);
+    const reused = saleCompletedEvent(terminal, 1, 2); // la caja reinició local_seq
+    await service.push(batch(terminal, [first]));
+
+    expect(await statusOf(service, terminal, reused)).toMatchObject({
+      status: 'CONFLICT',
+      error: 'LOCAL_SEQ_REUSED',
+    });
+    expect(await salesOf(reused)).toBe(0);
+    await service.push(batch(terminal, [reused])); // reenviarlo no duplica
+    await expect(
+      prisma.syncConflict.count({ where: { eventId: reused.eventId } }),
+    ).resolves.toBe(1);
+  });
+
+  it('el mismo eventId desde otra terminal es CONFLICT', async () => {
+    const original = await createTerminal(prisma, 'Caja prueba 5');
+    const clone = await createTerminal(prisma, 'Caja clonada');
+    const event = saleCompletedEvent(original, 1, 1);
+    await service.push(batch(original, [event]));
+    const cloned = { ...event, terminalId: clone.terminalId };
+
+    expect(await statusOf(service, clone, cloned)).toMatchObject({
+      status: 'CONFLICT',
+      error: 'EVENT_FROM_OTHER_TERMINAL',
+    });
+    expect(await salesOf(event)).toBe(1);
+  });
+
+  it('un evento de otra terminal dentro del lote es CONFLICT', async () => {
+    const terminal = await createTerminal(prisma, 'Caja prueba 6');
+    const other = await createTerminal(prisma, 'Caja prueba 6b');
+    const event = saleCompletedEvent(other, 1, 1);
+    expect(await statusOf(service, terminal, event)).toMatchObject({
+      status: 'CONFLICT',
+      error: 'TERMINAL_MISMATCH',
+    });
+    expect(await salesOf(event)).toBe(0);
+  });
+
+  it('consecutivo repetido: la venta y el inventario se aplican; el documento fiscal queda como incidencia', async () => {
+    const terminal = await createTerminal(prisma, 'Caja prueba 7');
+    const first = saleCompletedEvent(terminal, 1, 1);
+    const repeated = saleCompletedEvent(terminal, 2, 1); // mismo prefijo y número
+    const response = await service.push(batch(terminal, [first, repeated]));
+
+    expect(response.results.map((r) => r.status)).toEqual([
+      'APPLIED',
+      'APPLIED',
+    ]);
+    expect(await salesOf(repeated)).toBe(1);
+    await expect(
+      prisma.inventoryMovement.count({
+        where: { sourceId: repeated.aggregateId },
+      }),
+    ).resolves.toBe(1);
+    await expect(
+      prisma.fiscalDocument.count({
+        where: { prefix: terminal.prefix, number: 1 },
+      }),
+    ).resolves.toBe(1);
+    const incident = await prisma.syncConflict.findFirstOrThrow({
+      where: { eventId: repeated.eventId },
+    });
+    expect(incident.reason).toContain('consecutivo repetido');
+  });
+
+  it('dependencia pendiente (turno que aún no llega): FAILED y se aplica cuando llega', async () => {
+    const terminal = await createTerminal(prisma, 'Caja prueba 8');
+    const shiftId = newId();
+    const event = withPayload(saleCompletedEvent(terminal, 1, 1), { shiftId });
+
+    expect(await statusOf(service, terminal, event)).toMatchObject({
+      status: 'FAILED',
+      error: 'MISSING_DEPENDENCY',
+    });
+    expect(await salesOf(event)).toBe(0);
+
+    // Llega el turno (en la caja real, por su evento ShiftOpened).
+    await prisma.cashShift.create({
+      data: {
+        id: shiftId,
+        terminalId: terminal.terminalId,
+        openedBy: POC_IDS.cashierId,
+        openedAt: new Date(),
+        openingCash: '100000',
+      },
+    });
+    expect((await statusOf(service, terminal, event))?.status).toBe('APPLIED');
+    expect(await salesOf(event)).toBe(1);
+  });
+
+  it('dependencia que no llega a tiempo: REJECTED para revisión', async () => {
+    const terminal = await createTerminal(prisma, 'Caja prueba 8b');
+    const event = withPayload(saleCompletedEvent(terminal, 1, 1), {
+      shiftId: newId(),
+    });
+    const noGrace = new SyncPushService(
+      tenantPrisma,
+      [new SaleCompletedHandler()],
+      { dependencyGraceMs: 0 },
+    );
+    expect(await statusOf(noGrace, terminal, event)).toMatchObject({
+      status: 'REJECTED',
+      error: 'DEPENDENCY_TIMEOUT',
+    });
+    await expect(
+      prisma.syncRejection.count({ where: { eventId: event.eventId } }),
+    ).resolves.toBe(1);
+  });
+
+  it('tipo sin soporte, versión sin conversor o payload inválido: REJECTED con su código', async () => {
+    const terminal = await createTerminal(prisma, 'Caja prueba 9');
+    const base = saleCompletedEvent(terminal, 1, 1);
+    const response = await service.push(
+      batch(terminal, [
+        { ...base, eventId: newId(), localSeq: 1, eventType: 'Desconocido' },
+        { ...base, eventId: newId(), localSeq: 2, protocolVersion: 99 },
+        {
+          ...base,
+          eventId: newId(),
+          localSeq: 3,
+          payload: { saleId: newId() },
+        },
+        withPayload(
+          { ...base, eventId: newId(), localSeq: 4 },
+          { total: '1,5' },
+        ),
+      ]),
+    );
+    expect(response.results.map((r) => r.error)).toEqual([
+      'UNSUPPORTED_EVENT_TYPE',
+      'UNSUPPORTED_PROTOCOL_VERSION',
+      'INVALID_PAYLOAD',
+      'INVALID_PAYLOAD',
+    ]);
+    expect(response.results.every((r) => r.status === 'REJECTED')).toBe(true);
+  });
+
+  it('un campo opcional nuevo en el payload (caja más reciente) no rompe la venta', async () => {
+    const terminal = await createTerminal(prisma, 'Caja prueba 9b');
+    const event = saleCompletedEvent(terminal, 1, 1);
+    const payload = payloadOf(event) as Payload & { payments: Payload[] };
+    const newer = withPayload(event, {
+      payments: [{ ...payload.payments[0], cardBrand: 'VISA' }],
+      loyaltyPoints: 12,
+    });
+    expect((await statusOf(service, terminal, newer))?.status).toBe('APPLIED');
+  });
+
+  it('un error técnico es FAILED sin detalles internos, y el reintento lo aplica una sola vez', async () => {
+    const terminal = await createTerminal(prisma, 'Caja prueba 10');
+    const event = saleCompletedEvent(terminal, 1, 1);
+    const flaky: SyncEventHandler = {
+      eventType: 'SaleCompleted',
+      protocolVersions: [1],
+      apply: async () => {
+        throw new Error('Neon no respondió');
+      },
+    };
+    const failing = new SyncPushService(tenantPrisma, [flaky]);
+    expect(await statusOf(failing, terminal, event)).toEqual({
+      eventId: event.eventId,
+      status: 'FAILED',
+      error: 'TECHNICAL_ERROR',
+    });
+    expect(await salesOf(event)).toBe(0);
+
+    // Dos reintentos a la vez: el reclamo deja pasar solo uno.
+    const [a, b] = await Promise.all([
+      service.push(batch(terminal, [event])),
+      service.push(batch(terminal, [event])),
+    ]);
+    expect([a.results[0]?.status, b.results[0]?.status]).toEqual([
+      'APPLIED',
+      'APPLIED',
+    ]);
+    expect(await salesOf(event)).toBe(1);
+  });
+
+  it('FAILED y luego consecutivo repetido: se aplica con incidencia, sin rebotar en FAILED', async () => {
+    const terminal = await createTerminal(prisma, 'Caja prueba 11');
+    const pending = saleCompletedEvent(terminal, 1, 1);
+    const flaky: SyncEventHandler = {
+      eventType: 'SaleCompleted',
+      protocolVersions: [1],
+      apply: async () => {
+        throw new Error('corte de red');
+      },
+    };
+    await new SyncPushService(tenantPrisma, [flaky]).push(
+      batch(terminal, [pending]),
+    );
+    // Mientras tanto, otra venta usa el mismo consecutivo.
+    await service.push(batch(terminal, [saleCompletedEvent(terminal, 2, 1)]));
+
+    expect((await statusOf(service, terminal, pending))?.status).toBe(
+      'APPLIED',
+    );
+    expect(await salesOf(pending)).toBe(1);
+    await expect(
+      prisma.syncConflict.count({ where: { eventId: pending.eventId } }),
+    ).resolves.toBe(1);
+  });
+});

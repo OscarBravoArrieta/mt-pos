@@ -130,6 +130,15 @@ El worker de la caja arma cada evento con `readOutboxEvent(fila)`, que le une `l
 - El `FAILED` se registra solo si no existe la fila (`createMany` con `skipDuplicates`), fuera de la transacción que falló; nunca sobrescribe un `APPLIED`.
 - Prueba obligatoria: dos pushes en paralelo del mismo evento aplican una sola vez.
 
+Errores al aplicar (implementado en `libs/backend/feature-sync/src/lib/sync-push.service.ts`; decisiones en `docs/arquitectura.md` §2):
+
+- **Referencia inexistente (P2003):** casi siempre es orden de llegada (el turno se abrió offline y su evento aún no se aplica). Se responde `FAILED` con `MISSING_DEPENDENCY` y se reintenta; a las 24 horas del primer intento pasa a revisión (`REJECTED`, `DEPENDENCY_TIMEOUT`).
+- **Llave única de negocio repetida:** se decide en el handler, no rechazando el evento. Por ejemplo, un consecutivo DIAN repetido aplica la venta y el inventario, y deja solo el documento fiscal como incidencia en `SyncConflict`.
+- **Dato inválido** (forma, decimal, fecha, uuid; `PrismaClientValidationError` o códigos de datos de Prisma): `REJECTED` con `INVALID_PAYLOAD`. Nunca dejar un error determinista rebotando en `FAILED`.
+- **Payload:** el handler copia los campos uno por uno, nunca propaga el objeto: un campo opcional nuevo de una caja más reciente no debe romper la escritura.
+- **Identidad antes que tipo:** primero se busca el evento en `ProcessedEvent`; un duplicado se responde con lo guardado aunque su tipo o versión ya no tengan soporte.
+- Al cliente solo le llega un código `SyncErrorCode`, nunca nombres de tablas ni valores.
+
 Nunca:
 
 - tratar la misma `(terminalId, localSeq)` como «ya aplicado»: si el `eventId` es otro, es otra venta y se perdería sin aviso;
@@ -171,12 +180,15 @@ Las pruebas pueden usar módulos de Node aunque la librería sea `platform:agnos
 - Pide una revisión al subagente `guardian-offline` con la lista de archivos que tocaste.
 - Si el evento lleva impuestos o datos fiscales, pide también una revisión a `revisor-fiscal`.
 
-## Decisiones aún abiertas del protocolo
+## Decisiones del protocolo
 
-Se cierran al construir `syncPush` en la prueba de concepto offline. No las inventes; pregunta:
+Cerradas (ver `docs/arquitectura.md` §2):
 
-- **Reinicio de `local_seq`:** si la caja pierde su base, o se reconstruye `outbox` después de purgar filas aplicadas, `sqlite_sequence` puede volver a números ya usados. ¿Se vuelve a enrolar la caja con otro `terminalId`, o se siembra `sqlite_sequence` desde `DeviceSyncState.lastPushedSeq`? (Reconstruir la tabla copiando `local_seq` tal cual no reinicia nada.)
+- **Lote de `syncPush`:** `SyncPushRequest` y `SyncPushResponse` en `libs/shared/contracts/src/lib/sync-push.ts`. El desfase de reloj compara `deviceSentAt` con `serverTime`, nunca `occurredAt`.
+- **Caja que pierde su base:** se vuelve a enrolar con otro `terminalId`, nueva secuencia y nuevo rango DIAN. Nunca se siembra `local_seq`.
+
+Abiertas. No las inventes; pregunta:
+
 - **Rangos de numeración agotados o vencidos:** qué hace la caja si no queda ningún rango vigente para el tipo de documento (decisión fiscal; ver `docs/arquitectura.md` §8). Además, `numbering_cursor` no tiene `valid_from`, así que un rango que llega por adelantado se usaría antes de tiempo: agregar `valid_from` (expand) al construir la numeración.
 - **Pull de rangos:** el `syncPull` de `NumberingRange` nunca baja `next_number` en `numbering_cursor` (usar `MAX(next_number, ?)`); si lo baja, la caja repite consecutivos (regla 6).
 - **Formato del número del documento:** prefijo y consecutivo sin separador (`CJ11`), a confirmar con `revisor-fiscal` contra el anexo técnico. Debe salir de una sola función compartida.
-- **Lote de `syncPush`:** debe llevar `deviceSentAt`, `appVersion` y `protocolVersion`; la respuesta, `serverTime` y `serverProtocolMin`. El bloqueo por desfase de 5 minutos compara `deviceSentAt` con `serverTime`, **nunca** `occurredAt`: una venta hecha offline a las 10:00 y enviada a las 14:00 no es desfase.

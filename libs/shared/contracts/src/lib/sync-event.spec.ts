@@ -1,3 +1,7 @@
+import type {
+  SaleCompletedEvent,
+  SaleCompletedPayload,
+} from './events/sale-completed';
 import {
   SYNC_PROTOCOL_VERSION,
   type JsonValue,
@@ -23,5 +27,14 @@ describe('contrato del evento de sync', () => {
   it('el evento enviado es el borrador más localSeq', () => {
     expectTypeOf<SyncEvent>().toExtend<SyncEventDraft>();
     expectTypeOf<SyncEvent['localSeq']>().toEqualTypeOf<number>();
+  });
+});
+
+describe('evento SaleCompleted', () => {
+  it('su payload es JSON y el tipo de evento es literal', () => {
+    expectTypeOf<SaleCompletedPayload>().toExtend<JsonValue>();
+    expectTypeOf<
+      SaleCompletedEvent['eventType']
+    >().toEqualTypeOf<'SaleCompleted'>();
   });
 });

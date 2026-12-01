@@ -3,9 +3,14 @@
  * This is only a minimal backend to get started.
  */
 
+import { existsSync } from 'node:fs';
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app/app.module';
+
+// En desarrollo, las variables salen del .env de la raíz (ignorado por git).
+// En producción las inyecta el entorno; nunca van en el repo (regla 13).
+if (existsSync('.env')) process.loadEnvFile('.env');
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);

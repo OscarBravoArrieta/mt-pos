@@ -5,6 +5,12 @@
   "projectType": "application",
   "tags": ["scope:backend", "type:app", "platform:node"],
   "targets": {
+    "build": {
+      "dependsOn": ["^build", "^prisma-generate"]
+    },
+    "test": {
+      "dependsOn": ["^prisma-generate"]
+    },
     "serve": {
       "continuous": true,
       "executor": "@nx/js:node",

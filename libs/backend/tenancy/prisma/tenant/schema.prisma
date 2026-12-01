@@ -1523,6 +1523,46 @@ model ProcessedEvent {
   @@unique([terminalId, localSeq])
 }
 
+/// Eventos del push que no se aplicaron por conflicto de identidad: la misma
+/// (terminalId, localSeq) con otro eventId (la caja reinició su secuencia) o
+/// el mismo eventId desde otra terminal (equipo clonado o error). Quedan para
+/// revisión en appAdmin y nunca se descartan: puede ser una venta real.
+model SyncConflict {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  eventId    String    @db.Uuid
+  terminalId String    @db.Uuid
+  localSeq   BigInt
+  eventType  String
+  reason     String
+  event      Json // sobre completo recibido, tal cual
+  receivedAt DateTime  @default(now())
+  resolvedAt DateTime?
+  resolvedBy String?   @db.Uuid
+
+  // Reenviar el mismo evento en conflicto no crea otra fila.
+  @@unique([eventId, terminalId])
+  @@index([resolvedAt])
+}
+
+/// Eventos del push rechazados por una regla de negocio (EventStatus.REJECTED):
+/// payload inválido, tipo de evento o versión de protocolo sin soporte,
+/// consecutivo DIAN repetido... Se guarda el sobre completo para revisión en
+/// appAdmin: la caja ya no lo reenvía y la venta no puede perderse.
+model SyncRejection {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  eventId    String    @unique @db.Uuid // reenviarlo no crea otra fila
+  terminalId String    @db.Uuid
+  localSeq   BigInt
+  eventType  String
+  reason     String
+  event      Json // sobre completo recibido, tal cual
+  receivedAt DateTime  @default(now())
+  resolvedAt DateTime?
+  resolvedBy String?   @db.Uuid
+
+  @@index([resolvedAt])
+}
+
 model DeviceSyncState {
   terminalId        String    @id @db.Uuid
   terminal          Terminal  @relation(fields: [terminalId], references: [id])

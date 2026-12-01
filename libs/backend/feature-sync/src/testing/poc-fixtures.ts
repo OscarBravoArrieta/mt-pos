@@ -94,7 +94,7 @@ export async function createTerminal(
   const terminalId = newId();
   const numberingRangeId = newId();
   // Prefijo único por terminal: las pruebas pueden correr muchas veces.
-  const prefix = `T${terminalId.slice(-6).toUpperCase()}`;
+  const prefix = `T${terminalId.slice(-10).toUpperCase()}`;
   await prisma.terminal.create({
     data: {
       id: terminalId,

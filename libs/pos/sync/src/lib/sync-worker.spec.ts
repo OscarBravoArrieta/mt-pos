@@ -399,6 +399,23 @@ describe('createGraphqlSyncTransport', () => {
     expect(JSON.parse(calls[0].body).variables.input).toEqual(request);
   });
 
+  it('una petición colgada vence, se aborta y cuenta como falla de red', async () => {
+    let signal: { aborted?: boolean } | undefined;
+    const hanging: FetchLike = (_url, init) => {
+      signal = init.signal as { aborted?: boolean };
+      return new Promise(() => undefined); // conexión medio abierta: nunca responde
+    };
+    const transport = createGraphqlSyncTransport({
+      url: 'u',
+      fetch: hanging,
+      timeoutMs: 30,
+    });
+    await expect(transport.push(request)).rejects.toMatchObject({
+      kind: 'network',
+    });
+    expect(signal?.aborted).toBe(true);
+  });
+
   it('distingue la falla de red de la respuesta del servidor con error', async () => {
     const failing = (impl: FetchLike) =>
       createGraphqlSyncTransport({ url: 'u', fetch: impl }).push(request);

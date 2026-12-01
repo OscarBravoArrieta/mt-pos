@@ -42,8 +42,29 @@ export class SyncTransportError extends Error {
  */
 export type FetchLike = (
   url: string,
-  init: { method: string; headers: Record<string, string>; body: string },
+  init: {
+    method: string;
+    headers: Record<string, string>;
+    body: string;
+    /** AbortSignal del entorno; corta la petición al vencer el tiempo. */
+    signal?: unknown;
+  },
 ) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
+
+// AbortController y temporizadores existen en Node, Electron y el WebView,
+// pero el código agnóstico no carga tipos de DOM ni de Node.
+interface HostAbortController {
+  readonly signal: unknown;
+  abort(): void;
+}
+const host = globalThis as unknown as {
+  AbortController?: new () => HostAbortController;
+  setTimeout(callback: () => void, ms: number): unknown;
+  clearTimeout(id: unknown): void;
+};
+
+/** Tiempo máximo por petición, por defecto: una conexión medio abierta no cuelga el worker. */
+const DEFAULT_TIMEOUT_MS = 30_000;
 
 const SYNC_PUSH_MUTATION = `mutation SyncPush($input: SyncPushInput!) {
   syncPush(input: $input) {
@@ -62,25 +83,54 @@ export function createGraphqlSyncTransport(options: {
   readonly url: string;
   readonly fetch: FetchLike;
   readonly headers?: Record<string, string>;
+  /**
+   * Tiempo máximo de cada petición (30 s por defecto). Al vencer se aborta y
+   * cuenta como falla de red: los eventos quedan en SENT y se reenvían, y el
+   * worker no queda bloqueado esperando una respuesta que no llegará.
+   */
+  readonly timeoutMs?: number;
 }): SyncTransport {
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+
   async function request<T>(
     query: string,
     variables: Record<string, unknown>,
     field: string,
   ): Promise<T> {
+    const controller = host.AbortController
+      ? new host.AbortController()
+      : undefined;
+    let timer: unknown;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = host.setTimeout(() => {
+        controller?.abort();
+        reject(
+          new SyncTransportError(
+            'network',
+            `El servidor de sync no respondió en ${timeoutMs} ms`,
+          ),
+        );
+      }, timeoutMs);
+    });
     let response: Awaited<ReturnType<FetchLike>>;
     try {
-      response = await options.fetch(options.url, {
+      const pending = options.fetch(options.url, {
         method: 'POST',
         headers: { 'content-type': 'application/json', ...options.headers },
         body: JSON.stringify({ query, variables }),
+        signal: controller?.signal,
       });
-    } catch {
+      pending.catch(() => undefined);
+      response = await Promise.race([pending, timeout]);
+    } catch (error) {
+      host.clearTimeout(timer);
+      if (error instanceof SyncTransportError) throw error;
       throw new SyncTransportError(
         'network',
         'Sin conexión con el servidor de sync',
       );
     }
+    host.clearTimeout(timer);
     if (!response.ok) {
       throw new SyncTransportError(
         'server',

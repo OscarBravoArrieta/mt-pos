@@ -15,3 +15,16 @@ export {
   type OutboxContext,
   type OutboxRow,
 } from './lib/outbox';
+export {
+  SyncTransportError,
+  createGraphqlSyncTransport,
+  type FetchLike,
+  type SyncTransport,
+} from './lib/sync-transport';
+export {
+  SyncWorker,
+  type PushRoundResult,
+  type SyncWorkerContext,
+  type SyncWorkerOptions,
+} from './lib/sync-worker';
+export type { SyncServerInfo } from './lib/sync-transport';

@@ -151,11 +151,12 @@ Además:
 - acepta toda `protocolVersion` que pueda seguir en un outbox, con un conversor a la actual. Si no hay conversor, registra el evento crudo como `REJECTED` para revisión; nunca lo dejes rebotando. El aviso de «actualiza la caja» aplica a la sesión, no a los eventos ya escritos;
 - no importes `PrismaClient` global ni resuelvas el tenant por tu cuenta: usa lo que da `libs/backend/tenancy` (reglas 7 y 8).
 
-En la caja, el worker toma los eventos con `status IN ('PENDING','SENT')` en orden de `local_seq` y traduce la respuesta según el mapeo de `local-sync.sql`:
+En la caja, el worker (`SyncWorker` en `libs/pos/sync`) toma los eventos con `status IN ('PENDING','SENT')`, sin `needs_review` y cuyo `next_attempt_at` ya pasó, en orden de `local_seq`, y traduce la respuesta según el mapeo de `local-sync.sql` y la migración local 3:
 
 - `APPLIED` y `REJECTED` se guardan tal cual.
-- `FAILED` vuelve a `PENDING` con `attempts + 1` y `last_error`.
-- `CONFLICT` vuelve a `PENDING` con `last_error`, **sin detener** el envío de los eventos siguientes, y se muestra una alerta en la caja. Un evento atascado no puede frenar las ventas de después, que tienen 48 horas para llegar a la DIAN.
+- `FAILED` vuelve a `PENDING` con `attempts + 1`, `last_error` y una espera creciente (`next_attempt_at`), para no martillar al servidor.
+- `CONFLICT` vuelve a `PENDING` con `last_error` y `needs_review = 1`: sale del lote hasta que alguien lo revise, **sin detener** el envío de los eventos siguientes, y se muestra una alerta en la caja. Un evento atascado no puede frenar las ventas de después, que tienen 48 horas para llegar a la DIAN.
+- Una falla de red marca la caja sin conexión (`online = 0`); un error del servidor (HTTP o GraphQL) no, porque hay red. Además, el worker consulta `syncServerInfo` como latido para medir el reloj aunque no haya eventos.
 
 ### 4. Pruebas
 

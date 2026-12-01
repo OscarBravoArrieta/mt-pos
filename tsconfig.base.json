@@ -30,7 +30,11 @@
       "@mt-pos/pos-sync": ["./libs/pos/sync/src/index.ts"],
       "@mt-pos/backend-feature-sync": [
         "./libs/backend/feature-sync/src/index.ts"
-      ]
+      ],
+      "@mt-pos/pos-local-db/testing": [
+        "./libs/pos/local-db/src/testing/index.ts"
+      ],
+      "@mt-pos/pos-feature-sale": ["./libs/pos/feature-sale/src/index.ts"]
     }
   },
   "exclude": ["node_modules", "tmp"]

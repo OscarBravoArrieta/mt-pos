@@ -328,7 +328,7 @@ El MVP apunta a minimercados, tiendas de barrio y droguerías pequeñas; el pilo
 Antes de construir módulos de negocio hay cuatro pruebas de concepto que pueden cambiar la arquitectura. Conviene hacerlas en las primeras 3 a 4 semanas, en este orden:
 
 - [ ] **Fiscal:** emitir un tiquete POS electrónico y una factura a través del proveedor elegido, en el ambiente de habilitación de la DIAN, incluido un documento en contingencia transmitido después.
-- [ ] **Offline:** dos cajas Electron venden el mismo producto sin red durante una hora y, al reconectar, el stock y los consecutivos cuadran.
+- [x] **Offline:** dos cajas Electron venden el mismo producto sin red durante una hora y, al reconectar, el stock y los consecutivos cuadran. Superada **con salvedades** el 1 dic 2026: la hora se comprimió, la simulación con servidor corre en Node con la base cifrada real (Electron se probó aparte, sin servidor), `StockBalance` no se materializa y Android no se probó. Resultados, salvedades y hallazgos en `docs/pruebas-de-concepto/offline.md`.
 - [ ] **Neon + Prisma:** crear 200 proyectos por API y medir arranque en frío, memoria por `PrismaClient` y tiempo de una migración en todos.
 - [ ] **Hardware:** imprimir el tiquete con QR y abrir el cajón desde Electron (USB) y desde Android (red y Bluetooth) con los equipos de la lista corta.
 

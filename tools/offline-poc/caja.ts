@@ -1,0 +1,180 @@
+// Una caja simulada: la base local real del escritorio (SQLite cifrado con
+// SQLCipher, apps/app-pos-desktop/src/local-db), la venta real
+// (pos-feature-sale) y el worker de sync real (pos-sync) con red simulada.
+import { completeSale } from '@mt-pos/pos-feature-sale';
+import {
+  SyncWorker,
+  createGraphqlSyncTransport,
+  type FetchLike,
+} from '@mt-pos/pos-sync';
+import {
+  openEncryptedLocalDatabase,
+  type DesktopLocalDatabase,
+} from '../../apps/app-pos-desktop/src/local-db/open-local-database';
+import { FlakyTransport } from './flaky-transport';
+
+export interface CajaSetup {
+  readonly name: string;
+  readonly dbPath: string;
+  /** Llave de la base (en la caja real la guarda safeStorage). */
+  readonly keyHex: string;
+  readonly migrationsDir: string;
+  readonly graphqlUrl: string;
+  readonly terminalId: string;
+  readonly branchId: string;
+  readonly warehouseId: string;
+  readonly variant: { id: string; sku: string; name: string; price: string };
+  readonly paymentMethod: {
+    id: string;
+    code: string;
+    name: string;
+    type: string;
+  };
+  readonly numbering: {
+    rangeId: string;
+    prefix: string;
+    rangeTo: number;
+    validFrom: string;
+    validTo: string;
+  };
+  readonly cashierId: string;
+}
+
+export class Caja {
+  local: DesktopLocalDatabase;
+  worker: SyncWorker;
+  readonly transport: FlakyTransport;
+  restarts = 0;
+
+  constructor(
+    readonly setup: CajaSetup,
+    random: () => number,
+  ) {
+    this.local = this.open();
+    this.transport = new FlakyTransport(
+      createGraphqlSyncTransport({
+        url: setup.graphqlUrl,
+        fetch: fetch as unknown as FetchLike,
+        timeoutMs: 120_000,
+      }),
+      random,
+    );
+    this.worker = this.newWorker();
+  }
+
+  private open(): DesktopLocalDatabase {
+    return openEncryptedLocalDatabase({
+      path: this.setup.dbPath,
+      keyHex: this.setup.keyHex,
+      migrationsDir: this.setup.migrationsDir,
+    });
+  }
+
+  private newWorker(): SyncWorker {
+    return new SyncWorker(
+      this.local.db,
+      this.transport,
+      {
+        terminalId: this.setup.terminalId,
+        appVersion: 'offline-poc',
+        now: () => new Date(),
+      },
+      // Lotes chicos para que haya varios; esperas cortas para que la simulación
+      // no tarde (en la caja real son segundos o minutos).
+      { batchSize: 10, retryBaseMs: 50, retryMaxMs: 500 },
+    );
+  }
+
+  /** Se apaga y se vuelve a abrir desde el archivo (p. ej. corte de luz). */
+  restart(): void {
+    this.local.close();
+    this.local = this.open();
+    this.worker = this.newWorker();
+    this.restarts++;
+  }
+
+  /** Enrolamiento: configuración, catálogo, medio de pago y rango DIAN. */
+  async enroll(): Promise<void> {
+    const s = this.setup;
+    await this.local.db.transaction(async (tx) => {
+      await tx.execute(
+        'INSERT INTO terminal_config (id, terminal_id, branch_id, warehouse_id) VALUES (1, ?, ?, ?)',
+        [s.terminalId, s.branchId, s.warehouseId],
+      );
+      await tx.execute(
+        'INSERT INTO catalog_variant (id, sku, name, price) VALUES (?, ?, ?, ?)',
+        [s.variant.id, s.variant.sku, s.variant.name, s.variant.price],
+      );
+      await tx.execute(
+        'INSERT INTO payment_method (id, code, name, type, allows_change) VALUES (?, ?, ?, ?, 1)',
+        [
+          s.paymentMethod.id,
+          s.paymentMethod.code,
+          s.paymentMethod.name,
+          s.paymentMethod.type,
+        ],
+      );
+      await tx.execute(
+        `INSERT INTO numbering_cursor
+           (numbering_range_id, document_type, prefix, range_to, next_number, valid_from, valid_to)
+         VALUES (?, 'POS_EQUIVALENT', ?, ?, 1, ?, ?)`,
+        [
+          s.numbering.rangeId,
+          s.numbering.prefix,
+          s.numbering.rangeTo,
+          s.numbering.validFrom,
+          s.numbering.validTo,
+        ],
+      );
+    });
+  }
+
+  /** Vende `quantity` unidades del producto de prueba, pagando con lo justo. */
+  async sell(quantity: number): Promise<void> {
+    await completeSale(
+      this.local.db,
+      { terminalId: this.setup.terminalId, now: () => new Date() },
+      {
+        cashierId: this.setup.cashierId,
+        lines: [
+          { variantId: this.setup.variant.id, quantity: String(quantity) },
+        ],
+        payment: { paymentMethodId: this.setup.paymentMethod.id },
+      },
+    );
+  }
+
+  query<T extends Record<string, string | number | null>>(
+    sql: string,
+    params: (string | number | null)[] = [],
+  ): Promise<readonly T[]> {
+    return this.local.db.transaction((tx) => tx.query<T>(sql, params));
+  }
+
+  async outboxStatus(): Promise<Record<string, number>> {
+    const rows = await this.query<{
+      status: string;
+      needs_review: number;
+      n: number;
+    }>(
+      'SELECT status, needs_review, COUNT(*) AS n FROM outbox GROUP BY status, needs_review',
+    );
+    return Object.fromEntries(
+      rows.map((r) => [
+        `${r.status}${r.needs_review ? ' (revisión)' : ''}`,
+        r.n,
+      ]),
+    );
+  }
+
+  async pendingEvents(): Promise<number> {
+    const [row] = await this.query<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM outbox WHERE status <> 'APPLIED'",
+    );
+    return row?.n ?? 0;
+  }
+
+  close(): void {
+    this.local.close();
+  }
+}

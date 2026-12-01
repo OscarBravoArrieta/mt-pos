@@ -16,11 +16,18 @@
         "format": ["cjs"],
         "bundle": true,
         "thirdParty": true,
-        "external": ["electron"],
+        "external": ["electron", "better-sqlite3-multiple-ciphers"],
         "main": "apps/app-pos-desktop/src/main.ts",
         "additionalEntryPoints": ["apps/app-pos-desktop/src/preload.ts"],
         "tsConfig": "apps/app-pos-desktop/tsconfig.app.json",
-        "assets": ["apps/app-pos-desktop/src/assets"],
+        "assets": [
+          "apps/app-pos-desktop/src/assets",
+          {
+            "input": "libs/pos/local-db/migrations",
+            "glob": "*.sql",
+            "output": "migrations"
+          }
+        ],
         "generatePackageJson": false,
         "esbuildOptions": {
           "sourcemap": true,
@@ -45,8 +52,14 @@
       "continuous": true,
       "executor": "nx:run-commands",
       "dependsOn": [
-        { "target": "build", "params": "forward" },
-        { "projects": ["app-pos"], "target": "serve" }
+        {
+          "target": "build",
+          "params": "forward"
+        },
+        {
+          "projects": ["app-pos"],
+          "target": "serve"
+        }
       ],
       "options": {
         "command": "electron dist/apps/app-pos-desktop/main.js",

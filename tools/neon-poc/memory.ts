@@ -96,7 +96,11 @@ async function main() {
   // clientFor() no usa el contexto de la petición.
   const mode = process.argv[3] === 'routing' ? 'routing' : 'per-client';
   const resolver = new MapResolver(urls);
-  const service = new TenantPrismaService({} as ClsService, resolver);
+  // Sin tope efectivo: la medición necesita todos los clientes abiertos a la vez.
+  const service = new TenantPrismaService({} as ClsService, resolver, {
+    maxClients: Number.MAX_SAFE_INTEGER,
+    evictionGraceMs: 0,
+  });
   const factory = new TenantRoutingAdapterFactory((id) =>
     resolver.resolveDatabaseUrl(id),
   );

@@ -6,7 +6,7 @@ Fechas: 1 y 7 de diciembre de 2026. Criterio de `docs/arquitectura.md` §8: **cr
 
 - **Se mantiene la base por cliente**, con un proyecto Neon por tenant y un `PrismaClient` por tenant.
 - **Tres condiciones para producción** (sección 7):
-  - el caché de clientes de `TenantPrismaService` necesita un tope;
+  - el caché de clientes de `TenantPrismaService` necesita un tope (**hecho el 7 dic 2026**);
   - el job de migraciones corre en la región de Neon, con reintentos;
   - el escalón de 200 se verifica antes de producción.
 - **El modelo híbrido (plan B de §5) no hace falta por ahora.**
@@ -105,7 +105,7 @@ En la corrida inicial, 10 de los 90 tenants ya estaban migrados y no tenían nad
   - La causa es el proceso: cientos de constructores seguidos y las pausas del recolector con 1 a 2 GB de heap dejan sin atender la autenticación.
 - **Falla intermitente:** con 10 proyectos, una corrida cayó por encima de 200 clientes con `RuntimeError: unreachable` dentro del WebAssembly de Prisma. No se repitió.
 
-**Consecuencia para el diseño:** `TenantPrismaService` hoy guarda los clientes en un `Map` sin límite. Necesita un **tope LRU** que cierre los clientes menos usados.
+**Consecuencia para el diseño:** `TenantPrismaService` guardaba los clientes en un `Map` sin límite. Necesitaba un **tope LRU** que cierre los clientes menos usados; ya lo tiene (sección 7).
 
 - Como referencia, con 1 GB por réplica caben unos 150 tenants activos a la vez.
 - Por encima de unos 200 clientes en un proceso aparecen las fallas de arriba.
@@ -154,7 +154,11 @@ La muestra de 10 proyectos del 1 de diciembre dio lo mismo: 1,22 s en frío y 0,
 
 ## 7. Condiciones para producción
 
-1. **Tope LRU en `TenantPrismaService`** (`libs/backend/tenancy`): cerrar con `$disconnect` el cliente menos usado al pasar el tope. El tope se calcula con el presupuesto de memoria de cada réplica, a unos 7 MB por cliente.
+1. **Tope LRU en `TenantPrismaService`** (`libs/backend/tenancy`): cerrar con `$disconnect` el cliente menos usado al pasar el tope. El tope se calcula con el presupuesto de memoria de cada réplica, a unos 7 MB por cliente. **Hecho el 7 dic 2026** (`client-cache.ts`):
+   - **Configuración:** el tope es `TENANT_MAX_CLIENTS` (150 por defecto). Un valor inválido detiene el arranque.
+   - **Margen de gracia:** el cliente desalojado se cierra pasados `TENANT_CLIENT_EVICTION_GRACE_MS` (30 s por defecto), para no cortar una petición que ya lo tenía. Si su tenant vuelve antes, se reutiliza.
+   - **Verificación contra Neon:** con tope 2 y cuatro tenants, al vencer el margen `pg_stat_activity` solo mostraba las conexiones de los dos activos, y al apagar no quedaba ninguna.
+   - **Regla para el código:** el cliente se pide en cada petición y no se guarda en un campo.
 2. **Job de migraciones:**
    - corre en la región de las bases;
    - aplica oleadas con canario y verificación por nombre de migración;

@@ -259,7 +259,7 @@ Se mantiene la base de datos por cliente, implementada como un proyecto de Neon 
 
 1. El JWT trae `tenantId`, `userId` y `deviceId`.
 2. Un guard de NestJS lo valida y lo guarda en `AsyncLocalStorage` (por ejemplo con `nestjs-cls`). Se evitan los providers con scope de petición porque recrean el grafo de dependencias en cada request.
-3. `TenantPrismaService.get()` devuelve un `PrismaClient` desde un caché LRU por tenant, creado con la cadena _pooled_ de Neon y pocas conexiones por cliente.
+3. `TenantPrismaService.client()` devuelve un `PrismaClient` desde un caché LRU por tenant, creado con la cadena _pooled_ de Neon y pocas conexiones por cliente. El caché tiene tope (`TENANT_MAX_CLIENTS`, 150 por defecto). El cliente desalojado se cierra tras un margen de gracia, para no cortar una petición en curso.
 4. Las habilidades CASL se calculan con el rol del usuario y se aplican con `@casl/prisma` sobre ese cliente.
 
 **Migraciones a cientos de bases.**

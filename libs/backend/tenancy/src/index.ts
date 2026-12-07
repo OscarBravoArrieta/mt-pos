@@ -2,9 +2,15 @@
 // cada cliente (CLAUDE.md, reglas 7 y 8).
 export { TenancyModule } from './lib/tenancy.module';
 export {
+  TENANT_CLIENT_CACHE_OPTIONS,
   TenantPrismaService,
   type TenantPrismaClient,
 } from './lib/tenant-prisma.service';
+export {
+  type ClientCacheOptions,
+  clientCacheOptionsFromEnv,
+  DEFAULT_CLIENT_CACHE_OPTIONS,
+} from './lib/client-cache';
 export {
   TENANT_ID_KEY,
   TenantConnectionResolver,

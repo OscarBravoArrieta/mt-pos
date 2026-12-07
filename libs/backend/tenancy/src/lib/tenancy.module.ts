@@ -4,8 +4,12 @@ import {
   EnvSingleTenantResolver,
   POC_TENANT_ID,
 } from './env-single-tenant.resolver';
+import { clientCacheOptionsFromEnv } from './client-cache';
 import { TENANT_ID_KEY, TenantConnectionResolver } from './tenant-connection';
-import { TenantPrismaService } from './tenant-prisma.service';
+import {
+  TENANT_CLIENT_CACHE_OPTIONS,
+  TenantPrismaService,
+} from './tenant-prisma.service';
 
 /**
  * Tenancy del backend. Pone el tenant de cada petición en el contexto
@@ -28,6 +32,11 @@ import { TenantPrismaService } from './tenant-prisma.service';
   ],
   providers: [
     TenantPrismaService,
+    {
+      // Tope del caché de clientes por réplica (docs/pruebas-de-concepto/neon.md §7).
+      provide: TENANT_CLIENT_CACHE_OPTIONS,
+      useFactory: () => clientCacheOptionsFromEnv(process.env),
+    },
     {
       provide: TenantConnectionResolver,
       useFactory: () => new EnvSingleTenantResolver(process.env),

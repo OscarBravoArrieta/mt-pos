@@ -64,3 +64,6 @@ docs/MANUAL CORPORATIVO.pdf
 .env
 .env.*
 !.env.example
+
+# Estado y mediciones de la prueba de Neon (solo ids y tiempos, sin URLs).
+tools/neon-poc/.data/

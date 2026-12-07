@@ -276,6 +276,24 @@ Se mantiene la base de datos por cliente, implementada como un proyecto de Neon 
 | Tiempo total de una migración                  | Minutos para 200 proyectos                       | Más paralelismo en el job; ventanas nocturnas                                                   |
 | Límite de proyectos del plan                   | Proyectos por organización                       | Plan de mayor volumen o modelo híbrido                                                          |
 
+**Lo que midió la prueba (7 dic 2026, `docs/pruebas-de-concepto/neon.md`).**
+
+- **Memoria por cliente:**
+  - Cada `PrismaClient` del esquema del tenant ocupa unos 5,4 MB de heap y 7 MB de memoria del proceso, tenga o no conexiones abiertas.
+  - Por eso el caché de `TenantPrismaService` lleva un tope LRU, calculado con el presupuesto de memoria de cada réplica (con 1 GB, unos 150 tenants activos).
+  - Por encima de unos 200 clientes en un proceso aparecen fallas de autenticación por bloqueo del hilo.
+- **Un solo `PrismaClient` que enrute por tenant se descartó:** Prisma junta en un lote los `findUnique` de tenants distintos y los manda a una sola base.
+- **El job de migraciones:**
+  - corre en la región de Neon;
+  - usa `connect_timeout=30` y reintenta ante `P1001` (cómputo despertando);
+  - verifica cada oleada por nombre de migración;
+  - ajusta el paralelismo a los núcleos de su máquina.
+
+  Una migración expand tomó 2,3 min en 90 tenants desde Colombia (unos 5 min proyectados para 200).
+
+- **El límite de proyectos cuenta toda la organización:** al pasarlo, Neon responde `422 PROJECTS_LIMIT_EXCEEDED`.
+- **Despertar un proyecto suspendido** suma unos 0,7 s a la primera consulta.
+
 **Plan B.** Si la prueba no convence, el modelo híbrido es la salida: clientes pequeños en una base compartida con aislamiento por `tenantId` y Row Level Security, y clientes grandes en su propio proyecto. Para que el cambio sea barato, ningún módulo de negocio debe saber cómo se resuelve la conexión; solo `libs/backend/tenancy` lo sabe.
 
 ## 6. Versiones del stack: las dos principales están vigentes
@@ -329,7 +347,10 @@ Antes de construir módulos de negocio hay cuatro pruebas de concepto que pueden
 
 - [ ] **Fiscal:** emitir un tiquete POS electrónico y una factura a través del proveedor elegido, en el ambiente de habilitación de la DIAN, incluido un documento en contingencia transmitido después.
 - [x] **Offline:** dos cajas Electron venden el mismo producto sin red durante una hora y, al reconectar, el stock y los consecutivos cuadran. Superada **con salvedades** el 1 dic 2026: la hora se comprimió, la simulación con servidor corre en Node con la base cifrada real (Electron se probó aparte, sin servidor), `StockBalance` no se materializa y Android no se probó. Resultados, salvedades y hallazgos en `docs/pruebas-de-concepto/offline.md`.
-- [ ] **Neon + Prisma:** crear 200 proyectos por API y medir arranque en frío, memoria por `PrismaClient` y tiempo de una migración en todos.
+- [x] **Neon + Prisma:** crear 200 proyectos por API y medir arranque en frío, memoria por `PrismaClient` y tiempo de una migración en todos. Superada **con salvedades** el 7 dic 2026.
+  - **Criterio ajustado (aprobado el 7 dic 2026):** se midió con 90 proyectos en el plan Free y se proyectó a 200. El escalón real de 200 queda para antes de producción, en Scale.
+  - **Resultado:** se mantiene la base por cliente, con dos condiciones: el caché de `PrismaClient` necesita un tope, porque cada cliente ocupa unos 7 MB, y el job de migraciones corre en la región de Neon, con reintentos.
+  - Resultados en `docs/pruebas-de-concepto/neon.md`.
 - [ ] **Hardware:** imprimir el tiquete con QR y abrir el cajón desde Electron (USB) y desde Android (red y Bluetooth) con los equipos de la lista corta.
 
 Mientras se elige el proveedor fiscal, las pruebas offline, Neon y hardware pueden avanzar porque no dependen de él.
@@ -341,7 +362,7 @@ Mientras se elige el proveedor fiscal, las pruebas offline, Neon y hardware pued
 | Numeración en contingencia  | La misma del tiquete electrónico o una aparte                                              | Confirmar antes de construir el flujo offline                                                         | Asesor tributario                             |
 | Nicho del piloto            | Minimercados o restaurantes                                                                | Decidido: minimercados (sección 7)                                                                    | Cerrada el 18 de noviembre de 2026            |
 | Escritorio                  | Electron o Tauri                                                                           | Electron (sección 1)                                                                                  | Equipo técnico                                |
-| Modelo multi-tenant final   | Base por cliente o híbrido                                                                 | Base por cliente si la prueba de Neon pasa                                                            | Resultado de la prueba                        |
+| Modelo multi-tenant final   | Base por cliente o híbrido                                                                 | Base por cliente: la prueba de Neon pasó con salvedades (7 dic 2026, `pruebas-de-concepto/neon.md`)   | Confirmar con el escalón de 200 en Scale      |
 
 **Riesgo principal.** El módulo fiscal es el camino crítico: sin habilitación ante la DIAN no hay piloto con clientes reales. Elegir el proveedor tecnológico y firmar con él es la primera tarea, en paralelo con las pruebas de concepto.
 

@@ -1,0 +1,70 @@
+/**
+ * Puertos de hardware (regla 11). Angular solo conoce `HardwarePort`; cada
+ * envoltorio (Electron, Capacitor) lo implementa con sus `PrinterTransport`.
+ */
+import type { PrinterProfile } from './printer-profile';
+
+/** Cómo se llega a la impresora. Solo lo ve el envoltorio nativo. */
+export type PrinterConnection =
+  | { readonly kind: 'network'; readonly host: string; readonly port: number }
+  | { readonly kind: 'windows-spooler'; readonly printerName: string }
+  | { readonly kind: 'bluetooth'; readonly address: string };
+
+/** Impresora configurada en la caja (se guarda en la base local). */
+export interface PrinterConfig {
+  readonly id: string;
+  readonly name: string;
+  readonly profile: PrinterProfile;
+  readonly connection: PrinterConnection;
+}
+
+/** Lo que ve la interfaz: sin direcciones ni puertos. */
+export interface PrinterInfo {
+  readonly id: string;
+  readonly name: string;
+  readonly profile: PrinterProfile;
+}
+
+/**
+ * Lo que usa Angular. Los bytes se generan antes con `renderReceipt` o
+ * `drawerPulseBytes`; el puerto solo los entrega a la impresora configurada.
+ *
+ * Imprimir nunca es parte de la venta (regla 1): se llama después de confirmar
+ * la transacción SQLite de la venta, fuera de ella, sin que la venta espere el
+ * resultado. Un error de impresión no cambia ningún estado de la venta; se
+ * reimprime desde el historial. Ante `uncertain` no se reintenta solo.
+ */
+export interface HardwarePort {
+  listPrinters(): Promise<readonly PrinterInfo[]>;
+  print(printerId: string, bytes: Uint8Array): Promise<void>;
+}
+
+/** Lo que implementa cada envoltorio por tipo de conexión. */
+export interface PrinterTransport {
+  send(
+    connection: PrinterConnection,
+    bytes: Uint8Array,
+    options: { readonly timeoutMs: number },
+  ): Promise<void>;
+}
+
+/**
+ * - `offline`: no se llegó a la impresora (apagada, desconectada, IP errada).
+ * - `timeout`: no respondió a tiempo.
+ * - `uncertain`: la conexión se cortó después de enviar; la impresora pudo
+ *   haber impreso. No se reintenta solo: reintentar duplicaría el tiquete.
+ * - `unsupported`: el envoltorio no tiene ese tipo de conexión.
+ * - `invalid`: la petición no es válida (impresora desconocida, datos vacíos).
+ */
+export type PrinterErrorKind =
+  'offline' | 'timeout' | 'uncertain' | 'unsupported' | 'invalid';
+
+export class PrinterError extends Error {
+  override readonly name = 'PrinterError';
+  constructor(
+    readonly kind: PrinterErrorKind,
+    message: string,
+  ) {
+    super(message);
+  }
+}

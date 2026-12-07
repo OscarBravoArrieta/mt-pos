@@ -1,0 +1,9 @@
+{
+  "name": "pos-hardware",
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "libs/pos/hardware/src",
+  "projectType": "library",
+  "tags": ["scope:pos", "type:data-access", "platform:agnostic"],
+  "// targets": "to see all targets run: nx show project pos-hardware --web",
+  "targets": {}
+}

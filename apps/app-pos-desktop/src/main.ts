@@ -1,16 +1,38 @@
 /**
  * Proceso principal de Electron para la caja (appPos en escritorio).
  *
- * Solo crea la ventana que carga el shell Angular de `app-pos`. Los
- * adaptadores de hardware (impresora ESC/POS, cajón, báscula) y SQLite
- * llegarán aquí detrás de `HardwarePort`; Angular nunca habla con
- * dispositivos directamente (regla 11 de CLAUDE.md).
+ * Crea la ventana que carga el shell Angular de `app-pos` y atiende el
+ * hardware detrás de `HardwarePort`: Angular nunca habla con dispositivos
+ * directamente (regla 11 de CLAUDE.md); pide por IPC y este proceso envía los
+ * bytes a la impresora.
  */
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, ipcMain, session } from 'electron';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import type { PrinterConfig } from '@mt-pos/pos-hardware';
+import { DesktopHardware } from './hardware/desktop-hardware';
+import { registerHardwareIpc } from './hardware/hardware-ipc';
+import { loadPrinterConfig } from './hardware/printer-config';
+import { createSenderPolicy, devServerUrl } from './hardware/sender-policy';
+import { createTcpTransport } from './hardware/tcp-transport';
 
-// En desarrollo se carga el servidor de `nx serve app-pos`.
-const devServerUrl = process.env['POS_DEV_SERVER_URL'];
+// En desarrollo se carga el servidor de `nx serve app-pos` (nunca en el instalador).
+const devServer = devServerUrl(
+  app.isPackaged,
+  process.env['POS_DEV_SERVER_URL'],
+);
+const shellFile = join(__dirname, '..', 'app-pos', 'browser', 'index.html');
+const shellDir = pathToFileURL(
+  join(__dirname, '..', 'app-pos', 'browser'),
+).href;
+
+/** Solo el shell de la caja: el servidor de desarrollo o los archivos locales. */
+function isShellUrl(value: string): boolean {
+  if (devServer) return new URL(value).origin === devServer.origin;
+  return value.startsWith(`${shellDir}/`);
+}
+
+const senders = createSenderPolicy(isShellUrl);
 
 function createMainWindow(): BrowserWindow {
   const window = new BrowserWindow({
@@ -23,21 +45,55 @@ function createMainWindow(): BrowserWindow {
       nodeIntegration: false,
     },
   });
+  senders.trust(window.webContents);
 
-  if (devServerUrl) {
-    void window.loadURL(devServerUrl);
+  // La ventana de la caja no sale del shell ni abre ventanas nuevas: un sitio
+  // externo heredaría el preload y el acceso a la impresora y al cajón.
+  window.webContents.on('will-navigate', (event, url) => {
+    if (!isShellUrl(url)) event.preventDefault();
+  });
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+
+  if (devServer) {
+    void window.loadURL(devServer.href);
   } else {
     // Salida de `nx build app-pos`. El empaquetado (instalador y protocolo
     // propio para servir el shell) se define en la prueba de concepto.
-    void window.loadFile(
-      join(__dirname, '..', 'app-pos', 'browser', 'index.html'),
-    );
+    void window.loadFile(shellFile);
   }
 
   return window;
 }
 
+/**
+ * Impresoras de printers.json en la carpeta de datos (prueba de concepto; en
+ * el producto vendrán de la base local). Si el archivo está dañado, la caja
+ * abre igual sin impresoras: imprimir nunca condiciona la venta (regla 1).
+ */
+function loadPrinters(): PrinterConfig[] {
+  try {
+    return loadPrinterConfig(join(app.getPath('userData'), 'printers.json'));
+  } catch (error) {
+    console.error(
+      'Configuración de impresoras inválida; la caja abre sin impresoras:',
+      error,
+    );
+    return [];
+  }
+}
+
 void app.whenReady().then(() => {
+  // La caja no pide cámara, micrófono, USB ni otros permisos del navegador.
+  session.defaultSession.setPermissionRequestHandler(
+    (_wc, _permission, callback) => callback(false),
+  );
+
+  // Fase 1: solo red (TCP 9100).
+  const hardware = new DesktopHardware({
+    printers: loadPrinters(),
+    transports: { network: createTcpTransport() },
+  });
+  registerHardwareIpc(ipcMain, hardware, (event) => senders.isTrusted(event));
   createMainWindow();
 
   app.on('activate', () => {

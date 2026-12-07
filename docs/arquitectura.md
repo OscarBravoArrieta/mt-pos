@@ -352,6 +352,9 @@ Antes de construir módulos de negocio hay cuatro pruebas de concepto que pueden
   - **Resultado:** se mantiene la base por cliente, con dos condiciones: el caché de `PrismaClient` necesita un tope, porque cada cliente ocupa unos 7 MB, y el job de migraciones corre en la región de Neon, con reintentos.
   - Resultados en `docs/pruebas-de-concepto/neon.md`.
 - [ ] **Hardware:** imprimir el tiquete con QR y abrir el cajón desde Electron (USB) y desde Android (red y Bluetooth) con los equipos de la lista corta.
+  - **Fase 1 superada el 7 dic 2026, sin equipos:** bytes ESC/POS en `libs/pos/hardware` y puente IPC de Electron, probados contra una impresora virtual por red (18 de 18).
+  - **Faltan** la impresora USB (fase 2) y Android (fase 3). Esperan la lista corta de equipos.
+  - Resultados en `docs/pruebas-de-concepto/hardware.md`.
 
 Mientras se elige el proveedor fiscal, las pruebas offline, Neon y hardware pueden avanzar porque no dependen de él.
 

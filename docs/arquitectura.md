@@ -227,6 +227,7 @@ El puerto `FiscalGateway` aísla al proveedor elegido: si hay que cambiarlo, la 
 - [ ] Habilitación vigente ante la DIAN, verificable.
 - [ ] Soporta tiquete POS electrónico, factura electrónica y sus notas.
 - [ ] Acepta documentos con CUDE calculado por nosotros, o tiene un esquema de contingencia offline compatible con el diseño.
+- [ ] Con qué secreto se calcula el CUDE del POS (PIN del software o clave técnica del rango) y si nos lo entrega para cada caja (`pruebas-de-concepto/fiscal.md`, hallazgos 1 y 2).
 - [ ] API documentada con ambiente de pruebas y avisos de estado (webhooks).
 - [ ] Alta de comercios por API: registro, set de pruebas y numeración sin trámite manual por cliente.
 - [ ] Quién gestiona el certificado de firma de cada comercio.
@@ -346,13 +347,16 @@ El MVP apunta a minimercados, tiendas de barrio y droguerías pequeñas; el pilo
 Antes de construir módulos de negocio hay cuatro pruebas de concepto que pueden cambiar la arquitectura. Conviene hacerlas en las primeras 3 a 4 semanas, en este orden:
 
 - [ ] **Fiscal:** emitir un tiquete POS electrónico y una factura a través del proveedor elegido, en el ambiente de habilitación de la DIAN, incluido un documento en contingencia transmitido después.
+  - **Paso 1 superado el 7 dic 2026, sin proveedor:** CUDE, huella del software y URL del QR en `libs/shared/fiscal-co`, verificados con el ejemplo oficial del anexo técnico.
+  - **Hallazgo para el proveedor:** el anexo es ambiguo entre el PIN del software y la clave técnica del rango. En cualquier caso, ese secreto tiene que estar en cada caja para calcular el CUDE sin red.
+  - Resultados en `docs/pruebas-de-concepto/fiscal.md`.
 - [x] **Offline:** dos cajas Electron venden el mismo producto sin red durante una hora y, al reconectar, el stock y los consecutivos cuadran. Superada **con salvedades** el 1 dic 2026: la hora se comprimió, la simulación con servidor corre en Node con la base cifrada real (Electron se probó aparte, sin servidor), `StockBalance` no se materializa y Android no se probó. Resultados, salvedades y hallazgos en `docs/pruebas-de-concepto/offline.md`.
 - [x] **Neon + Prisma:** crear 200 proyectos por API y medir arranque en frío, memoria por `PrismaClient` y tiempo de una migración en todos. Superada **con salvedades** el 7 dic 2026.
   - **Criterio ajustado (aprobado el 7 dic 2026):** se midió con 90 proyectos en el plan Free y se proyectó a 200. El escalón real de 200 queda para antes de producción, en Scale.
   - **Resultado:** se mantiene la base por cliente, con dos condiciones: el caché de `PrismaClient` necesita un tope, porque cada cliente ocupa unos 7 MB, y el job de migraciones corre en la región de Neon, con reintentos.
   - Resultados en `docs/pruebas-de-concepto/neon.md`.
 - [ ] **Hardware:** imprimir el tiquete con QR y abrir el cajón desde Electron (USB) y desde Android (red y Bluetooth) con los equipos de la lista corta.
-  - **Fase 1 superada el 7 dic 2026, sin equipos:** bytes ESC/POS en `libs/pos/hardware` y puente IPC de Electron, probados contra una impresora virtual por red (18 de 18).
+  - **Fase 1 superada el 7 dic 2026, sin equipos:** bytes ESC/POS en `libs/pos/hardware` y puente IPC de Electron, probados contra una impresora virtual por red (20 de 20 en Electron, 30 pruebas unitarias).
   - **Faltan** la impresora USB (fase 2) y Android (fase 3). Esperan la lista corta de equipos.
   - Resultados en `docs/pruebas-de-concepto/hardware.md`.
 

@@ -12,6 +12,10 @@ export {
   DEFAULT_CLIENT_CACHE_OPTIONS,
 } from './lib/client-cache';
 export {
+  TenantResolutionError,
+  type TenantResolutionErrorCode,
+} from './lib/control-plane-tenant.resolver';
+export {
   TENANT_ID_KEY,
   TenantConnectionResolver,
 } from './lib/tenant-connection';

@@ -270,7 +270,23 @@ Se mantiene la base de datos por cliente, implementada como un proyecto de Neon 
 1. El JWT trae `tenantId`, `userId` y `deviceId`.
 2. Un guard de NestJS lo valida y lo guarda en `AsyncLocalStorage` (por ejemplo con `nestjs-cls`). Se evitan los providers con scope de petición porque recrean el grafo de dependencias en cada request.
 3. `TenantPrismaService.client()` devuelve un `PrismaClient` desde un caché LRU por tenant, creado con la cadena _pooled_ de Neon y pocas conexiones por cliente. El caché tiene tope (`TENANT_MAX_CLIENTS`, 150 por defecto). El cliente desalojado se cierra tras un margen de gracia, para no cortar una petición en curso.
+   - La cadena sale de `ControlPlaneTenantResolver`: busca `TenantDatabase` en el plano de control (`CONTROL_PLANE_DATABASE_URL`) y la descifra.
+   - La cadena _pooled_ se entrega para tenants `ACTIVE` y `SUSPENDED`. El bloqueo del sync de un tenant suspendido lo aplica el módulo de sync, con aviso.
+   - La cadena directa, solo para el job de migraciones y el alta, también se entrega en `PROVISIONING`.
+   - Un tenant `CANCELLED` no tiene acceso.
+   - Hasta que el tenant llegue del JWT, el backend sigue con `EnvSingleTenantResolver` de la prueba offline.
 4. Las habilidades CASL se calculan con el rol del usuario y se aplican con `@casl/prisma` sobre ese cliente.
+
+**De dónde sale la cadena (`ControlPlaneTenantResolver`).** Busca la base del tenant en el plano de control y descifra su cadena.
+
+| Estado del tenant | Cadena `pooled` (app)                                          | Cadena `direct` (migraciones y alta) |
+| ----------------- | -------------------------------------------------------------- | ------------------------------------ |
+| `PROVISIONING`    | No: la base no está lista                                      | Sí                                   |
+| `ACTIVE`          | Sí                                                             | Sí                                   |
+| `SUSPENDED`       | Sí: el bloqueo del sync lo aplica el módulo de sync, con aviso | Sí                                   |
+| `CANCELLED`       | No                                                             | No                                   |
+
+El backend en ejecución sigue con `EnvSingleTenantResolver` hasta que el tenant llegue del JWT (paso 1). Hoy el middleware fija el tenant `poc`, que no es un UUID del plano de control. El job de migraciones usa `resolveDirectDatabaseUrl` con ids explícitos.
 
 **Migraciones a cientos de bases.**
 

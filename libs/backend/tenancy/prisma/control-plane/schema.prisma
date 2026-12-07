@@ -94,7 +94,8 @@ model Tenant {
 }
 
 /// Un proyecto Neon por tenant. Las cadenas de conexión van cifradas
-/// (cifrado de sobre con una clave del KMS); nunca en texto plano.
+/// (AES-256-GCM, `ConnectionCipher`, formato v1:...; docs/arquitectura.md §5);
+/// nunca en texto plano.
 model TenantDatabase {
   id                     String    @id @default(uuid(7)) @db.Uuid
   tenantId               String    @unique @db.Uuid

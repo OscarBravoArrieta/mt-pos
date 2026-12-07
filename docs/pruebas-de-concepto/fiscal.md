@@ -1,0 +1,106 @@
+# Prueba de concepto fiscal: resultados
+
+Criterio (`docs/arquitectura.md` §8): **emitir un tiquete POS electrónico y una factura a través del proveedor elegido, en el ambiente de habilitación de la DIAN, incluido un documento en contingencia transmitido después.**
+
+**Estado: paso 1 superado (7 de diciembre de 2026). Los pasos 2 y 3 esperan al proveedor tecnológico.**
+
+| Paso | Qué cubre                                                                   | Necesita                          | Estado    |
+| ---- | --------------------------------------------------------------------------- | --------------------------------- | --------- |
+| 1    | CUDE, huella del software y URL del QR, calculados en la caja sin red       | El anexo técnico de la DIAN       | Superado  |
+| 2    | XML UBL del tiquete POS y `FiscalGateway` contra el proveedor               | Proveedor elegido y su ambiente   | Pendiente |
+| 3    | Tiquete y factura en habilitación; un documento en contingencia transmitido | Proveedor, rango y PIN de pruebas | Pendiente |
+
+## 1. Fuente normativa
+
+- Anexo Técnico de documento equivalente electrónico v1.0, Resolución DIAN 000165 de 2023 ([PDF de la DIAN](https://www.dian.gov.co/impuestos/factura-electronica/Documents/Anexo-Tecnico-Documento-Equivalente-Electronico-V1-0-final.pdf)):
+  - §14.1.3 y §14.1.4: fórmula del CUDE y XPath de cada campo;
+  - §14.1.5: ejemplo con hash;
+  - §14.3 y §14.4: QR y sus URL;
+  - §14.5: huella del software;
+  - §16.1.1: ambientes;
+  - §8.2: reglas del tiquete POS, incluido el consumidor final `222222222222`.
+- La compilación de la Resolución 000227 de 2025 (Anexo T5.2) trae la misma fórmula.
+
+```text
+CUDE = SHA-384(NumFac + FecFac + HorFac + ValFac + "01" + ValIva + "04" + ValInc
+               + "03" + ValIca + ValTot + NitOFE + NumAdq + Software-PIN + TipoAmbiente)
+```
+
+## 2. Lo que se construyó
+
+**`libs/shared/fiscal-co`** (`platform:agnostic`): da el mismo resultado en la caja y en el backend.
+
+- `computeCude(documento, secreto)` valida cada campo y falla con `FiscalError`.
+  - Los mensajes de error no incluyen el secreto ni la identificación del comprador.
+  - Los tres tributos (IVA, INC, ICA) son obligatorios: olvidar uno no se confunde con una venta exenta.
+- `FiscalSecret`: el PIN va en un objeto aparte de los datos del documento. Al serializarlo o convertirlo en texto sale `[REDACTED]`, así no termina en un evento de sync ni en un log.
+  - La cadena que entra al hash (`buildCudeSeed`) no se exporta desde la librería, porque contiene el secreto.
+- `computeSoftwareSecurityCode`: `SHA-384(Id Software + Pin + NroDocumento)`.
+- `dianQrUrl`: URL de consulta del documento, en habilitación o en producción.
+- `toColombiaIssueDateTime`: fecha y hora fiscal en UTC-5, a partir de un instante que recibe como parámetro (el código no lee el reloj).
+- Hash con `@noble/hashes` 2.4.0. Se fijó esa versión porque la 2.5.0 salió el 6 de diciembre de 2026, un día antes. La librería es JavaScript puro: no depende de `node:crypto` ni de Web Crypto, que es asíncrona.
+
+## 3. Resultados
+
+**16 pruebas de 16.**
+
+- El ejemplo oficial del anexo (§14.1.5) se reproduce byte a byte: la cadena y el hash `907e4444…7681168`.
+- Hay casos propios para:
+  - un tiquete POS con IVA y consumidor final;
+  - el impuesto al consumo (04) a fin de día;
+  - los tres tributos distintos de cero, para fijar el orden 01, 04, 03.
+- Todos se contrastan con el SHA-384 de OpenSSL (Node).
+- Las validaciones rechazan:
+  - montos con separadores de miles, signo, más de dos decimales o ceros a la izquierda, y montos que llegan como `number`;
+  - fechas imposibles y horas sin `-05:00`;
+  - NIT con puntos o con guion (un dígito de verificación pegado sin guion no se puede detectar);
+  - un comprador que no sea numérico de 1 a 13 dígitos (§8.2);
+  - un ambiente desconocido. Sin esa validación, el CUDE saldría sin el último carácter y el rechazo llegaría al transmitir.
+- El módulo compila en modo estricto y se empaqueta para navegador sin `crypto` de Node. En un paquete CommonJS para Node da el mismo hash oficial.
+
+## 4. Hallazgos
+
+1. **El anexo es ambiguo sobre el secreto del CUDE del POS.**
+   - La fórmula (§14.1.3) usa el **PIN del software**.
+   - §14.2 se titula "Localización de la clave técnica (Documento equivalente POS)" y dice que la DIAN recupera "el rango autorizado y la clave técnica" para "aplicar el algoritmo de cálculo del CUDE".
+   - Se implementó la fórmula tal como está escrita. Hay que confirmarlo con el proveedor y en habilitación: si la DIAN valida con la clave técnica, solo cambia el secreto que entra al hash.
+2. **Calcular el CUDE sin red exige tener el secreto en la caja.**
+   - El PIN (o la clave técnica) tiene que estar en cada terminal: cifrado en SQLCipher y nunca en logs ni en eventos de sync (regla 13).
+   - Si integramos un proveedor tecnológico, el software registrado ante la DIAN suele ser el del proveedor y el PIN es suyo. Por eso la pregunta "¿acepta el CUDE calculado en la caja?" se vuelve más concreta: **¿nos entrega el PIN o la clave técnica para cada caja, o registra nuestro software como propio del comercio?**
+3. **El anexo dice "decimales truncados", pero el código rechaza en vez de truncar.**
+   - El motor de impuestos siempre entrega dos decimales. Un valor con más indica un error aguas arriba y no debe llegar al XML.
+   - Ojo: la DIAN trunca al recalcular, así que truncar también daría un CUDE válido. Se rechaza para detectar el error, no porque truncar falle.
+4. **El comprador debe ser numérico de 1 a 13 dígitos** (`CompanyID`, tipo N, §8.2). Un pasaporte alfanumérico se rechaza en la caja, antes de imprimir; si no, el rechazo llegaría al transmitir, con el cliente ya ido. Cómo se identifica a un comprador extranjero queda como pregunta para el proveedor.
+5. **La hora fiscal se fija en `-05:00`.** Colombia no tiene horario de verano, y el anexo exige la hora de Colombia (§8.2, `IssueTime`). La caja ya bloquea la venta si su reloj difiere del servidor en más de 5 minutos (`arquitectura.md` §2).
+
+## 5. Revisión fiscal (revisor-fiscal)
+
+- **Confirmado contra el anexo:**
+  - el orden 01, 04, 03;
+  - los ambientes 1 y 2;
+  - `CUDE-SHA384`;
+  - las URL del QR;
+  - la huella del software;
+  - el ejemplo oficial.
+- Ningún archivo menciona al proveedor (regla 9) ni trae tarifas (regla 10).
+- **Corregido:**
+  - el ambiente desconocido;
+  - el secreto separado y redactado;
+  - `buildCudeSeed` fuera de la API;
+  - el comprador limitado a N 1-13;
+  - los montos que llegan como `number`;
+  - los tributos obligatorios;
+  - la identificación del comprador fuera de los mensajes;
+  - el error de fecha como `FiscalError`;
+  - el número del documento validado igual en el CUDE y en la huella.
+  - También hay pruebas nuevas: los tres tributos, el contraste con OpenSSL en todos los casos y los errores de la huella.
+- **Sin cambio:** un NIT con dígito de verificación pegado sin guion no se puede detectar sin recibir el DV aparte. Se valida cuando el NIT del emisor se configure en el alta del comercio.
+
+## 6. Pendiente
+
+- [ ] **Al proveedor:** si el CUDE del POS va con el PIN del software o con la clave técnica (hallazgo 1), y quién es dueño de ese secreto (hallazgo 2). Se suma a las preguntas de `arquitectura.md` §4.
+- [ ] **Al proveedor:** cómo se identifica a un comprador extranjero en el tiquete POS (hallazgo 4), y si el PIN tiene un formato fijo.
+- [ ] **Al asesor tributario:** la numeración en contingencia (sigue abierta).
+- [ ] **Paso 2:** XML UBL del tiquete POS (`DIAN 2.1: Documento Equivalente POS`) con `cbc:UUID` y `@schemeName = CUDE-SHA384`, y el contenido completo del QR (§14.3). `IssueDate` e `IssueTime` salen solo de `toColombiaIssueDateTime`, igual que en el CUDE.
+- [ ] **Almacén del secreto en la caja:** columna cifrada en la base local. Lo sincroniza el backend desde el secret manager, nunca desde la interfaz.
+- [ ] **Nota de ajuste:** usa la misma fórmula (§14.1.5); falta su XML.

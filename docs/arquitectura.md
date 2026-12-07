@@ -255,6 +255,16 @@ Se mantiene la base de datos por cliente, implementada como un proyecto de Neon 
 
 **Plano de control (base central).** Guarda tenants, planes, sucursales, dispositivos registrados, el id del proyecto Neon, la cadena de conexión cifrada y la versión de esquema de cada tenant. No guarda ventas.
 
+**Cifrado de las cadenas de conexión (decidido el 7 dic 2026).**
+
+- `TenantDatabase.pooledUrlEncrypted` y `directUrlEncrypted` se cifran con AES-256-GCM (`node:crypto`, sin dependencias).
+- La llave maestra llega del secret manager del hosting como variable de entorno y nunca está en el repo.
+- **Formato:** `v1:<idLlave>:<iv>:<tag>:<cifrado>`.
+  - El id de la llave permite rotar sin cortar el servicio: se agrega la llave nueva, se vuelven a cifrar las cadenas y se retira la vieja.
+  - El cifrado va atado al tenant y al tipo de cadena (datos autenticados): una cadena copiada a otro tenant no descifra.
+- **Quién descifra:** solo `libs/backend/tenancy` (regla 7). Ningún error ni log lleva la cadena (regla 13).
+- **Job de migraciones:** es un comando del backend que corre en cualquier máquina. La región (la de Neon) se fija al desplegar, no en el código.
+
 **Resolución del tenant por petición.**
 
 1. El JWT trae `tenantId`, `userId` y `deviceId`.

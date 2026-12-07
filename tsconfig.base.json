@@ -34,7 +34,11 @@
       "@mt-pos/pos-local-db/testing": [
         "./libs/pos/local-db/src/testing/index.ts"
       ],
-      "@mt-pos/pos-feature-sale": ["./libs/pos/feature-sale/src/index.ts"]
+      "@mt-pos/pos-feature-sale": ["./libs/pos/feature-sale/src/index.ts"],
+      "@mt-pos/pos-hardware": ["./libs/pos/hardware/src/index.ts"],
+      "@mt-pos/pos-hardware/testing": [
+        "./libs/pos/hardware/src/testing/index.ts"
+      ]
     }
   },
   "exclude": ["node_modules", "tmp"]

@@ -1,0 +1,39 @@
+// Imprime el tiquete de ejemplo en una impresora de red real (o la virtual).
+// Uso: npx tsx --tsconfig tsconfig.base.json tools/hardware-poc/print-sample.ts <host> [puerto] [perfil] [--cajon]
+// Perfiles: generic-80mm (por defecto), generic-58mm.
+import {
+  GENERIC_58MM,
+  GENERIC_80MM,
+  renderReceipt,
+} from '@mt-pos/pos-hardware';
+import { createTcpTransport } from '../../apps/app-pos-desktop/src/hardware/tcp-transport';
+import { SAMPLE_RECEIPT } from './sample-receipt';
+
+const args = process.argv.slice(2);
+const [host, portArg, profileArg] = args.filter((a) => !a.startsWith('--'));
+if (!host) {
+  console.error(
+    'Uso: print-sample.ts <host> [puerto] [generic-80mm|generic-58mm] [--cajon]',
+  );
+  process.exit(2);
+}
+const profile = profileArg === GENERIC_58MM.id ? GENERIC_58MM : GENERIC_80MM;
+const bytes = renderReceipt(SAMPLE_RECEIPT, profile, {
+  openDrawer: args.includes('--cajon'),
+});
+const port = Number(portArg ?? 9100);
+
+const start = Date.now();
+createTcpTransport()
+  .send({ kind: 'network', host, port }, bytes, { timeoutMs: 10_000 })
+  .then(() =>
+    console.log(
+      `Enviados ${bytes.length} bytes a ${host}:${port} (${profile.id}) en ${Date.now() - start} ms`,
+    ),
+  )
+  .catch((error: unknown) => {
+    console.error(
+      error instanceof Error ? `${error.name}: ${error.message}` : error,
+    );
+    process.exit(1);
+  });

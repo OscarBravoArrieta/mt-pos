@@ -19,9 +19,21 @@ export const TENANT_ID_KEY = 'tenantId';
  * `pg` hoy trata `require` como `verify-full`, pero su próxima versión mayor
  * le dará el sentido de libpq (cifra sin verificar el certificado); fijarlo
  * evita que una actualización debilite la conexión sin aviso.
+ *
+ * Excepción: una base en esta misma máquina (Postgres en Docker, desarrollo y
+ * pruebas) no tiene TLS; su URL se deja tal cual.
  */
 export function withVerifiedSsl(databaseUrl: string): string {
+  if (isLocalHost(databaseUrl)) return databaseUrl;
   const url = new URL(databaseUrl);
   url.searchParams.set('sslmode', 'verify-full');
   return url.toString();
+}
+
+/** ¿La base está en esta máquina? (Docker local; nunca un cliente real). */
+export function isLocalHost(databaseUrl: string): boolean {
+  const { hostname } = new URL(databaseUrl);
+  return (
+    hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]'
+  );
 }

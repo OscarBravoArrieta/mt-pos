@@ -288,6 +288,16 @@ Se mantiene la base de datos por cliente, implementada como un proyecto de Neon 
 
 El backend en ejecución sigue con `EnvSingleTenantResolver` hasta que el tenant llegue del JWT (paso 1). Hoy el middleware fija el tenant `poc`, que no es un UUID del plano de control. El job de migraciones usa `resolveDirectDatabaseUrl` con ids explícitos.
 
+**Alta de un cliente.** Comando portable `npx nx run app-backend:provision-tenant` (`libs/backend/tenancy/src/lib/provisioning`):
+
+1. Valida los datos, incluido el dígito de verificación del NIT (`nitCheckDigit` en `libs/shared/fiscal-co`).
+2. Comprueba el cupo de proyectos de Neon antes de crear nada (`NEON_PROJECTS_LIMIT`; la API no lo da con una llave de organización).
+3. Registra el tenant en `PROVISIONING`.
+4. Crea el proyecto `mtpos-<tenantId>` (o lo encuentra, si un intento anterior lo creó), espera el cómputo y guarda las dos cadenas cifradas.
+5. Aplica la migración inicial con la misma lógica del job por oleadas y pasa el tenant a `ACTIVE`.
+
+Si falla, el tenant queda en `PROVISIONING` y repetir el comando sigue desde el paso pendiente. El mismo slug con otro NIT, o al revés, es un conflicto. Un tenant cancelado no se reactiva por esta vía. El alta desde app-admin y la suscripción se construyen encima, como módulos de negocio.
+
 **Migraciones a cientos de bases.**
 
 - Un job del plano de control ejecuta `prisma migrate deploy` por tenant, en oleadas: 5 % de clientes, verificación, luego el resto. Registra la versión alcanzada por cada uno. Implementado en `libs/backend/tenancy/src/lib/migrations` como comando portable (`npx nx run app-backend:migrate-tenants`):

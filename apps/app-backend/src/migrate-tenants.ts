@@ -21,7 +21,10 @@
 import { existsSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { parseArgs } from 'node:util';
-import { runTenantMigrationsFromEnv } from '@mt-pos/backend-tenancy';
+import {
+  describeError,
+  runTenantMigrationsFromEnv,
+} from '@mt-pos/backend-tenancy';
 
 // En desarrollo, las variables salen del .env de la raíz (ignorado por git).
 if (existsSync('.env')) process.loadEnvFile('.env');
@@ -89,10 +92,8 @@ main().then(
     process.exitCode = code;
   },
   (error: unknown) => {
-    // Errores de configuración o del plano de control: el mensaje ya viene sin secretos.
-    console.error(
-      error instanceof Error ? `${error.name}: ${error.message}` : error,
-    );
+    // Errores de configuración o del plano de control: sin URLs ni hosts.
+    console.error(describeError(error));
     process.exitCode = 2;
   },
 );

@@ -13,6 +13,7 @@ export {
 export { dianQrUrl } from './lib/dian-qr';
 export { FiscalError, type FiscalErrorCode } from './lib/fiscal-error';
 export { FiscalSecret } from './lib/fiscal-secret';
+export { isValidNitCheckDigit, nitCheckDigit } from './lib/nit';
 export {
   computeSoftwareSecurityCode,
   type SoftwareSecurityCodeInput,

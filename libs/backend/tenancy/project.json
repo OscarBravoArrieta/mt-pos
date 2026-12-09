@@ -18,7 +18,7 @@
       "options": {
         "commands": [
           "prisma generate --config libs/backend/tenancy/prisma/tenant/prisma.config.ts",
-          "prisma generate --schema libs/backend/tenancy/prisma/control-plane/schema.prisma"
+          "prisma generate --config libs/backend/tenancy/prisma/control-plane/prisma.config.ts"
         ],
         "parallel": false
       }

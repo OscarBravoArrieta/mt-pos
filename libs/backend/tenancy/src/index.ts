@@ -28,3 +28,10 @@ export {
 export { Prisma } from './generated/tenant/client';
 export type * from './generated/tenant/client';
 export * from './generated/tenant/enums';
+// Job de migraciones por oleadas. Quien lo llama solo pasa opciones; las
+// conexiones las arma esta librería (regla 7).
+export {
+  runTenantMigrationsFromEnv,
+  type RunTenantMigrationsOptions,
+} from './lib/migrations/run-from-env';
+export type { MigrationJobReport } from './lib/migrations/tenant-migration-job';

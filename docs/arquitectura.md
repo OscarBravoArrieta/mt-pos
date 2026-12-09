@@ -290,7 +290,12 @@ El backend en ejecución sigue con `EnvSingleTenantResolver` hasta que el tenant
 
 **Migraciones a cientos de bases.**
 
-- Un job del plano de control ejecuta `prisma migrate deploy` por tenant, en oleadas: 5 % de clientes, verificación, luego el resto. Registra la versión alcanzada por cada uno.
+- Un job del plano de control ejecuta `prisma migrate deploy` por tenant, en oleadas: 5 % de clientes, verificación, luego el resto. Registra la versión alcanzada por cada uno. Implementado en `libs/backend/tenancy/src/lib/migrations` como comando portable (`npx nx run app-backend:migrate-tenants`):
+  - **Plan:** quedan fuera los `CANCELLED`, y los que ya están en la última migración se saltan salvo con `--force`. El canario son los ids más antiguos.
+  - **Fallas:** si una ola tiene fallas no sigue, y lo pendiente queda `SKIPPED`. No arranca si hay una corrida sin cerrar.
+  - **Registro:** cada corrida queda en `MigrationRun` / `MigrationRunTenant`, con errores sin datos de conexión.
+  - **TLS:** la cadena entra al CLI de Prisma por el entorno del proceso hijo, nunca por argumentos, con `sslmode=require&sslaccept=strict`, porque el motor de Prisma no entiende `verify-full`.
+  - **Código de salida:** 0 sin fallas, 1 con fallas, 2 por configuración inválida.
 - Toda migración sigue el patrón _expand/contract_: primero se agrega, luego se migra el código y al final se elimina lo viejo. Es obligatorio porque habrá cajas offline con versiones anteriores de la app sincronizando contra el esquema nuevo.
 - El protocolo de sync lleva versión. El backend acepta al menos la versión anterior del cliente POS.
 

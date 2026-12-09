@@ -164,5 +164,13 @@ La muestra de 10 proyectos del 1 de diciembre dio lo mismo: 1,22 s en frío y 0,
    - aplica oleadas con canario y verificación por nombre de migración;
    - usa `connect_timeout=30` y reintenta ante `P1001`;
    - ajusta el paralelismo a los núcleos de la máquina que lo corre.
+
+   **Hecho el 9 dic 2026** (`libs/backend/tenancy/src/lib/migrations`, comando `npx nx run app-backend:migrate-tenants`). Se probó contra un Postgres 18 local con plano de control y cuatro bases, una con clave errónea:
+   - **Canario:** si falla, el resto queda `SKIPPED` y no se toca. Si pasa, sigue la ola 2.
+   - **Errores:** quedan en `MigrationRunTenant` sin host ni clave.
+   - **Segunda corrida:** no despierta a los que ya están en la versión objetivo.
+   - **Hallazgo de TLS:** el motor de migraciones de Prisma trata `sslmode=verify-full` como `prefer` y migró una base sin cifrar. Con `sslmode=require` solo, aceptó un certificado autofirmado de otro host. El job le pasa `sslmode=require&sslaccept=strict`, que rechaza ese certificado.
+   - **Pendiente:** correrlo desde la región de Neon cuando se elija el hosting. La imagen debe llevar el CLI de Prisma y las carpetas de migraciones.
+
 3. **Job de altas:** reconoce `PROJECTS_LIMIT_EXCEEDED` y avisa antes de dejar a un cliente a medias.
 4. **Escalón de 200 en Scale:** antes de producción, una tarde con `tools/neon-poc` para crear, migrar, medir y limpiar.

@@ -47,3 +47,19 @@ describe('EnvSingleTenantResolver', () => {
     );
   });
 });
+
+describe('withVerifiedSsl', () => {
+  it('no toca una base local (Docker, sin TLS)', () => {
+    for (const host of ['localhost:5432', '127.0.0.1', '[::1]:5432']) {
+      const url = `postgresql://a:b@${host}/db`;
+      expect(withVerifiedSsl(url)).toBe(url);
+    }
+  });
+
+  it('un host que solo empieza por localhost no cuenta como local', () => {
+    const url = new URL(
+      withVerifiedSsl('postgresql://a:b@localhost.evil.example/db'),
+    );
+    expect(url.searchParams.get('sslmode')).toBe('verify-full');
+  });
+});

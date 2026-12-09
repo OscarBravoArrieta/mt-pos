@@ -173,4 +173,11 @@ La muestra de 10 proyectos del 1 de diciembre dio lo mismo: 1,22 s en frío y 0,
    - **Pendiente:** correrlo desde la región de Neon cuando se elija el hosting. La imagen debe llevar el CLI de Prisma y las carpetas de migraciones.
 
 3. **Job de altas:** reconoce `PROJECTS_LIMIT_EXCEEDED` y avisa antes de dejar a un cliente a medias.
+
+   **Hecho el 9 dic 2026** (`libs/backend/tenancy/src/lib/provisioning`, comando `npx nx run app-backend:provision-tenant`).
+   - **Antes de crear nada** cuenta los proyectos con `GET /projects/count` y los compara con `NEON_PROJECTS_LIMIT`. Con una llave de organización, `GET /users/me` (el único que da `projects_limit`) responde «not allowed for organization API keys», así que el límite es configuración. Avisa cuando queda menos del 10 % de cupo.
+   - **Un 422 tardío** (otra alta tomó el último cupo) deja el tenant en `PROVISIONING` sin base, con un mensaje que dice qué hacer. Volver a correr el alta sigue desde ahí.
+   - **Idempotente:** el proyecto se llama `mtpos-<tenantId>` (sin datos del cliente) y se busca por nombre antes de crearlo, así que un alta que se cayó no deja proyectos huérfanos. Nunca borra proyectos por su cuenta.
+   - **Prueba real** con plano de control en Docker y el proyecto en Neon Free: el alta completa tardó 35 s. Sin cupo, no creó nada. Una segunda corrida no cambió nada. Simulando una caída después de crear el proyecto, retomó y reutilizó el mismo proyecto. La cadena con pooler, descifrada por `ControlPlaneTenantResolver`, conectó con `verify-full` y vio las 73 tablas. El proyecto se borró al terminar.
+
 4. **Escalón de 200 en Scale:** antes de producción, una tarde con `tools/neon-poc` para crear, migrar, medir y limpiar.

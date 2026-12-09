@@ -20,7 +20,7 @@ import type {
   MigrationTarget,
   PlannedTenant,
 } from './migration-ports';
-import { redactConnectionDetails } from './sanitize';
+import { applyMigrations, describeError } from './apply-migrations';
 
 export interface MigrationJobOptions {
   /** Migraciones del repo, en orden (nombres de carpeta). */
@@ -174,33 +174,15 @@ export class TenantMigrationJob {
     let error: string | undefined;
     let attempts = 0;
     try {
-      const url = withConnectTimeout(
-        await resolver.resolveDirectDatabaseUrl(tenantId),
-      );
-      const maxAttempts = options.maxAttempts ?? 3;
-      let result = await runner.deploy(url);
-      attempts = 1;
-      // P1001: no se alcanzó el servidor; un cómputo suspendido tarda en despertar.
-      while (!result.ok && result.code === 'P1001' && attempts < maxAttempts) {
-        await this.sleep(options.retryDelayMs ?? 5_000);
-        attempts++;
-        result = await runner.deploy(url);
-      }
-      if (!result.ok) {
-        error = describeDeployFailure(result.code, result.message);
-      } else {
-        const applied = await runner.appliedMigrations(url);
-        const missing = migrations.filter((name) => !applied.has(name));
-        if (missing.length) {
-          error = `Verificación: faltan ${missing.length} migraciones (${missing.slice(0, 3).join(', ')}${missing.length > 3 ? ', …' : ''})`;
-        }
-      }
+      const url = await resolver.resolveDirectDatabaseUrl(tenantId);
+      ({ error, attempts } = await applyMigrations(runner, url, migrations, {
+        maxAttempts: options.maxAttempts,
+        retryDelayMs: options.retryDelayMs,
+        sleep: this.sleep,
+      }));
     } catch (caught) {
-      // Resolver o verificación: solo el tipo y un mensaje limpio.
-      error =
-        caught instanceof Error
-          ? `${caught.name}: ${redactConnectionDetails(caught.message)}`
-          : 'Error desconocido';
+      // El resolver: solo el tipo y un mensaje limpio.
+      error = describeError(caught);
     }
     const finishedAt = this.now();
     const durationMs = finishedAt.getTime() - startedAt.getTime();
@@ -263,14 +245,6 @@ export function planWaves(
   }));
 }
 
-function withConnectTimeout(url: string): string {
-  const parsed = new URL(url);
-  if (!parsed.searchParams.has('connect_timeout')) {
-    parsed.searchParams.set('connect_timeout', '30');
-  }
-  return parsed.toString();
-}
-
 async function mapLimit<T>(
   items: readonly T[],
   limit: number,
@@ -286,14 +260,4 @@ async function mapLimit<T>(
   await Promise.all(
     Array.from({ length: Math.min(limit, items.length) }, worker),
   );
-}
-
-/**
- * `P1000: mensaje`, sin repetir el código cuando Prisma ya lo trae en el
- * mensaje (`Error: P1000: ...`).
- */
-function describeDeployFailure(code?: string, message?: string): string {
-  const text = message?.replace(/^Error:\s*/, '');
-  if (code && text?.startsWith(`${code}:`)) return text;
-  return [code, text].filter(Boolean).join(': ') || 'migrate deploy falló';
 }

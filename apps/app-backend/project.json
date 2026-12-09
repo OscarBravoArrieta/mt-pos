@@ -39,6 +39,14 @@
         "command": "node dist/apps/app-backend/migrate-tenants.js",
         "cwd": "{workspaceRoot}"
       }
+    },
+    "provision-tenant": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["build"],
+      "options": {
+        "command": "node dist/apps/app-backend/provision-tenant.js",
+        "cwd": "{workspaceRoot}"
+      }
     }
   }
 }

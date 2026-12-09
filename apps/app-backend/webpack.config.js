@@ -14,9 +14,14 @@ module.exports = {
       target: 'node',
       compiler: 'tsc',
       main: './src/main.ts',
-      // Job de migraciones por oleadas (libs/backend/tenancy, docs/arquitectura.md §5).
+      // Jobs del plano de control: migraciones por oleadas y alta de tenants
+      // (libs/backend/tenancy, docs/arquitectura.md §5).
       additionalEntryPoints: [
         { entryName: 'migrate-tenants', entryPath: './src/migrate-tenants.ts' },
+        {
+          entryName: 'provision-tenant',
+          entryPath: './src/provision-tenant.ts',
+        },
       ],
       tsConfig: './tsconfig.app.json',
       assets: ['./src/assets'],

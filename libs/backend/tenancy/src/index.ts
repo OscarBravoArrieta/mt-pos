@@ -35,3 +35,16 @@ export {
   type RunTenantMigrationsOptions,
 } from './lib/migrations/run-from-env';
 export type { MigrationJobReport } from './lib/migrations/tenant-migration-job';
+export { describeError } from './lib/migrations/apply-migrations';
+// Alta de tenants: proyecto de Neon, cadenas cifradas y migración inicial.
+export {
+  provisionTenantFromEnv,
+  type ProvisionTenantOptions,
+} from './lib/provisioning/run-from-env';
+export {
+  ProvisioningError,
+  type ProvisioningErrorCode,
+  type ProvisioningReport,
+} from './lib/provisioning/tenant-provisioning-job';
+export type { NewTenant } from './lib/provisioning/provisioning-ports';
+export { BusinessType } from './generated/control-plane/enums';

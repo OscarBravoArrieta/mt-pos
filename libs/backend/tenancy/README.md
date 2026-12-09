@@ -4,6 +4,7 @@ Tenancy del backend: la única librería que sabe cómo se llega a la base de ca
 
 - `TenantPrismaService`: `PrismaClient` del tenant de la petición, en un caché LRU con tope.
 - `ControlPlaneTenantResolver`: busca la base del tenant en el plano de control y descifra su cadena (`ConnectionCipher`, AES-256-GCM).
+- `TenantProvisioningJob`: alta de un tenant (proyecto de Neon, cadenas cifradas, migración inicial).
 - `EnvSingleTenantResolver`: un solo tenant desde `TENANT_DATABASE_URL`. Es el de la prueba offline y lo usa el backend hasta que el tenant llegue del JWT.
 
 ## Dos esquemas
@@ -28,6 +29,19 @@ npx prisma migrate status --config libs/backend/tenancy/prisma/control-plane/pri
 # Base de un cliente (la de desarrollo; a todos los clientes los migra el job en oleadas)
 npx prisma migrate deploy --config libs/backend/tenancy/prisma/tenant/prisma.config.ts
 ```
+
+## Dar de alta un cliente
+
+```sh
+npx nx run app-backend:provision-tenant -- --slug tienda-sol --legal-name "Tienda El Sol SAS" \
+  --nit 900123456 --nit-dv 7 --business-type MINIMARKET --email admin@tiendasol.co [--phone 3001234567]
+```
+
+- **Qué hace:** registra el tenant en el plano de control, crea su proyecto de Neon (`mtpos-<tenantId>`), guarda las dos cadenas cifradas, aplica las migraciones y lo deja `ACTIVE`.
+- **Sin cupo en Neon** no crea nada.
+- **Si se cae a mitad de camino**, el tenant queda en `PROVISIONING`: el mismo comando, con los mismos datos, sigue desde donde quedó y reutiliza el proyecto si ya existía.
+- **Variables:** las del job por oleadas más `NEON_API_KEY` y `NEON_REGION_ID`; opcionales `NEON_PROJECTS_LIMIT` (100), `NEON_MIN_CU` y `NEON_MAX_CU` (0,25).
+- **Salida:** 0 si quedó `ACTIVE` o ya existía; 1 si falló; 2 si los datos o la configuración son inválidos.
 
 ## Migrar a todos los clientes (job por oleadas)
 

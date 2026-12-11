@@ -1,4 +1,5 @@
-import { Logger } from '@nestjs/common';
+import { Logger, UseGuards } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { Args, Mutation, Resolver } from '@nestjs/graphql';
 import {
   DeviceAuthError,
@@ -16,11 +17,18 @@ import {
   DeviceTokenInput,
   DeviceTokenResultObject,
 } from './graphql/device-auth.types';
+import { GQL_THROTTLE_TTL_MS, GqlThrottlerGuard } from './gql-throttler.guard';
+
+const limit = (perMinute: number) =>
+  Throttle({ default: { limit: perMinute, ttl: GQL_THROTTLE_TTL_MS } });
 
 /**
  * Emparejamiento y token de la caja (docs/arquitectura.md §5). Son públicas:
  * con ellas la caja consigue el token que piden las demás operaciones.
+ * Límite de intentos por IP: varias cajas de una tienda comparten IP, por eso
+ * `deviceToken` tolera más que `pairDevice` (código de 8 caracteres).
  */
+@UseGuards(GqlThrottlerGuard)
 @Resolver()
 export class DeviceAuthResolver {
   private readonly logger = new Logger(DeviceAuthResolver.name);
@@ -29,6 +37,7 @@ export class DeviceAuthResolver {
 
   /** Canjea el código de `pair-device`. El secreto se entrega una sola vez. */
   @Public()
+  @limit(10)
   @Mutation(() => DevicePairingResultObject)
   pairDevice(
     @Args('input', { type: () => DevicePairingInput })
@@ -39,6 +48,7 @@ export class DeviceAuthResolver {
 
   /** Cambia el secreto del dispositivo por un token de 15 minutos. */
   @Public()
+  @limit(60)
   @Mutation(() => DeviceTokenResultObject)
   deviceToken(
     @Args('input', { type: () => DeviceTokenInput }) input: DeviceTokenInput,

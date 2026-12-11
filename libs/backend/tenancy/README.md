@@ -5,7 +5,9 @@ Tenancy del backend: la única librería que sabe cómo se llega a la base de ca
 - `TenantPrismaService`: `PrismaClient` del tenant de la petición, en un caché LRU con tope.
 - `ControlPlaneTenantResolver`: busca la base del tenant en el plano de control y descifra su cadena (`ConnectionCipher`, AES-256-GCM).
 - `TenantProvisioningJob`: alta de un tenant (proyecto de Neon, cadenas cifradas, migración inicial).
-- `DeviceAuthGuard` (global) y `DeviceAuthService`: autenticación de la caja. Validan el JWT y ponen `tenantId` y `deviceId` en nestjs-cls; también emparejan la caja y emiten el token. Lo que no exige token se marca con `@Public()`.
+- `AccessTokenGuard` (global): valida el JWT de una caja o de una persona y pone en nestjs-cls `tenantId`, y `deviceId` o `userId`/`platformUserId`. Lo que no exige token se marca con `@Public()`. Firma y verifica `AccessTokenSigner` (Ed25519, una sola instancia).
+- `DeviceAuthService`: empareja la caja y le emite el token.
+- `UserAuthService`: login de app-admin (contraseña con scrypt, refresh token rotativo, activación). `invite-user` invita a una persona a un comercio.
 - `EnvSingleTenantResolver`: un solo tenant desde `TENANT_DATABASE_URL`, para pruebas que van directo a una base. El backend en ejecución ya no lo usa.
 
 ## Dos esquemas
@@ -31,6 +33,15 @@ npx prisma migrate status --config libs/backend/tenancy/prisma/control-plane/pri
 npx prisma migrate deploy --config libs/backend/tenancy/prisma/tenant/prisma.config.ts
 ```
 
+## Invitar a una persona a app-admin
+
+```sh
+npx nx run app-backend:invite-user -- --tenant tienda-sol --email ana@tiendasol.co \
+  --name "Ana Pérez" --operator soporte@marjo.co [--owner]
+```
+
+Imprime el enlace de activación (`ADMIN_BASE_URL/activar#<token>`, 24 horas, un solo uso) si la persona aún no tiene contraseña.
+
 ## Dar de alta un cliente
 
 ```sh
@@ -54,7 +65,7 @@ npx nx run app-backend:pair-device -- --tenant tienda-sol --terminal <Terminal.i
 - **Qué hace:** emite un código de un solo uso (`XXXX-XXXX`), válido 10 minutos. La caja lo canjea con `pairDevice` y recibe su `deviceId` y su secreto.
 - **Quién puede:** un `PlatformUser` de soporte (`isStaff`) o el dueño activo del comercio. Es para una terminal activa de un tenant `ACTIVE`.
 - **`--replace`:** la terminal ya tiene una caja y se reinstala. La credencial anterior deja de servir cuando la nueva canjea el código.
-- **Variables:** `CONTROL_PLANE_DATABASE_URL` y `TENANT_SECRETS_KEYS` / `TENANT_SECRETS_ACTIVE_KEY`. El backend necesita además `DEVICE_TOKEN_KEYS` / `DEVICE_TOKEN_ACTIVE_KEY` para firmar los tokens.
+- **Variables:** `CONTROL_PLANE_DATABASE_URL` y `TENANT_SECRETS_KEYS` / `TENANT_SECRETS_ACTIVE_KEY`. El backend necesita además `ACCESS_TOKEN_KEYS` / `ACCESS_TOKEN_ACTIVE_KEY` para firmar los tokens.
 - **Salida:** 0 con el código; 1 si no se pudo; 2 si faltan argumentos.
 
 Diseño completo en `docs/arquitectura.md` §5, «Autenticación de la caja».

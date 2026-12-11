@@ -23,6 +23,18 @@ export {
   type DeviceTokenResponse,
 } from './lib/device-auth';
 export {
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  type ActivateRequest,
+  type AuthSession,
+  type LoginRequest,
+  type SelectTenantRequest,
+  type SessionTenant,
+  type SessionUser,
+  type UserAuthErrorBody,
+  type UserAuthErrorCode,
+} from './lib/user-auth';
+export {
   SALE_COMPLETED,
   type SaleCompletedEvent,
   type SaleCompletedFiscalDocument,

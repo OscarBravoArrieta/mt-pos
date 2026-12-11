@@ -233,7 +233,7 @@ async function main(): Promise<void> {
     'TENANT_DATABASE_URL',
     'CONTROL_PLANE_DATABASE_URL',
     'TENANT_SECRETS_KEYS',
-    'DEVICE_TOKEN_KEYS',
+    'ACCESS_TOKEN_KEYS',
   ]) {
     if (!process.env[name]) throw new Error(`Falta ${name} en .env`);
   }

@@ -48,13 +48,15 @@ export {
 } from './lib/provisioning/tenant-provisioning-job';
 export type { NewTenant } from './lib/provisioning/provisioning-ports';
 export { BusinessType } from './generated/control-plane/enums';
-// Autenticación de la caja (docs/arquitectura.md §5): guard global, servicio
-// de emparejamiento y token, y el comando `pair-device`.
+// Autenticación (docs/arquitectura.md §5): guard global para cajas y personas.
 export {
+  AccessTokenGuard,
   DEVICE_ID_KEY,
-  DeviceAuthGuard,
+  PLATFORM_USER_ID_KEY,
   Public,
-} from './lib/device-auth/device-auth.guard';
+  USER_ID_KEY,
+} from './lib/access-token.guard';
+// Caja: servicio de emparejamiento y token, y el comando `pair-device`.
 export {
   DeviceAuthError,
   DeviceAuthService,
@@ -67,4 +69,23 @@ export {
   issuePairingCodeFromEnv,
   type PairDeviceInput,
 } from './lib/device-auth/run-from-env';
-export { DEVICE_TOKEN_TTL_SECONDS } from './lib/device-auth/device-token';
+export { ACCESS_TOKEN_TTL_SECONDS } from './lib/access-token';
+// Login de app-admin: servicio, errores y el comando `invite-user`.
+export {
+  BROWSER_SESSION_MS,
+  PERSISTENT_SESSION_MS,
+  UserAuthError,
+  UserAuthService,
+  type AuthResult,
+  type IssuedRefreshToken,
+} from './lib/user-auth/user-auth.service';
+export {
+  ACTIVATION_TTL_MS,
+  InviteError,
+  type InviteErrorCode,
+  type InviteUserInput,
+} from './lib/user-auth/invite-user';
+export {
+  inviteUserFromEnv,
+  type InviteUserReport,
+} from './lib/user-auth/run-from-env';

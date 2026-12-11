@@ -184,7 +184,7 @@ Estas decisiones no estaban en `arquitectura.md`. Conviene confirmarlas.
 - **Fuentes de marca.** Acumin Variable Concept, Neuropolitical y Myriad Pro tienen licencia comercial. Hasta licenciarlas para web, se usan las fuentes del sistema.
 - **Pantalla de arranque de Android.** El splash de `app-pos-mobile` sigue siendo el genérico de Capacitor.
 - **Nombres de las apps.** Los nombres de los manifest y de los títulos son provisionales.
-- **Autenticación de `app-admin`.** La pantalla `/ingresar` emite las credenciales, pero todavía no las valida contra `app-backend`. Falta conectar `provideUserSession`.
+- **Autenticación de `app-admin`:** resuelta el 11 dic 2026 (ver `docs/arquitectura.md` §5, «Login de app-admin»). Falta CASL por rol.
 - **spartan 1.11.** Actualizar `@spartan-ng/brain` cuando la versión se estabilice; cambia su API.
 - **`prisma.config.ts`** para las URLs de migración (Prisma 7).
 - **Librerías restantes de la sección 1:** `pos/hardware`, `backend/authz`. Se crean cuando las pidan las pruebas de concepto.
@@ -233,15 +233,25 @@ Estos comandos también quedaron en la sección «Comandos» de `CLAUDE.md`.
 
 ### Qué revisar
 
-| Ruta o acción                                   | Qué se ve                                                                                                                                                                                          |
-| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/`                                             | Layout de administración con el sidebar (logotipo MT y menú «Inicio»), el header (búsqueda, botón de tema y «Ingresar») y la página «Inicio» provisional                                           |
-| Botón sol/luna del header                       | Alterna el modo claro y el oscuro. Sin una elección guardada, sigue la preferencia del sistema. La elección se guarda en el navegador (`localStorage`, clave `mt-theme`) y se mantiene al recargar |
-| Botón de tres líneas del header                 | Contrae y expande el sidebar. Contraído, muestra solo el ícono MT                                                                                                                                  |
-| Ventana de menos de 1280 px                     | Vista móvil: el sidebar se abre como panel lateral y las acciones del header quedan bajo el botón «⋯»                                                                                              |
-| `/ingresar` (o «Ingresar» en el header)         | Pantalla de ingreso con el panel de marca. Si se envía vacío o con un correo inválido, muestra las validaciones en español. Todavía no autentica: falta conectar `app-backend`                     |
-| Cualquier ruta inexistente, p. ej. `/no-existe` | Página 404 con enlace «Volver al inicio»                                                                                                                                                           |
-| Pestaña del navegador                           | Favicon MT y títulos en español, p. ej. «Inicio · MT Administración»                                                                                                                               |
+| Ruta o acción                                   | Qué se ve                                                                                                                                                                                             |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/`                                             | Sin sesión, manda a `/ingresar`. Con sesión: layout de administración con el sidebar (logotipo MT y menú «Inicio»), el header (búsqueda, botón de tema y la persona) y la página «Inicio» provisional |
+| Botón sol/luna del header                       | Alterna el modo claro y el oscuro. Sin una elección guardada, sigue la preferencia del sistema. La elección se guarda en el navegador (`localStorage`, clave `mt-theme`) y se mantiene al recargar    |
+| Botón de tres líneas del header                 | Contrae y expande el sidebar. Contraído, muestra solo el ícono MT                                                                                                                                     |
+| Ventana de menos de 1280 px                     | Vista móvil: el sidebar se abre como panel lateral y las acciones del header quedan bajo el botón «⋯»                                                                                                 |
+| `/ingresar`                                     | Pantalla de ingreso con el panel de marca. Valida en español y autentica contra `app-backend` (ver «Ingresar con una cuenta» abajo). Con «Mantener la sesión iniciada», la sesión dura 30 días        |
+| `/ingresar/comercio`                            | Elección de comercio, si la persona pertenece a varios                                                                                                                                                |
+| `/activar#<token>`                              | Activación de la cuenta con el enlace de `invite-user`: elegir la contraseña                                                                                                                          |
+| Cualquier ruta inexistente, p. ej. `/no-existe` | Página 404 con enlace «Volver al inicio»                                                                                                                                                              |
+| Pestaña del navegador                           | Favicon MT y títulos en español, p. ej. «Inicio · MT Administración»                                                                                                                                  |
+
+### Ingresar con una cuenta
+
+`npx nx serve app-admin` manda `/api` a `http://localhost:3000` (`apps/app-admin/proxy.conf.json`), así que también hay que levantar `npx nx serve app-backend`. Para tener una cuenta:
+
+1. El backend necesita `CONTROL_PLANE_DATABASE_URL`, las llaves de `TENANT_SECRETS_*` y `ACCESS_TOKEN_*`, y `ADMIN_BASE_URL` (ver `.env.example`), con la migración del plano de control aplicada.
+2. Invitar a la persona (`libs/backend/tenancy/README.md`): `npx nx run app-backend:invite-user -- --tenant <slug> --email <correo> --name "<nombre>" --operator <correo de soporte> --owner`.
+3. Abrir el enlace que imprime (`http://localhost:4200/activar#…`), elegir la contraseña e ingresar en `/ingresar`.
 
 Las demás apps Angular se levantan igual:
 

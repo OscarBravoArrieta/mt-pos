@@ -5,8 +5,11 @@
  * hardware detrás de `HardwarePort`: Angular nunca habla con dispositivos
  * directamente (regla 11 de CLAUDE.md); pide por IPC y este proceso envía los
  * bytes a la impresora.
+ *
+ * También abre la base local cifrada y corre el sync con el servidor
+ * (`sync/desktop-sync.ts`). La interfaz solo ve su estado y empareja la caja.
  */
-import { app, BrowserWindow, ipcMain, session } from 'electron';
+import { app, BrowserWindow, ipcMain, safeStorage, session } from 'electron';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { PrinterConfig } from '@mt-pos/pos-hardware';
@@ -15,6 +18,8 @@ import { registerHardwareIpc } from './hardware/hardware-ipc';
 import { loadPrinterConfig } from './hardware/printer-config';
 import { createSenderPolicy, devServerUrl } from './hardware/sender-policy';
 import { createTcpTransport } from './hardware/tcp-transport';
+import { type DesktopSync, startDesktopSync } from './sync/desktop-sync';
+import { registerSyncIpc } from './sync/sync-ipc';
 
 // En desarrollo se carga el servidor de `nx serve app-pos` (nunca en el instalador).
 const devServer = devServerUrl(
@@ -82,7 +87,9 @@ function loadPrinters(): PrinterConfig[] {
   }
 }
 
-void app.whenReady().then(() => {
+let desktopSync: DesktopSync | null = null;
+
+void app.whenReady().then(async () => {
   // La caja no pide cámara, micrófono, USB ni otros permisos del navegador.
   session.defaultSession.setPermissionRequestHandler(
     (_wc, _permission, callback) => callback(false),
@@ -94,6 +101,18 @@ void app.whenReady().then(() => {
     transports: { network: createTcpTransport() },
   });
   registerHardwareIpc(ipcMain, hardware, (event) => senders.isTrusted(event));
+
+  desktopSync = await startDesktopSync({
+    dataDir: app.getPath('userData'),
+    migrationsDir: join(__dirname, 'migrations'),
+    storage: safeStorage,
+    isPackaged: app.isPackaged,
+    env: process.env,
+    appVersion: app.getVersion(),
+  });
+  registerSyncIpc(ipcMain, desktopSync.service, (event) =>
+    senders.isTrusted(event),
+  );
   createMainWindow();
 
   app.on('activate', () => {
@@ -101,6 +120,11 @@ void app.whenReady().then(() => {
       createMainWindow();
     }
   });
+});
+
+app.on('will-quit', () => {
+  desktopSync?.stop();
+  desktopSync = null;
 });
 
 app.on('window-all-closed', () => {

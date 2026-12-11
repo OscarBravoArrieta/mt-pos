@@ -316,14 +316,21 @@ El backend en ejecución usa `ControlPlaneTenantResolver` con el tenant del JWT 
    - Si el token falta o el servidor lo rechaza, los eventos quedan en el outbox y se reenvían. Es un error de tipo `auth`: no marca la caja offline.
    - Si el servidor rechaza el secreto (`DEVICE_AUTH_FAILED`), la caja borra la credencial y hay que emparejarla de nuevo, sin perder nada del outbox.
 
+6. **Sync en la caja de escritorio (decidido el 11 dic 2026).** El proceso principal de Electron abre la base local cifrada y corre `SyncRunner` (`libs/pos/sync`) en segundo plano. Cada 15 s mide el reloj y, si la caja está emparejada, vacía el outbox. Nunca bloquea una venta.
+   - La dirección del servidor sale de `POS_BACKEND_URL` en desarrollo. La caja instalada solo lee `backend.json` (`{ "graphqlUrl": "…" }`) en su carpeta de datos, así que una variable de entorno no puede redirigirla. Solo HTTPS, salvo `localhost`.
+   - Sin emparejar, la caja igual mide el reloj, porque la venta lo exige. Si está enrolada, puede vender, y sus eventos esperan en el outbox.
+   - La interfaz ve el estado por el puente IPC `mtPosSync`: `status()` y `pair(código)`, con el mismo control de remitente que el hardware. El estado trae emparejada o no, terminal, pendientes, última sync y un problema: `not-paired`, `pairing-required`, `auth`, `offline`, `server`, `not-configured` o `local-db`. No cruzan secretos, tokens ni la dirección del servidor.
+   - Un rechazo de identidad espera 5 minutos antes de reintentar. Con `DEVICE_AUTH_FAILED` el estado pide emparejar de nuevo, y la caja sigue vendiendo.
+   - app-pos muestra un aviso con el problema. Una caja que nunca se emparejó abre la pantalla `/emparejar`, que pide el código `XXXX-XXXX`.
+
 Al cliente solo le llega un código (`UNAUTHENTICATED`, `DEVICE_AUTH_FAILED`, `PAIRING_CODE_INVALID`, `FORBIDDEN`). El motivo queda en el log del servidor, sin secretos ni tokens.
 
 Pendientes de esta entrega:
 
 - Comando para revocar una caja. Mientras tanto: `revokedAt` en `DeviceRegistration`.
 - Bloqueo del sync de un tenant `SUSPENDED`.
-- Pantalla de emparejamiento en app-pos, y el cableado de `DeviceSession` y `SyncWorker` en el proceso principal de Electron.
-- Que el resultado del worker distinga el error de autenticación, para avisar en pantalla «hay que emparejar de nuevo». También una espera antes de reintentar en ese caso.
+- Enrolar la caja desde el servidor (`terminal_config`, catálogo, medios de pago y rango DIAN, con `syncPull`). Hoy solo lo hace el arnés de pruebas.
+- El sync en Android, junto con el adaptador SQLite y el Keystore.
 - Guardar la credencial rechazada como respaldo en vez de borrarla, para el caso de un backend mal configurado.
 
 **Login de app-admin (decidido el 11 dic 2026).** Segunda entrega del paso 1: las personas entran a app-admin con correo y contraseña. Los permisos por rol son la tercera (abajo).
@@ -480,7 +487,7 @@ Antes de construir módulos de negocio hay cuatro pruebas de concepto que pueden
   - **Paso 1 superado el 7 dic 2026, sin proveedor:** CUDE, huella del software y URL del QR en `libs/shared/fiscal-co`, verificados con el ejemplo oficial del anexo técnico.
   - **Hallazgo para el proveedor:** el anexo es ambiguo entre el PIN del software y la clave técnica del rango. En cualquier caso, ese secreto tiene que estar en cada caja para calcular el CUDE sin red.
   - Resultados en `docs/pruebas-de-concepto/fiscal.md`.
-- [x] **Offline:** dos cajas Electron venden el mismo producto sin red durante una hora y, al reconectar, el stock y los consecutivos cuadran. Superada **con salvedades** el 1 dic 2026: la hora se comprimió, la simulación con servidor corre en Node con la base cifrada real (Electron se probó aparte, sin servidor), `StockBalance` no se materializa y Android no se probó. Resultados, salvedades y hallazgos en `docs/pruebas-de-concepto/offline.md`.
+- [x] **Offline:** dos cajas Electron venden el mismo producto sin red durante una hora y, al reconectar, el stock y los consecutivos cuadran. Superada **con salvedades** el 1 dic 2026: la hora se comprimió, la simulación con fallas de red corre en Node con la base cifrada real (dos cajas Electron contra el servidor, sin fallas inyectadas, desde el 11 dic 2026), `StockBalance` no se materializa y Android no se probó. Resultados, salvedades y hallazgos en `docs/pruebas-de-concepto/offline.md`.
 - [x] **Neon + Prisma:** crear 200 proyectos por API y medir arranque en frío, memoria por `PrismaClient` y tiempo de una migración en todos. Superada **con salvedades** el 7 dic 2026.
   - **Criterio ajustado (aprobado el 7 dic 2026):** se midió con 90 proyectos en el plan Free y se proyectó a 200. El escalón real de 200 queda para antes de producción, en Scale.
   - **Resultado:** se mantiene la base por cliente, con dos condiciones: el caché de `PrismaClient` necesita un tope, porque cada cliente ocupa unos 7 MB, y el job de migraciones corre en la región de Neon, con reintentos.

@@ -47,6 +47,14 @@
         "command": "node dist/apps/app-backend/provision-tenant.js",
         "cwd": "{workspaceRoot}"
       }
+    },
+    "pair-device": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["build"],
+      "options": {
+        "command": "node dist/apps/app-backend/pair-device.js",
+        "cwd": "{workspaceRoot}"
+      }
     }
   }
 }

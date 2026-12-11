@@ -16,7 +16,10 @@ import {
   EnvSingleTenantResolver,
   POC_TENANT_ID,
   TenantPrismaService,
+  issuePairingCodeFromEnv,
 } from '@mt-pos/backend-tenancy';
+import { graphqlRequest, type FetchLike } from '@mt-pos/pos-sync';
+import { registerLocalTenant } from '../../libs/backend/tenancy/src/testing/local-tenant';
 import type { ClsService } from 'nestjs-cls';
 import {
   POC_IDS,
@@ -68,9 +71,179 @@ async function startBackend(): Promise<ChildProcess> {
   throw new Error('El backend no respondió en 30 s');
 }
 
+/** Tenant de la simulación en el plano de control; su base es TENANT_DATABASE_URL. */
+const SIM_TENANT_SLUG = 'offline-poc';
+const SIM_OPERATOR = 'soporte@offline-poc.local';
+
+interface Check {
+  readonly name: string;
+  readonly ok: boolean;
+  readonly detail: string;
+}
+
+/** Código de error GraphQL de una petición que debe fallar ('' si no falló). */
+async function errorCode(
+  query: string,
+  variables: Record<string, unknown>,
+  field: string,
+  headers: Record<string, string> = {},
+): Promise<string> {
+  try {
+    await graphqlRequest(
+      { url: GRAPHQL_URL, fetch: fetch as unknown as FetchLike },
+      query,
+      variables,
+      field,
+      headers,
+    );
+    return '';
+  } catch (error) {
+    return (error as { code?: string }).code ?? String(error);
+  }
+}
+
+/**
+ * Autenticación de la caja (docs/arquitectura.md §5): sin token no se
+ * sincroniza, un código no se usa dos veces y una caja no envía lotes de otra.
+ */
+async function authChecks(
+  cajas: readonly Caja[],
+  usedCode: string,
+): Promise<Check[]> {
+  const [a, b] = cajas;
+  const push = `mutation SyncPush($input: SyncPushInput!) {
+    syncPush(input: $input) { serverTime }
+  }`;
+  const batch = (terminalId: string) => ({
+    input: {
+      terminalId,
+      deviceSentAt: new Date().toISOString(),
+      appVersion: 'offline-poc',
+      protocolVersion: 1,
+      events: [],
+    },
+  });
+  const credentialA = await a.credentials.load();
+  const token = await graphqlRequest<{ accessToken: string }>(
+    { url: GRAPHQL_URL, fetch: fetch as unknown as FetchLike },
+    `mutation DeviceToken($input: DeviceTokenInput!) {
+      deviceToken(input: $input) { accessToken }
+    }`,
+    {
+      input: {
+        deviceId: credentialA?.deviceId,
+        deviceSecret: credentialA?.deviceSecret,
+        appVersion: 'offline-poc',
+      },
+    },
+    'deviceToken',
+  );
+  const noToken = await errorCode(push, batch(a.setup.terminalId), 'syncPush');
+  const forged = await errorCode(push, batch(a.setup.terminalId), 'syncPush', {
+    authorization: 'Bearer eyJhbGciOiJub25lIn0.e30.',
+  });
+  const otherTerminal = await errorCode(
+    push,
+    batch(b.setup.terminalId),
+    'syncPush',
+    { authorization: `Bearer ${token.accessToken}` },
+  );
+  const wrongSecret = await errorCode(
+    `mutation DeviceToken($input: DeviceTokenInput!) {
+      deviceToken(input: $input) { accessToken }
+    }`,
+    {
+      input: {
+        deviceId: a.setup.terminalId,
+        deviceSecret: 'no-es-el-secreto',
+        appVersion: 'offline-poc',
+      },
+    },
+    'deviceToken',
+  );
+  const reused = await errorCode(
+    `mutation PairDevice($input: DevicePairingInput!) {
+      pairDevice(input: $input) { deviceId }
+    }`,
+    {
+      input: { code: usedCode, platform: 'windows', appVersion: 'offline-poc' },
+    },
+    'pairDevice',
+  );
+  // Una caja sin base local canjea un código de --replace de la caja A:
+  // se rechaza sin gastarlo, y la A conserva su credencial (sigue
+  // sincronizando en el resto de la simulación).
+  const replaceCode = (
+    await issuePairingCodeFromEnv(process.env, {
+      tenant: SIM_TENANT_SLUG,
+      terminalId: a.setup.terminalId,
+      operatorEmail: SIM_OPERATOR,
+      replace: true,
+    })
+  ).code;
+  const replaceWithoutData = await errorCode(
+    `mutation PairDevice($input: DevicePairingInput!) {
+      pairDevice(input: $input) { deviceId }
+    }`,
+    {
+      input: {
+        code: replaceCode,
+        platform: 'windows',
+        appVersion: 'offline-poc',
+      },
+    },
+    'pairDevice',
+  );
+  return [
+    {
+      name: 'Un --replace no sirve a una caja sin base local',
+      ok: replaceWithoutData === 'PAIRING_CODE_INVALID',
+      detail: replaceWithoutData,
+    },
+    {
+      name: 'syncPush sin token se rechaza',
+      ok: noToken === 'UNAUTHENTICATED',
+      detail: noToken,
+    },
+    {
+      name: 'syncPush con un token sin firma se rechaza',
+      ok: forged === 'UNAUTHENTICATED',
+      detail: forged,
+    },
+    {
+      name: 'La caja A no puede enviar lotes de la caja B',
+      ok: otherTerminal === 'FORBIDDEN',
+      detail: otherTerminal,
+    },
+    {
+      name: 'Con un secreto errado no hay token',
+      ok: wrongSecret === 'DEVICE_AUTH_FAILED',
+      detail: wrongSecret,
+    },
+    {
+      name: 'El código de emparejamiento no sirve dos veces',
+      ok: reused === 'PAIRING_CODE_INVALID',
+      detail: reused,
+    },
+  ];
+}
+
 async function main(): Promise<void> {
-  if (!process.env['TENANT_DATABASE_URL'])
-    throw new Error('Falta TENANT_DATABASE_URL en .env');
+  for (const name of [
+    'TENANT_DATABASE_URL',
+    'CONTROL_PLANE_DATABASE_URL',
+    'TENANT_SECRETS_KEYS',
+    'DEVICE_TOKEN_KEYS',
+  ]) {
+    if (!process.env[name]) throw new Error(`Falta ${name} en .env`);
+  }
+  // El backend resuelve el tenant desde el token: la base de la simulación se
+  // registra en el plano de control como un tenant más.
+  const { tenantId } = await registerLocalTenant(process.env, {
+    slug: SIM_TENANT_SLUG,
+    databaseUrl: process.env['TENANT_DATABASE_URL'] as string,
+    operatorEmail: SIM_OPERATOR,
+  });
   const runId = new Date().toISOString().replace(/[:.]/g, '-');
   const dir = join(tmpdir(), 'mt-pos-offline-poc', runId);
   mkdirSync(dir, { recursive: true });
@@ -89,6 +262,7 @@ async function main(): Promise<void> {
   );
   const prisma = await tenantPrisma.clientFor(POC_TENANT_ID);
   const cajas: Caja[] = [];
+  const authResults: Check[] = [];
   let exitCode = 1;
 
   try {
@@ -139,12 +313,23 @@ async function main(): Promise<void> {
       cajas.push(caja);
     }
 
-    // 2. Enrolamiento con red: primera medición del reloj.
+    // 2. Enrolamiento con red: emparejamiento (código de un solo uso) y
+    //    primera medición del reloj.
+    let usedCode = '';
     for (const caja of cajas) {
+      const issued = await issuePairingCodeFromEnv(process.env, {
+        tenant: SIM_TENANT_SLUG,
+        terminalId: caja.setup.terminalId,
+        operatorEmail: SIM_OPERATOR,
+        replace: false,
+      });
+      const credential = await caja.pair(issued.code);
+      usedCode = issued.code;
       log(
-        `${caja.setup.name} enrolada (${caja.setup.numbering.prefix}, base cifrada); reloj: ${await caja.worker.checkClock()}`,
+        `${caja.setup.name} emparejada con ${issued.code} (tenant ${credential.tenantId === tenantId ? 'correcto' : 'EQUIVOCADO'}); reloj: ${await caja.worker.checkClock()}`,
       );
     }
+    authResults.push(...(await authChecks(cajas, usedCode)));
 
     // 3. Se cae la red. Las dos cajas venden el mismo producto.
     for (const caja of cajas) caja.transport.mode = 'offline';
@@ -205,7 +390,7 @@ async function main(): Promise<void> {
     );
 
     // 5. Verificación contra Neon.
-    const checks = await verify(prisma, cajas);
+    const checks = [...authResults, ...(await verify(prisma, cajas))];
     console.log('\nResultado:');
     for (const c of checks)
       console.log(`  ${c.ok ? 'OK   ' : 'FALLA'} ${c.name} — ${c.detail}`);

@@ -113,6 +113,7 @@
     "express": "5.3.0",
     "graphql": "16.15.0",
     "ionicons": "8.1.1",
+    "jose": "6.3.1",
     "nestjs-cls": "7.0.2",
     "pg": "8.23.1",
     "reflect-metadata": "0.2.2",

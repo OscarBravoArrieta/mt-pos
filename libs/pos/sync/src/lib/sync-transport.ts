@@ -2,6 +2,14 @@ import type {
   SyncPushRequest,
   SyncPushResponse,
 } from '@mt-pos/shared-contracts';
+import {
+  type FetchLike,
+  type GraphqlEndpoint,
+  graphqlRequest,
+  SyncTransportError,
+} from './graphql-client';
+
+export { SyncTransportError, type FetchLike };
 
 /** Hora del servidor y protocolo mínimo (consulta `syncServerInfo`). */
 export interface SyncServerInfo {
@@ -21,50 +29,13 @@ export interface SyncTransport {
 }
 
 /**
- * - `network`: no se llegó al servidor (sin red). La caja queda offline.
- * - `server`: el servidor respondió con error (HTTP, GraphQL, versión). Hay
- *   red: no se marca contingencia; se registra para soporte.
- * En los dos casos los eventos quedan en SENT y se reenvían.
+ * Quien entrega el token de la caja (`DeviceSession`). `invalidate` descarta
+ * el token guardado cuando el servidor lo rechaza, para pedir otro.
  */
-export class SyncTransportError extends Error {
-  override readonly name = 'SyncTransportError';
-  constructor(
-    readonly kind: 'network' | 'server',
-    message: string,
-  ) {
-    super(message);
-  }
+export interface AccessTokenProvider {
+  accessToken(): Promise<string>;
+  invalidate(): void;
 }
-
-/**
- * Lo mínimo de `fetch` que usa el transporte. Existe en Node, Electron y el
- * WebView, pero el código agnóstico no carga tipos de DOM: se inyecta.
- */
-export type FetchLike = (
-  url: string,
-  init: {
-    method: string;
-    headers: Record<string, string>;
-    body: string;
-    /** AbortSignal del entorno; corta la petición al vencer el tiempo. */
-    signal?: unknown;
-  },
-) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
-
-// AbortController y temporizadores existen en Node, Electron y el WebView,
-// pero el código agnóstico no carga tipos de DOM ni de Node.
-interface HostAbortController {
-  readonly signal: unknown;
-  abort(): void;
-}
-const host = globalThis as unknown as {
-  AbortController?: new () => HostAbortController;
-  setTimeout(callback: () => void, ms: number): unknown;
-  clearTimeout(id: unknown): void;
-};
-
-/** Tiempo máximo por petición, por defecto: una conexión medio abierta no cuelga el worker. */
-const DEFAULT_TIMEOUT_MS = 30_000;
 
 const SYNC_PUSH_MUTATION = `mutation SyncPush($input: SyncPushInput!) {
   syncPush(input: $input) {
@@ -78,79 +49,58 @@ const SERVER_INFO_QUERY = `query SyncServerInfo {
   syncServerInfo { serverTime serverProtocolMin }
 }`;
 
-/** Transporte GraphQL contra `syncPush` y `syncServerInfo` del backend. */
-export function createGraphqlSyncTransport(options: {
-  readonly url: string;
-  readonly fetch: FetchLike;
-  readonly headers?: Record<string, string>;
-  /**
-   * Tiempo máximo de cada petición (30 s por defecto). Al vencer se aborta y
-   * cuenta como falla de red: los eventos quedan en SENT y se reenvían, y el
-   * worker no queda bloqueado esperando una respuesta que no llegará.
-   */
-  readonly timeoutMs?: number;
-}): SyncTransport {
-  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+/**
+ * Transporte GraphQL contra `syncPush` y `syncServerInfo` del backend.
+ * `syncPush` lleva el token de la caja; si el servidor lo rechaza (venció
+ * antes de lo previsto, llaves rotadas), pide otro y reintenta una vez.
+ * `syncServerInfo` es pública: el reloj se mide aunque la caja no tenga token.
+ */
+export function createGraphqlSyncTransport(
+  options: GraphqlEndpoint & {
+    readonly auth?: AccessTokenProvider;
+    readonly headers?: Record<string, string>;
+  },
+): SyncTransport {
+  const { auth, headers = {} } = options;
 
-  async function request<T>(
+  async function authorized<T>(
     query: string,
     variables: Record<string, unknown>,
     field: string,
   ): Promise<T> {
-    const controller = host.AbortController
-      ? new host.AbortController()
-      : undefined;
-    let timer: unknown;
-    const timeout = new Promise<never>((_, reject) => {
-      timer = host.setTimeout(() => {
-        controller?.abort();
-        reject(
-          new SyncTransportError(
-            'network',
-            `El servidor de sync no respondió en ${timeoutMs} ms`,
-          ),
-        );
-      }, timeoutMs);
-    });
-    let response: Awaited<ReturnType<FetchLike>>;
-    try {
-      const pending = options.fetch(options.url, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', ...options.headers },
-        body: JSON.stringify({ query, variables }),
-        signal: controller?.signal,
-      });
-      pending.catch(() => undefined);
-      response = await Promise.race([pending, timeout]);
-    } catch (error) {
-      host.clearTimeout(timer);
-      if (error instanceof SyncTransportError) throw error;
-      throw new SyncTransportError(
-        'network',
-        'Sin conexión con el servidor de sync',
-      );
+    if (!auth)
+      return graphqlRequest<T>(options, query, variables, field, headers);
+    for (let attempt = 1; ; attempt++) {
+      const token = await auth.accessToken();
+      try {
+        return await graphqlRequest<T>(options, query, variables, field, {
+          ...headers,
+          authorization: `Bearer ${token}`,
+        });
+      } catch (error) {
+        if (
+          attempt === 1 &&
+          error instanceof SyncTransportError &&
+          error.code === 'UNAUTHENTICATED'
+        ) {
+          auth.invalidate();
+          continue;
+        }
+        throw error;
+      }
     }
-    host.clearTimeout(timer);
-    if (!response.ok) {
-      throw new SyncTransportError(
-        'server',
-        `El servidor de sync respondió ${response.status}`,
-      );
-    }
-    const body = (await response.json()) as {
-      data?: Record<string, T | undefined>;
-    };
-    const data = body.data?.[field];
-    if (!data) {
-      throw new SyncTransportError('server', `Respuesta de ${field} sin datos`);
-    }
-    return data;
   }
 
   return {
     push: (input) =>
-      request<SyncPushResponse>(SYNC_PUSH_MUTATION, { input }, 'syncPush'),
+      authorized<SyncPushResponse>(SYNC_PUSH_MUTATION, { input }, 'syncPush'),
     serverInfo: () =>
-      request<SyncServerInfo>(SERVER_INFO_QUERY, {}, 'syncServerInfo'),
+      graphqlRequest<SyncServerInfo>(
+        options,
+        SERVER_INFO_QUERY,
+        {},
+        'syncServerInfo',
+        headers,
+      ),
   };
 }

@@ -1,0 +1,257 @@
+/**
+ * Dispositivos y códigos de emparejamiento en el plano de control. Es un
+ * puerto estrecho para probar `DeviceAuthService` sin base de datos; la
+ * implementación real usa el cliente Prisma del plano de control.
+ */
+import type {
+  PrismaClient as ControlPlanePrismaClient,
+  TenantStatus,
+} from '../../generated/control-plane/client';
+
+export interface TenantRecord {
+  readonly id: string;
+  readonly slug: string;
+  readonly status: TenantStatus;
+}
+
+export interface DeviceRecord {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly credentialHash: string;
+  readonly revokedAt: Date | null;
+  readonly tenantStatus: TenantStatus;
+}
+
+export interface NewPairingCode {
+  readonly tenantId: string;
+  readonly terminalId: string;
+  readonly terminalName: string;
+  readonly codeHash: string;
+  readonly replace: boolean;
+  readonly createdBy: string;
+  readonly expiresAt: Date;
+}
+
+export interface PairingRedemption {
+  readonly codeHash: string;
+  readonly credentialHash: string;
+  readonly platform: string;
+  readonly appVersion: string;
+  /** Terminal que la caja ya tiene configurada, si la tiene. */
+  readonly expectedTerminalId?: string;
+  readonly now: Date;
+}
+
+/**
+ * - `PAIRED`: registro creado o, con `replace`, credencial reemplazada.
+ * - `INVALID_CODE`: no existe, venció o ya se usó.
+ * - `TENANT_NOT_ACTIVE`: el tenant dejó de estar ACTIVE desde que se emitió.
+ * - `ALREADY_PAIRED`: la terminal ya tiene una caja activa y el código no
+ *   pedía reemplazarla (la emparejaron con otro código entretanto).
+ * - `TERMINAL_MISMATCH`: el código es de otra terminal que la que la caja ya
+ *   tiene configurada.
+ * - `REPLACE_WITHOUT_LOCAL_DATA`: código de `--replace` canjeado por una caja
+ *   que no presenta terminal, es decir, sin base local enrolada.
+ *
+ * Salvo `PAIRED`, nada cambia: el código sigue sin usar hasta que venza.
+ */
+export type RedemptionResult =
+  | {
+      readonly outcome: 'PAIRED';
+      readonly deviceId: string;
+      readonly tenantId: string;
+    }
+  | {
+      readonly outcome:
+        | 'INVALID_CODE'
+        | 'TENANT_NOT_ACTIVE'
+        | 'ALREADY_PAIRED'
+        | 'TERMINAL_MISMATCH'
+        | 'REPLACE_WITHOUT_LOCAL_DATA';
+    };
+
+export abstract class DeviceRegistry {
+  /** Por id (UUID) o por slug. */
+  abstract findTenant(idOrSlug: string): Promise<TenantRecord | null>;
+  /**
+   * Id del `PlatformUser` si puede emparejar cajas del tenant: soporte
+   * interno (`isStaff`) o dueño activo del comercio.
+   */
+  abstract findOperator(
+    email: string,
+    tenantId: string,
+  ): Promise<string | null>;
+  abstract findDevice(deviceId: string): Promise<DeviceRecord | null>;
+  abstract createPairingCode(code: NewPairingCode): Promise<void>;
+  /** Canjea el código y registra el dispositivo, todo o nada. */
+  abstract redeemPairingCode(
+    redemption: PairingRedemption,
+  ): Promise<RedemptionResult>;
+  /** Bitácora técnica: última vez que pidió token y su versión. */
+  abstract recordSeen(
+    deviceId: string,
+    now: Date,
+    appVersion: string,
+  ): Promise<void>;
+}
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isUuid(value: unknown): value is string {
+  return typeof value === 'string' && UUID_PATTERN.test(value);
+}
+
+/** Rollback de la transacción de canje con un resultado distinto de PAIRED. */
+class RedemptionAborted extends Error {
+  constructor(readonly result: RedemptionResult) {
+    super(result.outcome);
+  }
+}
+
+export class PrismaDeviceRegistry extends DeviceRegistry {
+  constructor(private readonly controlPlane: ControlPlanePrismaClient) {
+    super();
+  }
+
+  findTenant(idOrSlug: string): Promise<TenantRecord | null> {
+    return this.controlPlane.tenant.findUnique({
+      where: isUuid(idOrSlug) ? { id: idOrSlug } : { slug: idOrSlug },
+      select: { id: true, slug: true, status: true },
+    });
+  }
+
+  async findOperator(email: string, tenantId: string): Promise<string | null> {
+    const user = await this.controlPlane.platformUser.findUnique({
+      where: { email: email.trim().toLowerCase() },
+      select: {
+        id: true,
+        isStaff: true,
+        memberships: {
+          where: { tenantId, active: true, isOwner: true },
+          select: { id: true },
+        },
+      },
+    });
+    if (!user) return null;
+    return user.isStaff || user.memberships.length > 0 ? user.id : null;
+  }
+
+  async findDevice(deviceId: string): Promise<DeviceRecord | null> {
+    if (!isUuid(deviceId)) return null;
+    const row = await this.controlPlane.deviceRegistration.findUnique({
+      where: { id: deviceId },
+      select: {
+        id: true,
+        tenantId: true,
+        credentialHash: true,
+        revokedAt: true,
+        tenant: { select: { status: true } },
+      },
+    });
+    return row
+      ? {
+          id: row.id,
+          tenantId: row.tenantId,
+          credentialHash: row.credentialHash,
+          revokedAt: row.revokedAt,
+          tenantStatus: row.tenant.status,
+        }
+      : null;
+  }
+
+  async createPairingCode(code: NewPairingCode): Promise<void> {
+    await this.controlPlane.devicePairingCode.create({ data: code });
+  }
+
+  async redeemPairingCode(r: PairingRedemption): Promise<RedemptionResult> {
+    try {
+      return await this.controlPlane.$transaction(async (tx) => {
+        // Reclamo atómico: dos canjes simultáneos del mismo código, uno gana.
+        const claimed = await tx.devicePairingCode.updateMany({
+          where: {
+            codeHash: r.codeHash,
+            usedAt: null,
+            expiresAt: { gt: r.now },
+          },
+          data: { usedAt: r.now },
+        });
+        if (claimed.count !== 1) {
+          throw new RedemptionAborted({ outcome: 'INVALID_CODE' });
+        }
+        const code = await tx.devicePairingCode.findUniqueOrThrow({
+          where: { codeHash: r.codeHash },
+          include: { tenant: { select: { status: true } } },
+        });
+        if (code.tenant.status !== 'ACTIVE') {
+          throw new RedemptionAborted({ outcome: 'TENANT_NOT_ACTIVE' });
+        }
+        if (
+          r.expectedTerminalId !== undefined &&
+          r.expectedTerminalId !== code.terminalId
+        ) {
+          throw new RedemptionAborted({ outcome: 'TERMINAL_MISMATCH' });
+        }
+        if (code.replace && r.expectedTerminalId === undefined) {
+          // Reinstalación sin base local: reiniciaría local_seq y los
+          // consecutivos. Esa caja se enrola como terminal nueva (§2).
+          throw new RedemptionAborted({
+            outcome: 'REPLACE_WITHOUT_LOCAL_DATA',
+          });
+        }
+        const existing = await tx.deviceRegistration.findUnique({
+          where: { id: code.terminalId },
+          select: { tenantId: true, revokedAt: true },
+        });
+        if (existing) {
+          const active = existing.revokedAt === null;
+          if (
+            existing.tenantId !== code.tenantId ||
+            (active && !code.replace)
+          ) {
+            throw new RedemptionAborted({ outcome: 'ALREADY_PAIRED' });
+          }
+        }
+        const registration = {
+          name: code.terminalName,
+          platform: r.platform,
+          credentialHash: r.credentialHash,
+          appVersion: r.appVersion,
+          registeredBy: code.createdBy,
+          registeredAt: r.now,
+          lastSeenAt: null,
+          revokedAt: null,
+        };
+        await tx.deviceRegistration.upsert({
+          where: { id: code.terminalId },
+          create: {
+            id: code.terminalId,
+            tenantId: code.tenantId,
+            ...registration,
+          },
+          update: registration,
+        });
+        return {
+          outcome: 'PAIRED' as const,
+          deviceId: code.terminalId,
+          tenantId: code.tenantId,
+        };
+      });
+    } catch (error) {
+      // El rollback deja el código sin usar; el resultado viaja en el error.
+      if (error instanceof RedemptionAborted) return error.result;
+      throw error;
+    }
+  }
+
+  async recordSeen(
+    deviceId: string,
+    now: Date,
+    appVersion: string,
+  ): Promise<void> {
+    await this.controlPlane.deviceRegistration.update({
+      where: { id: deviceId },
+      data: { lastSeenAt: now, appVersion },
+    });
+  }
+}

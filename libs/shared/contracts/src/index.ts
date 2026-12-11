@@ -14,6 +14,15 @@ export {
   type SyncPushResponse,
 } from './lib/sync-push';
 export {
+  DEVICE_PLATFORMS,
+  type DeviceAuthErrorCode,
+  type DevicePairingRequest,
+  type DevicePairingResponse,
+  type DevicePlatform,
+  type DeviceTokenRequest,
+  type DeviceTokenResponse,
+} from './lib/device-auth';
+export {
   SALE_COMPLETED,
   type SaleCompletedEvent,
   type SaleCompletedFiscalDocument,

@@ -46,7 +46,7 @@ export class DatabaseKeyUnreadableError extends Error {
 }
 
 /** Escritura atómica: temporal + fsync + rename. Un corte de luz no la trunca. */
-function writeFileAtomic(file: string, data: Buffer): void {
+export function writeFileAtomic(file: string, data: Buffer): void {
   const tmp = `${file}.tmp`;
   const fd = openSync(tmp, 'w', 0o600);
   try {

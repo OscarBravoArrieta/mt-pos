@@ -268,6 +268,42 @@ describe('SyncWorker', () => {
     });
   });
 
+  it('si el servidor rechaza la identidad de la caja, los eventos quedan en el outbox y la caja sigue online', async () => {
+    const { db, raw } = openTestDatabase();
+    await writeEvents(db, 3);
+    for (const code of ['NOT_PAIRED', 'DEVICE_AUTH_FAILED', 'FORBIDDEN']) {
+      const rejected: SyncTransport = {
+        serverInfo: async () => ({
+          serverTime: new Date(clock).toISOString(),
+          serverProtocolMin: 1,
+        }),
+        push: async () => {
+          throw new SyncTransportError('auth', 'Identidad rechazada', code);
+        },
+      };
+      const worker = new SyncWorker(db, rejected, ctx);
+      await worker.checkClock();
+      expect(await worker.pushOnce()).toMatchObject({
+        sent: 3,
+        applied: 0,
+        rejected: 0,
+        networkError: false,
+        serverError: true,
+      });
+      // Nada se pierde ni se da por confirmado: se reenvía al emparejar.
+      expect(
+        raw
+          .prepare(
+            'SELECT status, attempts, acked_at FROM outbox ORDER BY local_seq',
+          )
+          .all(),
+      ).toEqual(Array(3).fill({ status: 'SENT', attempts: 0, acked_at: null }));
+      expect(raw.prepare('SELECT online FROM sync_state').get()).toEqual({
+        online: 1,
+      });
+    }
+  });
+
   it('una fila corrupta del outbox se aparta y no traba a las demás', async () => {
     const { db, raw } = openTestDatabase();
     await writeEvents(db, 2);

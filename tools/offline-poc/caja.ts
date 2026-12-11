@@ -3,8 +3,12 @@
 // (pos-feature-sale) y el worker de sync real (pos-sync) con red simulada.
 import { completeSale } from '@mt-pos/pos-feature-sale';
 import {
+  DeviceSession,
   SyncWorker,
   createGraphqlSyncTransport,
+  pairDevice,
+  type DeviceCredential,
+  type DeviceCredentialStore,
   type FetchLike,
 } from '@mt-pos/pos-sync';
 import {
@@ -40,10 +44,28 @@ export interface CajaSetup {
   readonly cashierId: string;
 }
 
+/**
+ * Credencial en memoria: la simulación corre en Node, sin safeStorage. La de
+ * Electron se prueba en electron-smoke.ts.
+ */
+class MemoryCredentialStore implements DeviceCredentialStore {
+  private value: DeviceCredential | null = null;
+  async load() {
+    return this.value;
+  }
+  async save(credential: DeviceCredential) {
+    this.value = credential;
+  }
+  async clear() {
+    this.value = null;
+  }
+}
+
 export class Caja {
   local: DesktopLocalDatabase;
   worker: SyncWorker;
   readonly transport: FlakyTransport;
+  readonly credentials = new MemoryCredentialStore();
   restarts = 0;
 
   constructor(
@@ -51,15 +73,26 @@ export class Caja {
     random: () => number,
   ) {
     this.local = this.open();
+    // syncPush lleva el token, que la sesión pide con el secreto de la caja.
+    const session = new DeviceSession({
+      endpoint: this.endpoint(),
+      store: this.credentials,
+      appVersion: 'offline-poc',
+      now: () => new Date(),
+    });
     this.transport = new FlakyTransport(
-      createGraphqlSyncTransport({
-        url: setup.graphqlUrl,
-        fetch: fetch as unknown as FetchLike,
-        timeoutMs: 120_000,
-      }),
+      createGraphqlSyncTransport({ ...this.endpoint(), auth: session }),
       random,
     );
     this.worker = this.newWorker();
+  }
+
+  private endpoint() {
+    return {
+      url: this.setup.graphqlUrl,
+      fetch: fetch as unknown as FetchLike,
+      timeoutMs: 120_000,
+    };
   }
 
   private open(): DesktopLocalDatabase {
@@ -91,6 +124,20 @@ export class Caja {
     this.local = this.open();
     this.worker = this.newWorker();
     this.restarts++;
+  }
+
+  /** Emparejamiento con el código de `pair-device` (requiere red). */
+  async pair(code: string): Promise<DeviceCredential> {
+    return pairDevice({
+      endpoint: this.endpoint(),
+      store: this.credentials,
+      code,
+      platform: 'windows',
+      appVersion: 'offline-poc',
+      // Lee la terminal de terminal_config: ya enrolada, el servidor
+      // rechaza un código de otra terminal.
+      db: this.local.db,
+    });
   }
 
   /** Enrolamiento: configuración, catálogo, medio de pago y rango DIAN. */

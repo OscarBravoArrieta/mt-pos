@@ -1,5 +1,8 @@
+import { ForbiddenException } from '@nestjs/common';
 import { Args, Mutation, Query, Resolver } from '@nestjs/graphql';
+import { DEVICE_ID_KEY, Public } from '@mt-pos/backend-tenancy';
 import type { SyncPushResponse } from '@mt-pos/shared-contracts';
+import { ClsService } from 'nestjs-cls';
 import {
   SyncPushInput,
   SyncPushResultObject,
@@ -9,9 +12,16 @@ import { SERVER_PROTOCOL_MIN, SyncPushService } from './sync-push.service';
 
 @Resolver()
 export class SyncResolver {
-  constructor(private readonly sync: SyncPushService) {}
+  constructor(
+    private readonly sync: SyncPushService,
+    private readonly cls: ClsService,
+  ) {}
 
-  /** Hora del servidor y protocolo mínimo: la caja compara su reloj antes de vender. */
+  /**
+   * Hora del servidor y protocolo mínimo: la caja compara su reloj antes de
+   * vender. Pública: no toca datos de ningún tenant.
+   */
+  @Public()
   @Query(() => SyncServerInfo)
   syncServerInfo(): SyncServerInfo {
     return {
@@ -20,11 +30,19 @@ export class SyncResolver {
     };
   }
 
-  /** Recibe un lote del outbox de una caja (docs/arquitectura.md §2). */
+  /**
+   * Recibe un lote del outbox de una caja (docs/arquitectura.md §2). Exige el
+   * token de la caja, y la caja solo envía lo de su propia terminal.
+   */
   @Mutation(() => SyncPushResultObject)
   syncPush(
     @Args('input', { type: () => SyncPushInput }) input: SyncPushInput,
   ): Promise<SyncPushResponse> {
+    if (input.terminalId !== this.cls.get<string>(DEVICE_ID_KEY)) {
+      throw new ForbiddenException(
+        'El lote es de otra terminal que la del token',
+      );
+    }
     return this.sync.push(input);
   }
 }

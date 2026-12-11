@@ -2,6 +2,7 @@ import { ApolloDriver, type ApolloDriverConfig } from '@nestjs/apollo';
 import { Module } from '@nestjs/common';
 import { GraphQLModule } from '@nestjs/graphql';
 import { ThrottlerModule } from '@nestjs/throttler';
+import { AuthzModule } from '@mt-pos/backend-authz';
 import { AuthModule } from '@mt-pos/backend-feature-auth';
 import { SyncModule } from '@mt-pos/backend-feature-sync';
 import { TenancyModule } from '@mt-pos/backend-tenancy';
@@ -12,6 +13,8 @@ import { AppService } from './app.service';
   imports: [
     // Tenant en el contexto de cada petición (reglas 7 y 8).
     TenancyModule,
+    // Permisos por rol (CASL) de las personas: `@CheckAbility`.
+    AuthzModule,
     // GraphQL code-first en /api/graphql; el esquema se genera en memoria.
     GraphQLModule.forRoot<ApolloDriverConfig>({
       driver: ApolloDriver,

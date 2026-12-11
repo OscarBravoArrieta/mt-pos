@@ -1,0 +1,402 @@
+import type { SyncPushRequest } from '@mt-pos/shared-contracts';
+import {
+  type DeviceCredential,
+  type DeviceCredentialStore,
+  DeviceSession,
+  pairDevice,
+} from './device-session';
+import { type FetchLike, SyncTransportError } from './graphql-client';
+import { createGraphqlSyncTransport } from './sync-transport';
+import { openTestDatabase } from '../testing/test-database';
+
+const DEVICE = '0193a5c2-8c2f-7d4b-8e3a-5f6b7c8d9e0f';
+const TENANT = '0193a5c2-7b1e-7c3a-9d2f-4e5a6b7c8d9e';
+const CREDENTIAL: DeviceCredential = {
+  deviceId: DEVICE,
+  tenantId: TENANT,
+  deviceSecret: 'secreto',
+};
+
+class MemoryStore implements DeviceCredentialStore {
+  constructor(public value: DeviceCredential | null = null) {}
+  async load() {
+    return this.value;
+  }
+  async save(credential: DeviceCredential) {
+    this.value = credential;
+  }
+  async clear() {
+    this.value = null;
+  }
+}
+
+interface Call {
+  readonly operation: string;
+  readonly variables: Record<string, unknown>;
+  readonly authorization?: string;
+}
+
+type Reply = { status?: number; body: unknown } | Error;
+
+/** Servidor simulado: responde según la operación y registra las llamadas. */
+function fakeServer(handlers: Record<string, (call: Call) => Reply>) {
+  const calls: Call[] = [];
+  const fetch: FetchLike = async (_url, init) => {
+    const { query, variables } = JSON.parse(init.body) as {
+      query: string;
+      variables: Record<string, unknown>;
+    };
+    const operation = /(?:mutation|query)\s+(\w+)/.exec(query)?.[1] ?? '';
+    const call = {
+      operation,
+      variables,
+      authorization: init.headers['authorization'],
+    };
+    calls.push(call);
+    const reply = handlers[operation]?.(call) ?? { status: 500, body: {} };
+    if (reply instanceof Error) throw reply;
+    const status = reply.status ?? 200;
+    return {
+      ok: status < 400,
+      status,
+      json: async () => reply.body,
+    };
+  };
+  return {
+    fetch,
+    calls,
+    count: (op: string) => calls.filter((c) => c.operation === op).length,
+  };
+}
+
+const gqlError = (code: string): Reply => ({
+  body: { data: null, errors: [{ message: 'x', extensions: { code } }] },
+});
+
+function tokenReply(token: string, expiresAt: string): Reply {
+  return { body: { data: { deviceToken: { accessToken: token, expiresAt } } } };
+}
+
+/** Base local vacía (caja nueva o que perdió su base). */
+const emptyDb = () => openTestDatabase().db;
+
+/** Base local enrolada como la terminal `terminalId`. */
+function enrolledDb(terminalId: string) {
+  const { db, raw } = openTestDatabase();
+  raw
+    .prepare(
+      'INSERT INTO terminal_config (id, terminal_id, branch_id, warehouse_id) VALUES (1, ?, ?, ?)',
+    )
+    .run(terminalId, 'sucursal', 'bodega');
+  return db;
+}
+
+describe('pairDevice', () => {
+  it('canjea el código y guarda la credencial', async () => {
+    const server = fakeServer({
+      PairDevice: () => ({
+        body: {
+          data: {
+            pairDevice: {
+              deviceId: DEVICE,
+              tenantId: TENANT,
+              deviceSecret: 'secreto',
+            },
+          },
+        },
+      }),
+    });
+    const store = new MemoryStore();
+    const credential = await pairDevice({
+      endpoint: { url: 'u', fetch: server.fetch },
+      store,
+      db: emptyDb(),
+      code: 'K7QM-3XPD',
+      platform: 'windows',
+      appVersion: '0.1.0',
+    });
+    expect(credential).toEqual(CREDENTIAL);
+    expect(store.value).toEqual(CREDENTIAL);
+    expect(server.calls[0].variables).toEqual({
+      input: { code: 'K7QM-3XPD', platform: 'windows', appVersion: '0.1.0' },
+    });
+    expect(server.calls[0].authorization).toBeUndefined();
+  });
+
+  it('manda la terminal de la base local y no guarda una credencial de otra terminal', async () => {
+    const reply = (deviceId: string): Reply => ({
+      body: {
+        data: {
+          pairDevice: { deviceId, tenantId: TENANT, deviceSecret: 's' },
+        },
+      },
+    });
+    const ok = fakeServer({ PairDevice: () => reply(DEVICE) });
+    const store = new MemoryStore();
+    await pairDevice({
+      endpoint: { url: 'u', fetch: ok.fetch },
+      store,
+      db: enrolledDb(DEVICE),
+      code: 'K7QM-3XPD',
+      platform: 'windows',
+      appVersion: '0.1.0',
+    });
+    expect(ok.calls[0].variables).toMatchObject({
+      input: { terminalId: DEVICE },
+    });
+    expect(store.value?.deviceId).toBe(DEVICE);
+
+    // Un servidor que ignorara la terminal y devolviera otra: no se guarda.
+    const other = fakeServer({
+      PairDevice: () => reply('0193a5c2-0000-7000-8000-000000000000'),
+    });
+    const empty = new MemoryStore();
+    await expect(
+      pairDevice({
+        endpoint: { url: 'u', fetch: other.fetch },
+        store: empty,
+        db: enrolledDb(DEVICE),
+        code: 'K7QM-3XPD',
+        platform: 'windows',
+        appVersion: '0.1.0',
+      }),
+    ).rejects.toMatchObject({ kind: 'auth', code: 'PAIRING_CODE_INVALID' });
+    expect(empty.value).toBeNull();
+  });
+
+  it('un código inválido no guarda nada', async () => {
+    const server = fakeServer({
+      PairDevice: () => gqlError('PAIRING_CODE_INVALID'),
+    });
+    const store = new MemoryStore();
+    await expect(
+      pairDevice({
+        endpoint: { url: 'u', fetch: server.fetch },
+        store,
+        db: emptyDb(),
+        code: 'ZZZZ-ZZZZ',
+        platform: 'windows',
+        appVersion: '0.1.0',
+      }),
+    ).rejects.toMatchObject({ kind: 'auth', code: 'PAIRING_CODE_INVALID' });
+    expect(store.value).toBeNull();
+  });
+});
+
+describe('DeviceSession', () => {
+  let now = new Date('2026-12-09T15:00:00Z');
+  const clock = () => now;
+  const advance = (ms: number) => {
+    now = new Date(now.getTime() + ms);
+  };
+  beforeEach(() => {
+    now = new Date('2026-12-09T15:00:00Z');
+  });
+
+  function session(
+    server: ReturnType<typeof fakeServer>,
+    store = new MemoryStore(CREDENTIAL),
+  ) {
+    return {
+      store,
+      session: new DeviceSession({
+        endpoint: { url: 'u', fetch: server.fetch },
+        store,
+        appVersion: '0.1.0',
+        now: clock,
+      }),
+    };
+  }
+
+  it('pide el token con el secreto y lo reutiliza mientras esté vigente', async () => {
+    let n = 0;
+    const server = fakeServer({
+      DeviceToken: () => tokenReply(`t${++n}`, '2026-12-09T15:15:00Z'),
+    });
+    const { session: s } = session(server);
+    await expect(s.accessToken()).resolves.toBe('t1');
+    expect(server.calls[0].variables).toEqual({
+      input: { deviceId: DEVICE, deviceSecret: 'secreto', appVersion: '0.1.0' },
+    });
+    advance(13 * 60_000);
+    await expect(s.accessToken()).resolves.toBe('t1');
+    // A menos de un minuto del vencimiento, pide otro.
+    advance(60_000 + 1);
+    await expect(s.accessToken()).resolves.toBe('t2');
+    expect(server.count('DeviceToken')).toBe(2);
+  });
+
+  it('pedidos simultáneos comparten una sola petición', async () => {
+    const server = fakeServer({
+      DeviceToken: () => tokenReply('t1', '2026-12-09T15:15:00Z'),
+    });
+    const { session: s } = session(server);
+    const tokens = await Promise.all([
+      s.accessToken(),
+      s.accessToken(),
+      s.accessToken(),
+    ]);
+    expect(tokens).toEqual(['t1', 't1', 't1']);
+    expect(server.count('DeviceToken')).toBe(1);
+  });
+
+  it('sin credencial: error de autenticación NOT_PAIRED, sin ir a la red', async () => {
+    const server = fakeServer({});
+    const { session: s } = session(server, new MemoryStore(null));
+    await expect(s.accessToken()).rejects.toMatchObject({
+      kind: 'auth',
+      code: 'NOT_PAIRED',
+    });
+    expect(server.calls).toHaveLength(0);
+  });
+
+  it('secreto rechazado: borra la credencial (hay que emparejar de nuevo)', async () => {
+    const server = fakeServer({
+      DeviceToken: () => gqlError('DEVICE_AUTH_FAILED'),
+    });
+    const { session: s, store } = session(server);
+    await expect(s.accessToken()).rejects.toMatchObject({
+      kind: 'auth',
+      code: 'DEVICE_AUTH_FAILED',
+    });
+    expect(store.value).toBeNull();
+  });
+
+  it('si la caja se emparejó de nuevo mientras se rechazaba el secreto viejo, conserva la nueva', async () => {
+    const store = new MemoryStore(CREDENTIAL);
+    const fresh = { ...CREDENTIAL, deviceSecret: 'nuevo' };
+    const server = fakeServer({
+      DeviceToken: () => {
+        // El emparejamiento nuevo llega antes que el rechazo del viejo.
+        store.value = fresh;
+        return gqlError('DEVICE_AUTH_FAILED');
+      },
+    });
+    const { session: s } = session(server, store);
+    await expect(s.accessToken()).rejects.toMatchObject({
+      code: 'DEVICE_AUTH_FAILED',
+    });
+    expect(store.value).toEqual(fresh);
+  });
+
+  it('sin red: falla de red y la credencial se conserva', async () => {
+    const server = fakeServer({ DeviceToken: () => new Error('ECONNREFUSED') });
+    const { session: s, store } = session(server);
+    await expect(s.accessToken()).rejects.toMatchObject({ kind: 'network' });
+    expect(store.value).toEqual(CREDENTIAL);
+  });
+});
+
+describe('createGraphqlSyncTransport con token', () => {
+  const request: SyncPushRequest = {
+    terminalId: DEVICE,
+    deviceSentAt: '2026-12-09T15:00:00Z',
+    appVersion: '0.1.0',
+    protocolVersion: 1,
+    events: [],
+  };
+  const pushOk: Reply = {
+    body: {
+      data: {
+        syncPush: { serverTime: 'x', serverProtocolMin: 1, results: [] },
+      },
+    },
+  };
+
+  function auth(tokens: string[]) {
+    const issued = [...tokens];
+    let current: string | null = null;
+    return {
+      invalidations: 0,
+      async accessToken() {
+        current ??= issued.shift() ?? 'agotado';
+        return current;
+      },
+      invalidate() {
+        this.invalidations++;
+        current = null;
+      },
+    };
+  }
+
+  it('envía syncPush con Authorization: Bearer', async () => {
+    const server = fakeServer({ SyncPush: () => pushOk });
+    const provider = auth(['t1']);
+    const transport = createGraphqlSyncTransport({
+      url: 'u',
+      fetch: server.fetch,
+      auth: provider,
+    });
+    await transport.push(request);
+    expect(server.calls[0].authorization).toBe('Bearer t1');
+  });
+
+  it('si el servidor rechaza el token, pide otro y reintenta una sola vez', async () => {
+    const server = fakeServer({
+      SyncPush: (call) =>
+        call.authorization === 'Bearer t2'
+          ? pushOk
+          : gqlError('UNAUTHENTICATED'),
+    });
+    const provider = auth(['t1', 't2']);
+    const transport = createGraphqlSyncTransport({
+      url: 'u',
+      fetch: server.fetch,
+      auth: provider,
+    });
+    await expect(transport.push(request)).resolves.toMatchObject({
+      serverProtocolMin: 1,
+    });
+    expect(provider.invalidations).toBe(1);
+
+    // Si el segundo también se rechaza, no insiste: error de autenticación.
+    const always = fakeServer({ SyncPush: () => gqlError('UNAUTHENTICATED') });
+    const p2 = auth(['a', 'b', 'c']);
+    await expect(
+      createGraphqlSyncTransport({
+        url: 'u',
+        fetch: always.fetch,
+        auth: p2,
+      }).push(request),
+    ).rejects.toMatchObject({ kind: 'auth', code: 'UNAUTHENTICATED' });
+    expect(always.count('SyncPush')).toBe(2);
+  });
+
+  it('un lote de otra terminal (FORBIDDEN) es error de autenticación, sin reintento', async () => {
+    const server = fakeServer({ SyncPush: () => gqlError('FORBIDDEN') });
+    const transport = createGraphqlSyncTransport({
+      url: 'u',
+      fetch: server.fetch,
+      auth: auth(['t1']),
+    });
+    const error = await transport.push(request).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SyncTransportError);
+    expect(error).toMatchObject({ kind: 'auth', code: 'FORBIDDEN' });
+    expect(server.count('SyncPush')).toBe(1);
+  });
+
+  it('syncServerInfo no lleva token: el reloj se mide aunque no esté emparejada', async () => {
+    const server = fakeServer({
+      SyncServerInfo: () => ({
+        body: {
+          data: { syncServerInfo: { serverTime: 'x', serverProtocolMin: 1 } },
+        },
+      }),
+    });
+    const provider = {
+      accessToken: async () => {
+        throw new Error('no debería pedir token');
+      },
+      invalidate: () => undefined,
+    };
+    const transport = createGraphqlSyncTransport({
+      url: 'u',
+      fetch: server.fetch,
+      auth: provider,
+    });
+    await expect(transport.serverInfo()).resolves.toMatchObject({
+      serverProtocolMin: 1,
+    });
+    expect(server.calls[0].authorization).toBeUndefined();
+  });
+});

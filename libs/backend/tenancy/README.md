@@ -5,7 +5,8 @@ Tenancy del backend: la única librería que sabe cómo se llega a la base de ca
 - `TenantPrismaService`: `PrismaClient` del tenant de la petición, en un caché LRU con tope.
 - `ControlPlaneTenantResolver`: busca la base del tenant en el plano de control y descifra su cadena (`ConnectionCipher`, AES-256-GCM).
 - `TenantProvisioningJob`: alta de un tenant (proyecto de Neon, cadenas cifradas, migración inicial).
-- `EnvSingleTenantResolver`: un solo tenant desde `TENANT_DATABASE_URL`. Es el de la prueba offline y lo usa el backend hasta que el tenant llegue del JWT.
+- `DeviceAuthGuard` (global) y `DeviceAuthService`: autenticación de la caja. Validan el JWT y ponen `tenantId` y `deviceId` en nestjs-cls; también emparejan la caja y emiten el token. Lo que no exige token se marca con `@Public()`.
+- `EnvSingleTenantResolver`: un solo tenant desde `TENANT_DATABASE_URL`, para pruebas que van directo a una base. El backend en ejecución ya no lo usa.
 
 ## Dos esquemas
 
@@ -42,6 +43,21 @@ npx nx run app-backend:provision-tenant -- --slug tienda-sol --legal-name "Tiend
 - **Si se cae a mitad de camino**, el tenant queda en `PROVISIONING`: el mismo comando, con los mismos datos, sigue desde donde quedó y reutiliza el proyecto si ya existía.
 - **Variables:** las del job por oleadas más `NEON_API_KEY` y `NEON_REGION_ID`; opcionales `NEON_PROJECTS_LIMIT` (100), `NEON_MIN_CU` y `NEON_MAX_CU` (0,25).
 - **Salida:** 0 si quedó `ACTIVE` o ya existía; 1 si falló; 2 si los datos o la configuración son inválidos.
+
+## Emparejar una caja
+
+```sh
+npx nx run app-backend:pair-device -- --tenant tienda-sol --terminal <Terminal.id> \
+  --operator soporte@marjo.co [--replace]
+```
+
+- **Qué hace:** emite un código de un solo uso (`XXXX-XXXX`), válido 10 minutos. La caja lo canjea con `pairDevice` y recibe su `deviceId` y su secreto.
+- **Quién puede:** un `PlatformUser` de soporte (`isStaff`) o el dueño activo del comercio. Es para una terminal activa de un tenant `ACTIVE`.
+- **`--replace`:** la terminal ya tiene una caja y se reinstala. La credencial anterior deja de servir cuando la nueva canjea el código.
+- **Variables:** `CONTROL_PLANE_DATABASE_URL` y `TENANT_SECRETS_KEYS` / `TENANT_SECRETS_ACTIVE_KEY`. El backend necesita además `DEVICE_TOKEN_KEYS` / `DEVICE_TOKEN_ACTIVE_KEY` para firmar los tokens.
+- **Salida:** 0 con el código; 1 si no se pudo; 2 si faltan argumentos.
+
+Diseño completo en `docs/arquitectura.md` §5, «Autenticación de la caja».
 
 ## Migrar a todos los clientes (job por oleadas)
 

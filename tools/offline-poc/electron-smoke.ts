@@ -7,6 +7,7 @@
 //     --format=cjs --external:electron --external:better-sqlite3-multiple-ciphers \
 //     --tsconfig=tsconfig.base.json --outfile=tmp/offline-poc/electron-smoke.cjs
 //   npx electron tmp/offline-poc/electron-smoke.cjs
+import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -20,6 +21,7 @@ import {
   getOrCreateDatabaseKey,
 } from '../../apps/app-pos-desktop/src/local-db/database-key';
 import { openEncryptedLocalDatabase } from '../../apps/app-pos-desktop/src/local-db/open-local-database';
+import { SafeStorageDeviceCredentialStore } from '../../apps/app-pos-desktop/src/sync/device-credential-store';
 
 const TERMINAL = newId();
 const VARIANT = newId();
@@ -188,6 +190,34 @@ async function run(): Promise<Check[]> {
     'Sin llave y con la base presente: falla sin generar otra llave',
     missing === 'DatabaseKeyMissingError' && !existsSync(keyFile),
     missing,
+  );
+
+  // 6. Credencial de la caja (deviceId y secreto) en safeStorage.
+  const credentialFile = join(dir, 'device.cred');
+  const credentials = new SafeStorageDeviceCredentialStore(
+    credentialFile,
+    safeStorage,
+  );
+  const credential = {
+    deviceId: TERMINAL,
+    tenantId: newId(),
+    deviceSecret: randomBytes(32).toString('base64url'),
+  };
+  await credentials.save(credential);
+  add(
+    'Credencial de la caja en safeStorage: la misma al volver a leerla',
+    JSON.stringify(await credentials.load()) === JSON.stringify(credential),
+  );
+  add(
+    'El archivo de la credencial no contiene el secreto en claro',
+    !readFileSync(credentialFile)
+      .toString('latin1')
+      .includes(credential.deviceSecret),
+  );
+  await credentials.clear();
+  add(
+    'Al olvidarla, la caja queda sin emparejar',
+    (await credentials.load()) === null && !existsSync(credentialFile),
   );
 
   add('Base de prueba en disco', existsSync(dbPath), dbPath);

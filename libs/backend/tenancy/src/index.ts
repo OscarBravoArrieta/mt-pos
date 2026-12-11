@@ -48,3 +48,23 @@ export {
 } from './lib/provisioning/tenant-provisioning-job';
 export type { NewTenant } from './lib/provisioning/provisioning-ports';
 export { BusinessType } from './generated/control-plane/enums';
+// Autenticación de la caja (docs/arquitectura.md §5): guard global, servicio
+// de emparejamiento y token, y el comando `pair-device`.
+export {
+  DEVICE_ID_KEY,
+  DeviceAuthGuard,
+  Public,
+} from './lib/device-auth/device-auth.guard';
+export {
+  DeviceAuthError,
+  DeviceAuthService,
+  issuePairingCode,
+  PairingError,
+  type IssuedPairingCode,
+  type PairingErrorCode,
+} from './lib/device-auth/device-auth.service';
+export {
+  issuePairingCodeFromEnv,
+  type PairDeviceInput,
+} from './lib/device-auth/run-from-env';
+export { DEVICE_TOKEN_TTL_SECONDS } from './lib/device-auth/device-token';

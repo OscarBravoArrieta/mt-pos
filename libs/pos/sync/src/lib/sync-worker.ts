@@ -32,6 +32,14 @@ export interface PushRoundResult {
   readonly networkError: boolean;
   /** El servidor respondió con error (no es falta de red): quedan en SENT. */
   readonly serverError: boolean;
+  /**
+   * La identidad de la caja no sirve (sin emparejar, token o secreto
+   * rechazado): quedan en SENT. `authCode` dice cuál (`NOT_PAIRED`,
+   * `DEVICE_AUTH_FAILED`, `UNAUTHENTICATED`…). No es falta de red: la caja
+   * no se marca offline.
+   */
+  readonly authError: boolean;
+  readonly authCode: string | null;
   /** Otro envío estaba en curso; este no hizo nada. */
   readonly skipped: boolean;
 }
@@ -44,6 +52,8 @@ const EMPTY: PushRoundResult = {
   conflicts: 0,
   networkError: false,
   serverError: false,
+  authError: false,
+  authCode: null,
   skipped: false,
 };
 
@@ -138,12 +148,15 @@ export class SyncWorker {
     } catch (error) {
       const network =
         !(error instanceof SyncTransportError) || error.kind === 'network';
+      const auth = error instanceof SyncTransportError && error.kind === 'auth';
       if (network) await this.setOnline(false);
       return {
         ...EMPTY,
         sent: events.length,
         networkError: network,
-        serverError: !network,
+        serverError: !network && !auth,
+        authError: auth,
+        authCode: auth ? (error.code ?? null) : null,
       };
     }
     const receivedAt = this.ctx.now();
@@ -211,6 +224,8 @@ export class SyncWorker {
         conflicts: total.conflicts + r.conflicts,
         networkError: r.networkError,
         serverError: r.serverError,
+        authError: r.authError,
+        authCode: r.authCode,
         skipped: r.skipped,
       };
       if (
@@ -218,6 +233,7 @@ export class SyncWorker {
         r.sent === 0 ||
         r.networkError ||
         r.serverError ||
+        r.authError ||
         r.applied + r.rejected === 0
       ) {
         break;

@@ -46,6 +46,23 @@ npx electron tmp/offline-poc/electron-smoke.cjs
 
 No necesita red ni base de Neon. Prueba también la credencial de la caja en `safeStorage`.
 
+## Dos cajas Electron con el sync del escritorio
+
+```bash
+npx nx build app-backend
+npx tsx --tsconfig tsconfig.base.json tools/offline-poc/desktop-sync.ts
+```
+
+Usa las mismas variables que la simulación. Empaqueta `desktop-sync-caja.ts` con esbuild y lanza dos procesos de Electron, cada uno con su carpeta de datos. Cada caja:
+
+1. Arranca sin servidor configurado y avisa `not-configured`.
+2. Se enrola y, sin emparejar, mide el reloj.
+3. Vende `SALES` veces (5 por defecto), y esas ventas esperan en el outbox.
+4. Rechaza un código falso y se empareja con el de `pair-device`.
+5. Sincroniza sola. Luego se reinicia, vende de nuevo y envía lo pendiente al arrancar.
+
+Al final se verifica en el servidor que cada terminal tenga todas sus ventas. El backend usa el puerto `PORT` (3402 por defecto).
+
 ## Verificar tipos
 
 `tsx` no verifica tipos: `npx tsc -p tools/offline-poc/tsconfig.json`.

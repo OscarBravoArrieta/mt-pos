@@ -12,6 +12,7 @@ Fecha: 1 de diciembre de 2026. Criterio (`docs/arquitectura.md` §8): **dos caja
 | Caja: base local, venta sin red, outbox y worker de sync   | `libs/pos/local-db`, `pos-feature-sale`, `pos-sync`                        | Fase 2 (PR #9) |
 | Simulación de dos cajas contra el servidor real            | `tools/offline-poc/simulation.ts`                                          | Fase 3         |
 | Base cifrada con SQLCipher dentro de Electron              | `apps/app-pos-desktop/src/local-db`, `tools/offline-poc/electron-smoke.ts` | Fase 3         |
+| Dos cajas Electron con el sync del escritorio y el backend | `apps/app-pos-desktop/src/sync`, `tools/offline-poc/desktop-sync.ts`       | 11 dic 2026    |
 
 ## 2. Simulación de dos cajas
 
@@ -82,7 +83,7 @@ El paquete trae binarios precompilados con N-API: no hubo que compilar nada para
 ## 5. Salvedades: lo que no se probó tal cual dice el criterio
 
 - **«Durante una hora»:** la hora se comprimió, y las ventas se hacen lo más rápido posible. Con la hora real cambian el backoff, el latido y la marca de contingencia. Para correrla: `OFFLINE_MINUTES=60` (ver `tools/offline-poc/README.md`).
-- **«Cajas Electron»:** la simulación con servidor usa la base cifrada real del escritorio pero corre en Node, no dentro de Electron. La prueba en Electron es una sola caja con servidor simulado.
+- **«Cajas Electron»:** la simulación con fallas de red usa la base cifrada real del escritorio pero corre en Node, no dentro de Electron. **Cerrada en parte el 11 dic 2026:** `tools/offline-poc/desktop-sync.ts` corre dos cajas, cada una en su proceso de Electron, contra el backend real. Usan el arranque del sync de `app-pos-desktop`: venden sin emparejar, se emparejan con `pair-device`, sincronizan solas y, tras reiniciar, envían lo pendiente. Las fallas de red inyectadas siguen probándose solo en Node.
 - **`StockBalance` no se materializa:** el servidor solo registra movimientos, así que no se probó la contención de dos cajas actualizando el mismo saldo. Se probó que el stock, como suma de movimientos, cuadra.
 - **Android:** el adaptador de `@capacitor-community/sqlite`, que es asíncrono, no se probó.
 - **Otros:** `syncPull` (catálogo y rangos), la interfaz y el IPC, el CUDE real y el registro de contingencias (`fiscal_incident`) quedan fuera.

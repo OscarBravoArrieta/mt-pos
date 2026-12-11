@@ -3,8 +3,9 @@
  * docs/arquitectura.md §5). Es idempotente por correo:
  *
  * 1. En la base del tenant: el `User` (por correo, o el que ya enlaza la
- *    membresía), el rol de sistema `admin` y su `UserRole` en todas las
- *    sucursales.
+ *    membresía), el rol de sistema pedido (`admin` por defecto; reglas de
+ *    `@mt-pos/shared-authz`) y su `UserRole` en todas las sucursales. Los
+ *    roles se suman: invitar de nuevo con otro rol no quita el anterior.
  * 2. En el plano de control: el `PlatformUser` (sin contraseña utilizable si
  *    es nuevo) y la `TenantMembership`.
  * 3. Si la persona aún no tiene contraseña, un enlace de activación de un
@@ -15,6 +16,11 @@
  * comando completa lo que falta.
  */
 import { randomBytes } from 'node:crypto';
+import {
+  isSystemRoleName,
+  SYSTEM_ROLES,
+  type SystemRoleName,
+} from '@mt-pos/shared-authz';
 import { newId } from '@mt-pos/shared-domain';
 import type { TenantStatus } from '../../generated/control-plane/client';
 import { hashSecret } from '../device-auth/device-secrets';
@@ -22,12 +28,6 @@ import { isUuid } from '../device-auth/device-registry';
 import { normalizeEmail } from './user-registry';
 
 export const ACTIVATION_TTL_MS = 24 * 60 * 60 * 1000;
-
-/** Rol de sistema con todos los permisos. Las reglas son datos (CASL). */
-export const ADMIN_ROLE = {
-  name: 'admin',
-  rules: [{ action: 'manage', subject: 'all' }],
-} as const;
 
 export type InviteErrorCode =
   | 'INVALID_INPUT'
@@ -92,7 +92,10 @@ export interface InviteUserInput {
   readonly email: string;
   readonly name: string;
   readonly operatorEmail: string;
+  /** Dueño del comercio: exige el rol `admin`. */
   readonly owner: boolean;
+  /** Rol de sistema; `admin` si no se indica. */
+  readonly role?: SystemRoleName;
 }
 
 export interface InviteUserResult {
@@ -121,6 +124,16 @@ export async function inviteUser(
       'INVALID_INPUT',
       'Correo inválido o nombre vacío (máximo 120 caracteres)',
     );
+  }
+  const role = input.role ?? 'admin';
+  if (!isSystemRoleName(role)) {
+    throw new InviteError(
+      'INVALID_INPUT',
+      `Rol desconocido; use uno de: ${Object.keys(SYSTEM_ROLES).join(', ')}`,
+    );
+  }
+  if (input.owner && role !== 'admin') {
+    throw new InviteError('INVALID_INPUT', 'El dueño del comercio es admin');
   }
   const { controlPlane } = deps;
   const tenant = await controlPlane.findTenant(input.tenant);
@@ -165,10 +178,7 @@ export async function inviteUser(
     throw new InviteError('INVALID_INPUT', 'Id de usuario del tenant inválido');
   }
   await tenantDb.upsertUser({ id: tenantUserId, email, name });
-  const roleId = await tenantDb.ensureSystemRole(
-    ADMIN_ROLE.name,
-    ADMIN_ROLE.rules,
-  );
+  const roleId = await tenantDb.ensureSystemRole(role, SYSTEM_ROLES[role]);
   await tenantDb.ensureUserRole(tenantUserId, roleId);
   await controlPlane.upsertMembership({
     userId: platformUser.id,

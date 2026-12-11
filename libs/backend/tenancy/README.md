@@ -37,7 +37,7 @@ npx prisma migrate deploy --config libs/backend/tenancy/prisma/tenant/prisma.con
 
 ```sh
 npx nx run app-backend:invite-user -- --tenant tienda-sol --email ana@tiendasol.co \
-  --name "Ana Pérez" --operator soporte@marjo.co [--owner]
+  --name "Ana Pérez" --operator soporte@marjo.co [--role admin|supervisor|cajero] [--owner]
 ```
 
 Imprime el enlace de activación (`ADMIN_BASE_URL/activar#<token>`, 24 horas, un solo uso) si la persona aún no tiene contraseña.

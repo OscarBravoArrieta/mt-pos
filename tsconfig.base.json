@@ -23,11 +23,13 @@
       "@mt-pos/pos-local-db": ["./libs/pos/local-db/src/index.ts"],
       "@mt-pos/shared-ui": ["./libs/shared/ui/src/index.ts"],
       "@mt-pos/shared-domain": ["./libs/shared/domain/src/index.ts"],
+      "@mt-pos/shared-authz": ["./libs/shared/authz/src/index.ts"],
       "@mt-pos/shared-contracts": ["./libs/shared/contracts/src/index.ts"],
       "@mt-pos/shared-tax": ["./libs/shared/tax/src/index.ts"],
       "@mt-pos/shared-fiscal-co": ["./libs/shared/fiscal-co/src/index.ts"],
       "@mt-pos/shared-tailadmin": ["./libs/shared/tailadmin/src/index.ts"],
       "@mt-pos/pos-sync": ["./libs/pos/sync/src/index.ts"],
+      "@mt-pos/backend-authz": ["./libs/backend/authz/src/index.ts"],
       "@mt-pos/backend-feature-auth": [
         "./libs/backend/feature-auth/src/index.ts"
       ],

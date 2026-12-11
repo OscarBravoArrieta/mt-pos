@@ -6,11 +6,13 @@
  *
  *   npx nx run app-backend:invite-user -- --tenant tienda-sol \
  *     --email ana@tiendadelsol.co --name "Ana Pérez" \
- *     --operator soporte@marjo.co [--owner]
+ *     --operator soporte@marjo.co [--role admin|supervisor|cajero] [--owner]
  *
  * - `--tenant`: slug o id del tenant (debe estar ACTIVE).
  * - `--email`, `--name`: la persona invitada.
  * - `--operator`: correo del PlatformUser que invita (soporte o dueño).
+ * - `--role`: rol de sistema (`admin` por defecto). Los roles se suman: invitar
+ *   de nuevo con otro rol no quita el anterior.
  * - `--owner`: la persona queda como dueña del comercio (puede emparejar
  *   cajas e invitar a otros).
  *
@@ -31,6 +33,7 @@ import {
   InviteError,
   inviteUserFromEnv,
 } from '@mt-pos/backend-tenancy';
+import type { SystemRoleName } from '@mt-pos/shared-authz';
 
 // En desarrollo, las variables salen del .env de la raíz (ignorado por git).
 if (existsSync('.env')) process.loadEnvFile('.env');
@@ -42,6 +45,7 @@ async function main(): Promise<number> {
     name?: string;
     operator?: string;
     owner?: boolean;
+    role?: string;
   };
   try {
     ({ values } = parseArgs({
@@ -51,6 +55,7 @@ async function main(): Promise<number> {
         name: { type: 'string' },
         operator: { type: 'string' },
         owner: { type: 'boolean', default: false },
+        role: { type: 'string', default: 'admin' },
       },
       strict: true,
     }));
@@ -72,10 +77,14 @@ async function main(): Promise<number> {
     name: values.name as string,
     operatorEmail: values.operator as string,
     owner: values.owner === true,
+    // Lo valida inviteUser (INVALID_INPUT si no es un rol de sistema).
+    role: values.role as SystemRoleName,
   });
   console.log(`Comercio: ${report.tenantSlug}`);
   console.log(`Persona: ${report.platformUserId}`);
-  console.log(`Usuario en el comercio: ${report.tenantUserId}`);
+  console.log(
+    `Usuario en el comercio: ${report.tenantUserId} (rol ${values.role})`,
+  );
   if (report.activationLink && report.activationExpiresAt) {
     console.log(`Enlace de activación: ${report.activationLink}`);
     console.log(

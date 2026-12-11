@@ -6,7 +6,7 @@ Requiere en `.env` (ver `.env.example`):
 
 - `TENANT_DATABASE_URL` y `TENANT_DATABASE_URL_DIRECT`, con la base de prueba migrada.
 - `CONTROL_PLANE_DATABASE_URL`, con el plano de control migrado. Sirve un Postgres en Docker.
-- `TENANT_SECRETS_KEYS` / `TENANT_SECRETS_ACTIVE_KEY` y `DEVICE_TOKEN_KEYS` / `DEVICE_TOKEN_ACTIVE_KEY`.
+- `TENANT_SECRETS_KEYS` / `TENANT_SECRETS_ACTIVE_KEY` y `ACCESS_TOKEN_KEYS` / `ACCESS_TOKEN_ACTIVE_KEY`.
 
 El backend toma el tenant del token de la caja. Por eso la simulación registra la base de prueba en el plano de control como el tenant `offline-poc` (`libs/backend/tenancy/src/testing/local-tenant.ts`) y empareja cada caja con un código de `pair-device`. Además de cuadrar ventas y stock, comprueba lo siguiente:
 

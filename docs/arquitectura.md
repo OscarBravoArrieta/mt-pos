@@ -287,7 +287,7 @@ Se mantiene la base de datos por cliente, implementada como un proyecto de Neon 
 
 El backend en ejecución usa `ControlPlaneTenantResolver` con el tenant del JWT de la caja. El job de migraciones usa `resolveDirectDatabaseUrl` con ids explícitos. `EnvSingleTenantResolver` queda solo para las pruebas que van directo a una base.
 
-**Autenticación de la caja (decidido el 9 dic 2026).** Es la primera entrega del paso 1: la caja como dispositivo, solo en el camino del sync. El login de usuarios de app-admin y CASL por rol vienen después.
+**Autenticación de la caja (decidido el 9 dic 2026).** Es la primera entrega del paso 1: la caja como dispositivo, solo en el camino del sync. El login de app-admin se describe más abajo; CASL por rol viene después.
 
 1. **Emparejamiento.** El comando `npx nx run app-backend:pair-device -- --tenant <slug> --terminal <Terminal.id> --operator <correo>` emite un código de un solo uso.
    - Vale 10 minutos y tiene la forma `XXXX-XXXX` (Crockford base32, 40 bits).
@@ -303,12 +303,13 @@ El backend en ejecución usa `ControlPlaneTenantResolver` con el tenant del JWT 
    - La caja guarda la credencial cifrada detrás del puerto `DeviceCredentialStore` (`libs/pos/sync`). En escritorio usa Electron `safeStorage` (`apps/app-pos-desktop/src/sync`); en Android usará el Keystore (pendiente, junto con el adaptador SQLite).
 3. **Token (`deviceToken`).** Con red, la caja cambia el secreto por un JWT de 15 minutos, firmado con Ed25519 (`jose`, `alg: EdDSA`).
    - Lleva `tenantId`, `deviceId` (también en `sub`) y `use: device`, que lo distingue de los tokens de usuario.
-   - Las llaves vienen del secret manager (`DEVICE_TOKEN_KEYS` y `DEVICE_TOKEN_ACTIVE_KEY`). La activa firma y todas verifican por `kid`, para rotar sin cortar el servicio.
+   - Las llaves vienen del secret manager (`ACCESS_TOKEN_KEYS` y `ACCESS_TOKEN_ACTIVE_KEY`). La activa firma y todas verifican por `kid`, para rotar sin cortar el servicio.
    - `DeviceSession` guarda el token solo en memoria y lo renueva cuando le falta menos de un minuto.
    - Un dispositivo revocado, reemplazado o de un tenant `CANCELLED` o `PROVISIONING` no recibe token. Deja de sincronizar a más tardar cuando vence el que tiene.
    - Un tenant `SUSPENDED` sí recibe token. Su bloqueo con aviso lo aplica el módulo de sync (pendiente).
-4. **Guard.** `DeviceAuthGuard` es global y vive en `libs/backend/tenancy`. Valida el token y pone `tenantId` y `deviceId` en nestjs-cls.
-   - Todo exige token salvo lo marcado con `@Public()`: `syncServerInfo` (el reloj se mide aunque la caja no esté emparejada), `pairDevice` y `deviceToken`.
+4. **Guard.** `AccessTokenGuard` es global y vive en `libs/backend/tenancy`. Acepta el token de una caja o el de una persona de app-admin (ver abajo). Pone `tenantId` en nestjs-cls, y además `deviceId` o `userId` y `platformUserId`.
+   - Todo exige token salvo lo marcado con `@Public()`: `syncServerInfo` (el reloj se mide aunque la caja no esté emparejada), `pairDevice`, `deviceToken` y `/api/auth/*`.
+   - `pairDevice` y `deviceToken` tienen límite de intentos por IP: 10 y 60 por minuto (`TOO_MANY_REQUESTS`). Las cajas de una tienda comparten IP.
    - `syncPush` rechaza con `FORBIDDEN` un lote cuyo `terminalId` no sea el `deviceId` del token.
 5. **Venta.** La venta nunca pide token ni red (regla 1). El cajero entra con su PIN local (`User.pinHash`).
    - Si el token falta o el servidor lo rechaza, los eventos quedan en el outbox y se reenvían. Es un error de tipo `auth`: no marca la caja offline.
@@ -318,12 +319,41 @@ Al cliente solo le llega un código (`UNAUTHENTICATED`, `DEVICE_AUTH_FAILED`, `P
 
 Pendientes de esta entrega:
 
-- Límite de intentos en `pairDevice` y `deviceToken`.
 - Comando para revocar una caja. Mientras tanto: `revokedAt` en `DeviceRegistration`.
 - Bloqueo del sync de un tenant `SUSPENDED`.
 - Pantalla de emparejamiento en app-pos, y el cableado de `DeviceSession` y `SyncWorker` en el proceso principal de Electron.
 - Que el resultado del worker distinga el error de autenticación, para avisar en pantalla «hay que emparejar de nuevo». También una espera antes de reintentar en ese caso.
 - Guardar la credencial rechazada como respaldo en vez de borrarla, para el caso de un backend mal configurado.
+
+**Login de app-admin (decidido el 11 dic 2026).** Segunda entrega del paso 1: las personas entran a app-admin con correo y contraseña. CASL por rol viene después.
+
+1. **Invitación.** No hay registro abierto. El comando `npx nx run app-backend:invite-user -- --tenant <slug> --email <correo> --name "<nombre>" --operator <correo> [--owner]` invita a una persona.
+   - Lo usa un operador de soporte (`isStaff`) o el dueño activo del comercio, para un tenant `ACTIVE`.
+   - En la base del tenant crea o reutiliza el `User` (por correo) y le da el rol de sistema `admin` (`[{ action: 'manage', subject: 'all' }]`) en todas las sucursales.
+   - En el plano de control crea el `PlatformUser`, sin contraseña utilizable (`!`), y la `TenantMembership`. `--owner` la marca como dueña; invitar sin `--owner` no le quita esa marca.
+   - Si la persona aún no tiene contraseña, imprime un enlace de activación de un solo uso, válido 24 horas: `${ADMIN_BASE_URL}/activar#<token>`. El token va en el fragmento: el navegador no lo manda al servidor ni en `Referer`. En `UserActivation` solo queda su SHA-256.
+   - Es idempotente: repetirlo no duplica nada y emite un enlace nuevo. Activar con uno gasta los demás.
+2. **Activación (`POST /api/auth/activate`).** La persona elige su contraseña: entre 10 y 128 caracteres, sin reglas de composición (NIST SP 800-63B). Activar cierra las sesiones abiertas.
+3. **Contraseñas.** scrypt de `node:crypto`, sin dependencias: N = 2^17, r = 8, p = 1, sal de 16 bytes (parámetros de OWASP). Los parámetros quedan en el hash; si se suben, el hash viejo se rehace en el siguiente ingreso. Un correo sin cuenta, una contraseña errada y una cuenta sin activar responden igual (`INVALID_CREDENTIALS`) y tardan lo mismo.
+4. **Ingreso (`POST /api/auth/login`).** Con un solo comercio, la persona entra directo. Con varios, la respuesta es `choose-tenant` con la lista, y `POST /api/auth/select-tenant` elige uno (también sirve para cambiar de comercio sin volver a ingresar). Se entra a comercios `ACTIVE` y `SUSPENDED` (con aviso); a los demás, no.
+5. **Token de acceso.** JWT de 15 minutos con la misma llave que el de la caja (`AccessTokenSigner`), pero con `use: user` y audiencia `mt-pos:admin`. Lleva `tenantId`, `userId` (`User.id` en el tenant) y `sub` (`PlatformUser.id`). app-admin lo guarda solo en memoria y lo manda como `Authorization: Bearer`. Un token de persona no sirve para `syncPush` (`FORBIDDEN`), ni uno de caja para app-admin.
+6. **Refresh token.** 32 bytes opacos en una cookie `mtpos_refresh` `HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/api/auth`. En `RefreshToken` solo queda su SHA-256.
+   - Con «Mantener la sesión iniciada», dura 30 días renovables con el uso. Sin ella, es cookie de sesión y el servidor la limita a 12 horas desde el ingreso.
+   - Rota en cada uso (`POST /api/auth/refresh`). Los tokens de un ingreso forman una familia. Si llega uno ya rotado (copia robada), se revoca toda la familia y hay que ingresar de nuevo.
+   - Excepción: dos pestañas que refrescan a la vez. Si el token viejo llega menos de 15 s después de rotado, se rechaza sin revocar; la pestaña reintenta con la cookie nueva.
+   - `POST /api/auth/logout` revoca la familia y borra la cookie.
+7. **Defensas.** Límite de intentos por IP con `@nestjs/throttler`: 10 por minuto para ingresar y activar, 60 para refrescar. Las rutas de `/api/auth` solo aceptan `application/json`, que un formulario de otro sitio no puede enviar sin preflight de CORS. CORS solo para `ADMIN_ORIGINS`, con credenciales. `TRUST_PROXY_HOPS` dice cuántos proxies de confianza hay delante, para que el límite use la IP real.
+8. **app-admin.** `AuthService` recupera la sesión con la cookie al abrir, refresca un minuto antes de que venza el token y es la sesión del header. `authGuard` protege el layout; `/ingresar`, `/ingresar/comercio` y `/activar` son públicas. Un interceptor pone el token en `/api/*` y, ante un 401, refresca una vez y repite. En desarrollo, el proxy de Angular manda `/api` a app-backend: mismo origen, sin CORS.
+
+Al navegador solo le llega `{ code }` (`INVALID_CREDENTIALS`, `NO_TENANT_ACCESS`, `INVALID_SESSION`, `ACTIVATION_INVALID`, `WEAK_PASSWORD`, `TOO_MANY_REQUESTS`). El motivo queda en el log del servidor, sin contraseñas ni tokens.
+
+Pendientes de esta entrega:
+
+- CASL por rol: calcular las habilidades con los roles del `User` del token.
+- Recuperar la contraseña por correo (hoy: `invite-user` de nuevo no sirve si ya tiene contraseña; soporte la reinicia). Requiere un proveedor de correo.
+- Límite de intentos por correo, además de por IP, y contadores compartidos entre réplicas (hoy viven en memoria de cada réplica).
+- MFA (`PlatformUser.mfaSecret` ya existe).
+- Pantalla para invitar personas desde app-admin, encima de la misma lógica de `invite-user`.
 
 **Alta de un cliente.** Comando portable `npx nx run app-backend:provision-tenant` (`libs/backend/tenancy/src/lib/provisioning`):
 

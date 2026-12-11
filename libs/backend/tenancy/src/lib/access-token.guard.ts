@@ -1,6 +1,7 @@
 import {
   type CanActivate,
   type ExecutionContext,
+  Inject,
   Injectable,
   Logger,
   SetMetadata,
@@ -8,17 +9,25 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { ClsService } from 'nestjs-cls';
-import { TENANT_ID_KEY } from '../tenant-connection';
-import { DeviceAuthError, DeviceAuthService } from './device-auth.service';
+import { AccessTokenSigner, InvalidAccessTokenError } from './access-token';
+import { TENANT_ID_KEY } from './tenant-connection';
 
-/** Clave del dispositivo de la petición en el contexto (nestjs-cls). */
+/** Clave del dispositivo de la petición en el contexto (solo token de caja). */
 export const DEVICE_ID_KEY = 'deviceId';
+/** `User.id` en la base del tenant (solo token de usuario). */
+export const USER_ID_KEY = 'userId';
+/** `PlatformUser.id` en el plano de control (solo token de usuario). */
+export const PLATFORM_USER_ID_KEY = 'platformUserId';
+
+/** Instancia única del firmador de tokens de acceso (caja y usuarios). */
+export const ACCESS_TOKEN_SIGNER = Symbol('ACCESS_TOKEN_SIGNER');
 
 const PUBLIC_KEY = 'mt-pos:public';
 
 /**
  * Marca un resolver o controlador como público: no exige token. Solo para lo
- * que no toca datos de un tenant (hora del servidor, emparejar, pedir token).
+ * que no toca datos de un tenant (hora del servidor, emparejar, pedir token,
+ * ingresar).
  */
 export const Public = (): MethodDecorator & ClassDecorator =>
   SetMetadata(PUBLIC_KEY, true);
@@ -28,18 +37,20 @@ interface HttpRequestLike {
 }
 
 /**
- * Guard global (docs/arquitectura.md §5, paso 2): valida el JWT de la caja y
- * pone el tenant y el dispositivo en nestjs-cls (regla 8). Todo exige token
- * salvo lo marcado con `@Public()`.
+ * Guard global (docs/arquitectura.md §5): valida el JWT de la caja o el de
+ * una persona en app-admin y pone el tenant en nestjs-cls (regla 8), junto con
+ * `DEVICE_ID_KEY` o `USER_ID_KEY`/`PLATFORM_USER_ID_KEY`. Lo que solo acepta
+ * cajas (el sync) lo comprueba con `DEVICE_ID_KEY`. Todo exige token salvo lo
+ * marcado con `@Public()`.
  */
 @Injectable()
-export class DeviceAuthGuard implements CanActivate {
-  private readonly logger = new Logger(DeviceAuthGuard.name);
+export class AccessTokenGuard implements CanActivate {
+  private readonly logger = new Logger(AccessTokenGuard.name);
 
   constructor(
     private readonly reflector: Reflector,
     private readonly cls: ClsService,
-    private readonly auth: DeviceAuthService,
+    @Inject(ACCESS_TOKEN_SIGNER) private readonly signer: AccessTokenSigner,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -52,13 +63,18 @@ export class DeviceAuthGuard implements CanActivate {
     const token = bearerToken(requestOf(context));
     if (!token) throw unauthenticated();
     try {
-      const claims = await this.auth.verifyAccessToken(token);
+      const claims = await this.signer.verifyAny(token);
       this.cls.set(TENANT_ID_KEY, claims.tenantId);
-      this.cls.set(DEVICE_ID_KEY, claims.deviceId);
+      if (claims.kind === 'device') {
+        this.cls.set(DEVICE_ID_KEY, claims.deviceId);
+      } else {
+        this.cls.set(USER_ID_KEY, claims.userId);
+        this.cls.set(PLATFORM_USER_ID_KEY, claims.platformUserId);
+      }
       return true;
     } catch (error) {
-      if (error instanceof DeviceAuthError) {
-        this.logger.debug(`Token rechazado: ${error.reason}`);
+      if (error instanceof InvalidAccessTokenError) {
+        this.logger.debug(`Token rechazado: ${error.message}`);
         throw unauthenticated();
       }
       throw error;
@@ -84,5 +100,5 @@ function bearerToken(request: HttpRequestLike | undefined): string | null {
 
 function unauthenticated(): UnauthorizedException {
   // GraphQL lo entrega con extensions.code = UNAUTHENTICATED.
-  return new UnauthorizedException('Token de dispositivo inválido o vencido');
+  return new UnauthorizedException('Token de acceso inválido o vencido');
 }

@@ -142,6 +142,7 @@ model PlatformUser {
   updatedAt     DateTime           @updatedAt
   memberships   TenantMembership[]
   refreshTokens RefreshToken[]
+  activations   UserActivation[]
 }
 
 /// Vincula la identidad global con el User de la base del tenant.
@@ -160,15 +161,42 @@ model TenantMembership {
   @@unique([userId, tenantId])
 }
 
+/// Refresh token de app-admin (opaco; solo se guarda su SHA-256). Rota en
+/// cada uso: el nuevo queda en `replacedById` del anterior. Si llega uno ya
+/// reemplazado (robo), se revoca toda la familia (docs/arquitectura.md §5).
 model RefreshToken {
+  id           String       @id @default(uuid(7)) @db.Uuid
+  userId       String       @db.Uuid
+  user         PlatformUser @relation(fields: [userId], references: [id])
+  tokenHash    String       @unique
+  deviceId     String?      @db.Uuid
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  createdAt    DateTime     @default(now())
+  /// Sesión a la que pertenece: el primer token del login y sus rotaciones.
+  familyId     String?      @db.Uuid
+  replacedById String?      @db.Uuid
+  /// Comercio elegido; nulo mientras la persona no elige (varios comercios).
+  tenantId     String?      @db.Uuid
+  /// «Mantener la sesión»: cookie persistente de 30 días; si no, de sesión.
+  persistent   Boolean      @default(false)
+
+  @@index([familyId])
+}
+
+/// Enlace de activación de un solo uso (`invite-user`): la persona fija su
+/// contraseña en /activar. Vence a las 24 h. Solo se guarda el SHA-256.
+model UserActivation {
   id        String       @id @default(uuid(7)) @db.Uuid
   userId    String       @db.Uuid
   user      PlatformUser @relation(fields: [userId], references: [id])
   tokenHash String       @unique
-  deviceId  String?      @db.Uuid
-  expiresAt DateTime
-  revokedAt DateTime?
+  createdBy String       @db.Uuid // PlatformUser que invitó
   createdAt DateTime     @default(now())
+  expiresAt DateTime
+  usedAt    DateTime?
+
+  @@index([userId])
 }
 
 /// Caja, tableta o KDS registrado. El id es el mismo Terminal.id de la base

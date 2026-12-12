@@ -33,6 +33,16 @@ export interface TerminalData {
   readonly active: boolean;
 }
 
+/**
+ * Impuesto asignado al producto de la variante (`ProductTax`). `rateId` es la
+ * tarifa asignada; si tiene serie, la caja aplica la versión vigente en la
+ * fecha de la venta (`resolveAssignedRate` de libs/shared/tax).
+ */
+export interface VariantTaxData {
+  readonly taxId: string;
+  readonly rateId: string;
+}
+
 /** Lo vendible. `active` ya combina variante, producto y borrado lógico. */
 export interface ProductVariantData {
   readonly sku: string;
@@ -40,6 +50,37 @@ export interface ProductVariantData {
   /** Decimal(18,2) como texto. */
   readonly price: string;
   readonly priceIncludesTax: boolean;
+  readonly active: boolean;
+  /**
+   * Impuestos del producto; vacío = excluido. Opcional solo porque un
+   * servidor anterior no lo envía: la caja lo trata como «sin cambios».
+   */
+  readonly taxes?: readonly VariantTaxData[];
+}
+
+/**
+ * Tarifa de un impuesto (`TaxRate` con los datos de su `Tax`), con todas sus
+ * versiones en el tiempo: la caja elige la vigente al vender (regla 10).
+ * Decimales como texto; vigencias como instantes ISO 8601 (medianoche en
+ * hora de Colombia).
+ */
+export interface TaxRateSyncData {
+  readonly taxId: string;
+  /** IVA, INC, INC_BOLSA... */
+  readonly taxCode: string;
+  /** VAT, CONSUMPTION, HEALTHY, WITHHOLDING, OTHER. */
+  readonly kind: string;
+  readonly dianTaxCode: string;
+  readonly name: string;
+  /** PERCENT o PER_UNIT. */
+  readonly calculation: string;
+  readonly rate: string | null;
+  readonly amountPerUnit: string | null;
+  readonly unitBasis: string | null;
+  readonly seriesCode: string | null;
+  readonly validFrom: string;
+  readonly validTo: string | null;
+  /** `false` si la tarifa o su impuesto tienen borrado lógico. */
   readonly active: boolean;
 }
 
@@ -80,7 +121,8 @@ export type SyncChange =
   | ChangeOf<'Terminal', TerminalData>
   | ChangeOf<'ProductVariant', ProductVariantData>
   | ChangeOf<'PaymentMethod', PaymentMethodData>
-  | ChangeOf<'NumberingRange', NumberingRangeData>;
+  | ChangeOf<'NumberingRange', NumberingRangeData>
+  | ChangeOf<'TaxRate', TaxRateSyncData>;
 
 export type SyncEntity = SyncChange['entity'];
 

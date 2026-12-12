@@ -43,6 +43,7 @@ export {
   type SaleCompletedPayload,
   type SaleCompletedPayment,
   type SaleCompletedTax,
+  type SaleCompletedTaxKind,
 } from './lib/events/sale-completed';
 export {
   SYNC_PULL_DEFAULT_LIMIT,
@@ -54,5 +55,7 @@ export {
   type SyncEntity,
   type SyncPullRequest,
   type SyncPullResponse,
+  type TaxRateSyncData,
   type TerminalData,
+  type VariantTaxData,
 } from './lib/sync-pull';

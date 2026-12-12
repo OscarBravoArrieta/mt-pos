@@ -42,6 +42,8 @@ export interface CajaSetup {
     validTo: string;
   };
   readonly cashierId: string;
+  /** Productos con impuestos (seedTaxedProducts); solo los usa desktop-sync. */
+  readonly taxed?: { gaseosaVariantId: string; bolsaVariantId: string };
 }
 
 /**
@@ -185,6 +187,27 @@ export class Caja {
         cashierId: this.setup.cashierId,
         lines: [
           { variantId: this.setup.variant.id, quantity: String(quantity) },
+        ],
+        payment: { paymentMethodId: this.setup.paymentMethod.id },
+      },
+    );
+  }
+
+  /**
+   * Vende una gaseosa con IVA 19 % incluido y dos bolsas (INC por unidad).
+   * Los impuestos salen de lo que la caja recibió por syncPull.
+   */
+  async sellTaxed(): Promise<void> {
+    const taxed = this.setup.taxed;
+    if (!taxed) throw new Error('La caja no tiene productos con impuestos');
+    await completeSale(
+      this.local.db,
+      { terminalId: this.setup.terminalId, now: () => new Date() },
+      {
+        cashierId: this.setup.cashierId,
+        lines: [
+          { variantId: taxed.gaseosaVariantId, quantity: '1' },
+          { variantId: taxed.bolsaVariantId, quantity: '2' },
         ],
         payment: { paymentMethodId: this.setup.paymentMethod.id },
       },

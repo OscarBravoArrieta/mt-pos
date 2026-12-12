@@ -4,8 +4,9 @@
 //
 // Recorrido: sin emparejar mide el reloj y no vende → rechaza un código falso
 // → se empareja con el de pair-device → se enrola por syncPull → vende y
-// envía al reiniciar → recibe un cambio de precio del servidor en segundo
-// plano y vende con él.
+// envía al reiniciar → vende gaseosa con IVA y bolsas con los impuestos
+// recibidos → recibe un cambio de precio del servidor en segundo plano y
+// vende con él.
 //
 // Entrada por variables: CAJA_DIR, CAJA_SETUP (JSON de CajaSetup sin llave),
 // PAIRING_CODE, POS_BACKEND_URL, SALES. El código no se imprime.
@@ -67,6 +68,34 @@ async function sell(setup: CajaSetup, count: number): Promise<string | null> {
     return null;
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
+  } finally {
+    caja.close();
+  }
+}
+
+/** Vende con impuestos y devuelve lo que la caja guardó de esa venta. */
+async function sellTaxed(
+  setup: CajaSetup,
+): Promise<{ error: string | null; taxTotal?: string; taxes?: string }> {
+  const caja = await openCaja(setup);
+  try {
+    await caja.sellTaxed();
+    const [sale] = await caja.query<{ id: string; tax_total: string }>(
+      'SELECT id, tax_total FROM sale ORDER BY occurred_at DESC, id DESC LIMIT 1',
+    );
+    const taxes = await caja.query<{ tax_code: string; amount: string }>(
+      `SELECT t.tax_code, t.amount FROM sale_line_tax t
+         JOIN sale_line l ON l.id = t.sale_line_id
+        WHERE l.sale_id = ? ORDER BY l.line_number`,
+      [sale?.id ?? ''],
+    );
+    return {
+      error: null,
+      taxTotal: sale?.tax_total,
+      taxes: taxes.map((t) => `${t.tax_code} ${t.amount}`).join(', '),
+    };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) };
   } finally {
     caja.close();
   }
@@ -187,6 +216,17 @@ async function run(): Promise<Check[]> {
   // 5. Vende y, al volver a abrir, envía sin pedir código.
   const soldError = await sell(setup, SALES);
   add('Vende con los datos recibidos', soldError === null, soldError ?? '');
+  // Gaseosa $2.380 con IVA 19 % incluido → IVA 380; dos bolsas → INC 2 × 73.
+  // La bolsa está asignada a la tarifa de 2025 ($70): la caja aplica la de su
+  // serie vigente a la fecha de la venta.
+  const taxed = await sellTaxed(setup);
+  add(
+    'Vende con IVA 19 % y bolsas: impuesto 526,00 copiado en la línea',
+    taxed.error === null &&
+      taxed.taxTotal === '526.00' &&
+      taxed.taxes === 'IVA 380.00, INC_BOLSA 146.00',
+    taxed.error ?? `impuesto ${taxed.taxTotal}; ${taxed.taxes}`,
+  );
   sync = await start();
   status = await waitFor(sync, (s) => s.pending === 0 && s.problem === null);
   add(

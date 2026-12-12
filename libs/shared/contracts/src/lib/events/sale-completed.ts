@@ -6,6 +6,10 @@ export const SALE_COMPLETED = 'SaleCompleted' as const;
 // Todo como `type` (no `interface`): una interface no es asignable a JsonValue.
 // Dinero, cantidades y tarifas como string decimal; fechas en ISO 8601.
 
+/** Clase del tributo, espejo del enum `TaxKind` del esquema del tenant. */
+export type SaleCompletedTaxKind =
+  'VAT' | 'CONSUMPTION' | 'HEALTHY' | 'WITHHOLDING' | 'OTHER';
+
 /** Copia de la tarifa aplicada (salida de libs/shared/tax, `SaleLineTax`). */
 export type SaleCompletedTax = {
   readonly id: string;
@@ -15,6 +19,13 @@ export type SaleCompletedTax = {
   readonly base: string;
   readonly taxableUnits: string | null;
   readonly amount: string;
+  /**
+   * Clase y código DIAN del tributo al vender: el documento fiscal se arma con
+   * esta copia, no con el `Tax` de hoy. Opcionales: las cajas anteriores no
+   * los envían.
+   */
+  readonly kind?: SaleCompletedTaxKind;
+  readonly dianTaxCode?: string | null;
 };
 
 export type SaleCompletedLine = {

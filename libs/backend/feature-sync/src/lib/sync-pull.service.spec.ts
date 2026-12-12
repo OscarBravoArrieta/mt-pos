@@ -61,6 +61,8 @@ describe.skipIf(!migrated)('syncPull contra la base real', () => {
   let service: SyncPullService;
   let terminal: PocTerminal;
   let other: PocTerminal;
+  /** Versión antes de que esta prueba creara sus terminales. */
+  let startVersion: string;
 
   /** Todas las páginas desde `since`, como la caja. */
   async function pullAll(
@@ -89,6 +91,7 @@ describe.skipIf(!migrated)('syncPull contra la base real', () => {
     prisma = await tenantPrisma.clientFor(POC_TENANT_ID);
     service = new SyncPullService(tenantPrisma);
     await seedReferenceData(prisma);
+    startVersion = await latestVersion();
     terminal = await createTerminal(prisma, 'Caja pull A');
     other = await createTerminal(prisma, 'Caja pull B');
   });
@@ -97,33 +100,31 @@ describe.skipIf(!migrated)('syncPull contra la base real', () => {
 
   it('la carga inicial trae su terminal, catálogo, medios de pago y solo sus rangos', async () => {
     const { changes } = await pullAll(terminal.terminalId, '0');
+    // Con una bitácora larga la carga va en varias páginas, y una entidad
+    // puede repetirse entre páginas: vale su última aparición.
     const of = (entity: string, id: string) =>
       changes.filter((c) => c.entity === entity && c.entityId === id);
+    const last = (entity: string, id: string) => of(entity, id).at(-1);
 
-    expect(of('Terminal', terminal.terminalId)).toHaveLength(1);
-    expect(of('Terminal', terminal.terminalId)[0]?.data).toEqual({
+    expect(last('Terminal', terminal.terminalId)?.data).toEqual({
       branchId: POC_IDS.branchId,
       warehouseId: POC_IDS.warehouseId,
       active: true,
     });
     expect(of('Terminal', other.terminalId)).toHaveLength(0);
 
-    const variant = of('ProductVariant', POC_IDS.variantId);
-    expect(variant).toHaveLength(1);
-    expect(variant[0]?.data).toMatchObject({
+    expect(last('ProductVariant', POC_IDS.variantId)?.data).toMatchObject({
       sku: 'POC-AGUA-600',
       priceIncludesTax: true,
       active: true,
     });
-    expect(of('PaymentMethod', POC_IDS.paymentMethodId)[0]?.data).toMatchObject(
-      {
-        code: 'CASH',
-        allowsChange: true,
-        active: true,
-      },
-    );
+    expect(last('PaymentMethod', POC_IDS.paymentMethodId)?.data).toMatchObject({
+      code: 'CASH',
+      allowsChange: true,
+      active: true,
+    });
 
-    expect(of('NumberingRange', terminal.numberingRangeId)[0]?.data).toEqual({
+    expect(last('NumberingRange', terminal.numberingRangeId)?.data).toEqual({
       documentType: 'POS_EQUIVALENT',
       prefix: terminal.prefix,
       rangeFrom: 1,
@@ -137,14 +138,16 @@ describe.skipIf(!migrated)('syncPull contra la base real', () => {
     for (const c of of('NumberingRange', other.numberingRangeId)) {
       expect(c.data).toBeNull();
     }
-    // Una entidad aparece una sola vez por página, en orden de versión.
+    // En orden de versión.
     const versions = changes.map((c) => BigInt(c.version));
     expect([...versions].sort((a, b) => (a < b ? -1 : 1))).toEqual(versions);
   });
 
   it('pagina sin perder ni repetir cambios', async () => {
-    const big = await pullAll(terminal.terminalId, '0', 1000);
-    const small = await pullAll(terminal.terminalId, '0', 2);
+    // Desde antes de crear las terminales de la prueba: una base usada por
+    // muchas simulaciones tiene una bitácora larga.
+    const big = await pullAll(terminal.terminalId, startVersion, 1000);
+    const small = await pullAll(terminal.terminalId, startVersion, 2);
     expect(small.pages).toBeGreaterThan(1);
     // Otras pruebas escriben en la misma base en paralelo: lo que vio la
     // lectura grande debe estar en la paginada (quizá con una versión mayor,

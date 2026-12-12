@@ -1,13 +1,18 @@
 import { ForbiddenException } from '@nestjs/common';
 import { Args, Mutation, Query, Resolver } from '@nestjs/graphql';
 import { DEVICE_ID_KEY, Public } from '@mt-pos/backend-tenancy';
-import type { SyncPushResponse } from '@mt-pos/shared-contracts';
+import type {
+  SyncPullResponse,
+  SyncPushResponse,
+} from '@mt-pos/shared-contracts';
 import { ClsService } from 'nestjs-cls';
 import {
   SyncPushInput,
   SyncPushResultObject,
   SyncServerInfo,
 } from './graphql/sync-push.types';
+import { SyncPullInput, SyncPullResultObject } from './graphql/sync-pull.types';
+import { SyncPullService } from './sync-pull.service';
 import { SERVER_PROTOCOL_MIN, SyncPushService } from './sync-push.service';
 
 @Resolver()
@@ -15,6 +20,7 @@ export class SyncResolver {
   constructor(
     private readonly sync: SyncPushService,
     private readonly cls: ClsService,
+    private readonly pullService: SyncPullService,
   ) {}
 
   /**
@@ -44,5 +50,21 @@ export class SyncResolver {
       );
     }
     return this.sync.push(input);
+  }
+
+  /**
+   * Cambios de datos maestros para la caja desde su última versión
+   * (docs/arquitectura.md §2). Exige el token, y solo de su propia terminal.
+   */
+  @Query(() => SyncPullResultObject)
+  syncPull(
+    @Args('input', { type: () => SyncPullInput }) input: SyncPullInput,
+  ): Promise<SyncPullResponse> {
+    if (input.terminalId !== this.cls.get<string>(DEVICE_ID_KEY)) {
+      throw new ForbiddenException(
+        'La consulta es de otra terminal que la del token',
+      );
+    }
+    return this.pullService.pull(input);
   }
 }

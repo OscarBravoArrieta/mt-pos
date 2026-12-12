@@ -122,9 +122,14 @@ void app.whenReady().then(async () => {
   });
 });
 
-app.on('will-quit', () => {
-  desktopSync?.stop();
+app.on('will-quit', (event) => {
+  const sync = desktopSync;
+  if (!sync) return;
   desktopSync = null;
+  // La base local se cierra cuando termina el ciclo de sync en curso; luego sí
+  // se sale (la segunda vez ya no hay nada que esperar).
+  event.preventDefault();
+  void sync.stop().finally(() => app.quit());
 });
 
 app.on('window-all-closed', () => {

@@ -30,6 +30,7 @@ function setup(service: DesktopSyncService) {
 
 const status: SyncStatus = {
   paired: true,
+  enrolled: true,
   terminalId: 'T-1',
   pending: 2,
   needsReview: 0,

@@ -26,7 +26,9 @@ class MemoryStore implements DeviceCredentialStore {
 type Reply = { status?: number; body: unknown } | Error;
 
 /** Servidor simulado por operación de GraphQL. */
-function fakeServer(handlers: Record<string, (variables: never) => Reply>) {
+function fakeServer(
+  handlers: Record<string, (variables: never) => Reply | Promise<Reply>>,
+) {
   const calls: string[] = [];
   const fetch: FetchLike = async (_url, init) => {
     const { query, variables } = JSON.parse(init.body) as {
@@ -35,7 +37,7 @@ function fakeServer(handlers: Record<string, (variables: never) => Reply>) {
     };
     const operation = /(?:mutation|query)\s+(\w+)/.exec(query)?.[1] ?? '';
     calls.push(operation);
-    const reply = handlers[operation]?.(variables) ?? {
+    const reply = (await handlers[operation]?.(variables)) ?? {
       status: 500,
       body: {},
     };
@@ -64,6 +66,32 @@ const ONLINE = {
         deviceToken: {
           accessToken: 'jwt',
           expiresAt: new Date(NOW.getTime() + 15 * 60_000).toISOString(),
+        },
+      },
+    },
+  }),
+  SyncPull: (variables: { input: { sinceVersion: string } }): Reply => ({
+    body: {
+      data: {
+        syncPull: {
+          serverTime: NOW.toISOString(),
+          toVersion: '1',
+          hasMore: false,
+          changes:
+            variables.input.sinceVersion === '0'
+              ? [
+                  {
+                    version: '1',
+                    entity: 'Terminal',
+                    entityId: DEVICE,
+                    data: {
+                      branchId: '0193a3e0-0000-7000-8000-00000000b001',
+                      warehouseId: '0193a3e0-0000-7000-8000-00000000b002',
+                      active: true,
+                    },
+                  },
+                ]
+              : [],
         },
       },
     },
@@ -125,7 +153,7 @@ async function sell(
 }
 
 function setup(
-  handlers: Record<string, (variables: never) => Reply>,
+  handlers: Record<string, (variables: never) => Reply | Promise<Reply>>,
   credential: DeviceCredential | null = {
     deviceId: DEVICE,
     tenantId: TENANT,
@@ -156,9 +184,15 @@ describe('SyncRunner', () => {
     runner.start();
     expect(timer.last().ms).toBe(0);
     await runner.runNow();
-    expect(server.calls).toEqual(['SyncServerInfo', 'DeviceToken', 'SyncPush']);
+    expect(server.calls).toEqual([
+      'SyncServerInfo',
+      'DeviceToken',
+      'SyncPush',
+      'SyncPull',
+    ]);
     expect(await runner.status()).toEqual({
       paired: true,
+      enrolled: true,
       terminalId: DEVICE,
       pending: 0,
       needsReview: 0,
@@ -311,6 +345,72 @@ describe('SyncRunner', () => {
       ok: false,
       failure: 'SERVER',
     });
+  });
+});
+
+describe('SyncRunner y syncPull', () => {
+  it('stop espera el ciclo en curso antes de dejar cerrar la base', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    // El latido queda esperando hasta que se libere la compuerta.
+    const { runner } = setup({
+      ...ONLINE,
+      SyncServerInfo: async () => {
+        await gate;
+        return new TypeError('fetch failed');
+      },
+    });
+    runner.start();
+    const cycle = runner.runNow();
+    let stopped = false;
+    const stopping = runner.stop().then(() => (stopped = true));
+    await Promise.resolve();
+    expect(stopped).toBe(false);
+    release();
+    await cycle;
+    await stopping;
+    expect(stopped).toBe(true);
+  });
+
+  it('la primera sincronización enrola la caja; las siguientes siguen desde su versión', async () => {
+    const { runner, server } = setup(ONLINE);
+    expect((await runner.status()).enrolled).toBe(false);
+    await runner.runNow();
+    expect((await runner.status()).enrolled).toBe(true);
+    await runner.runNow();
+    expect(server.calls.filter((c) => c === 'SyncPull')).toHaveLength(2);
+  });
+
+  it('si el pull pierde la red, queda offline y reintenta en el ciclo normal', async () => {
+    const { runner, timer } = setup({
+      ...ONLINE,
+      SyncPull: () => new TypeError('fetch failed'),
+    });
+    runner.start();
+    await runner.runNow();
+    expect((await runner.status()).problem).toBe('offline');
+    expect(timer.last().ms).toBe(15_000);
+  });
+
+  it('si el pull es rechazado por identidad, espera como el push', async () => {
+    const { runner, timer } = setup({
+      ...ONLINE,
+      SyncPull: () => gqlError('UNAUTHENTICATED'),
+    });
+    runner.start();
+    await runner.runNow();
+    expect((await runner.status()).problem).toBe('auth');
+    expect(timer.last().ms).toBe(5 * 60_000);
+  });
+
+  it('sin push exitoso no hace pull', async () => {
+    const { db, runner, server } = setup({
+      ...ONLINE,
+      SyncPush: () => new TypeError('fetch failed'),
+    });
+    await sell(db, 1);
+    await runner.runNow();
+    expect(server.calls).not.toContain('SyncPull');
   });
 });
 

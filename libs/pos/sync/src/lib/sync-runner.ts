@@ -7,7 +7,9 @@
  * ciclo nunca la bloquea ni la espera.
  *
  * - Cada `intervalMs` (15 s): latido (`checkClock`, sin token) y, si la caja
- *   está emparejada, envío hasta vaciar el outbox. Sin emparejar el latido
+ *   está emparejada, envío hasta vaciar el outbox y pull de datos maestros
+ *   (`syncPull`). El primer pull enrola la caja: terminal, catálogo, medios
+ *   de pago y rangos DIAN. Sin emparejar el latido
  *   sigue (docs/arquitectura.md §5): la venta exige el reloj verificado, y una
  *   caja enrolada puede vender antes de emparejarse; sus eventos esperan.
  * - Si el servidor rechaza la identidad, espera `authBackoffMs` (5 min) antes
@@ -29,7 +31,11 @@ import {
   type SyncProblem,
   type SyncStatus,
 } from './sync-bridge';
-import { createGraphqlSyncTransport } from './sync-transport';
+import { pullChanges, type SyncPuller } from './sync-pull';
+import {
+  createGraphqlSyncTransport,
+  type SyncTransport,
+} from './sync-transport';
 import { type PushRoundResult, SyncWorker } from './sync-worker';
 
 export interface SyncRunnerOptions {
@@ -58,6 +64,7 @@ export class SyncRunner {
   private readonly schedule: SyncRunnerOptions['schedule'];
 
   private worker: SyncWorker | null = null;
+  private transport: (SyncTransport & SyncPuller) | null = null;
   private workerTerminal: string | null = null;
   private timer: { cancel(): void } | null = null;
   private running: Promise<void> | null = null;
@@ -85,10 +92,15 @@ export class SyncRunner {
     this.next(0);
   }
 
-  stop(): void {
+  /**
+   * Detiene el ciclo. La promesa termina cuando acaba el ciclo en curso, si
+   * lo hay: solo entonces se puede cerrar la base local.
+   */
+  stop(): Promise<void> {
     this.stopped = true;
     this.timer?.cancel();
     this.timer = null;
+    return this.running ?? Promise.resolve();
   }
 
   /** Un ciclo ya (si hay uno en curso, espera ese). */
@@ -116,6 +128,12 @@ export class SyncRunner {
         [],
       ),
     );
+    const [config] = await this.options.db.transaction((tx) =>
+      tx.query<{ n: number }>(
+        'SELECT COUNT(*) AS n FROM terminal_config WHERE id = 1',
+        [],
+      ),
+    );
     const problem =
       credential === null
         ? this.rejected
@@ -124,6 +142,7 @@ export class SyncRunner {
         : this.problem;
     return {
       paired: credential !== null,
+      enrolled: Number(config?.n ?? 0) > 0,
       terminalId: credential?.deviceId ?? null,
       pending: Number(counts?.pending ?? 0),
       needsReview: Number(counts?.review ?? 0),
@@ -192,6 +211,9 @@ export class SyncRunner {
       }
       const result = await worker.drain();
       wait = this.afterPush(result);
+      if (!result.authError && !result.networkError) {
+        wait = await this.pull(credential.deviceId);
+      }
     } catch {
       // Error inesperado (p. ej. la base): se reintenta en el ciclo normal.
       this.problem = 'server';
@@ -202,19 +224,7 @@ export class SyncRunner {
 
   /** Estado y próxima espera según el resultado del envío. */
   private afterPush(result: PushRoundResult): number {
-    if (result.authError) {
-      if (result.authCode === 'DEVICE_AUTH_FAILED') {
-        // DeviceSession ya borró la credencial rechazada.
-        this.rejected = true;
-        this.problem = 'pairing-required';
-      } else if (result.authCode === 'NOT_PAIRED') {
-        this.problem = this.rejected ? 'pairing-required' : 'not-paired';
-      } else {
-        this.problem = 'auth';
-        this.session.invalidate();
-      }
-      return this.authBackoffMs;
-    }
+    if (result.authError) return this.onAuthError(result.authCode);
     this.problem = result.networkError
       ? 'offline'
       : result.serverError
@@ -224,23 +234,57 @@ export class SyncRunner {
   }
 
   /**
+   * Pull de datos maestros. Un error de servidor no cambia la espera: los
+   * cambios llegan en el ciclo siguiente.
+   */
+  private async pull(terminal: string): Promise<number> {
+    try {
+      if (!this.transport) return this.intervalMs;
+      await pullChanges(this.options.db, this.transport, terminal);
+      return this.intervalMs;
+    } catch (error) {
+      if (error instanceof SyncTransportError) {
+        if (error.kind === 'auth') return this.onAuthError(error.code ?? null);
+        if (error.kind === 'network') {
+          this.problem = 'offline';
+          return this.intervalMs;
+        }
+      }
+      this.problem = 'server';
+      return this.intervalMs;
+    }
+  }
+
+  /** El servidor rechazó la identidad: estado y espera antes de reintentar. */
+  private onAuthError(code: string | null): number {
+    if (code === 'DEVICE_AUTH_FAILED') {
+      // DeviceSession ya borró la credencial rechazada.
+      this.rejected = true;
+      this.problem = 'pairing-required';
+    } else if (code === 'NOT_PAIRED') {
+      this.problem = this.rejected ? 'pairing-required' : 'not-paired';
+    } else {
+      this.problem = 'auth';
+      this.session.invalidate();
+    }
+    return this.authBackoffMs;
+  }
+
+  /**
    * Worker para la terminal de la credencial (otro si la caja se re-empareja).
    * Sin credencial (`null`) solo se usa para el latido, que no lleva terminal.
    */
   private workerFor(terminal: string | null): SyncWorker {
     if (!this.worker || terminal !== this.workerTerminal) {
-      this.worker = new SyncWorker(
-        this.options.db,
-        createGraphqlSyncTransport({
-          ...this.options.endpoint,
-          auth: this.session,
-        }),
-        {
-          terminalId: terminal ?? '',
-          appVersion: this.options.appVersion,
-          now: this.now,
-        },
-      );
+      this.transport = createGraphqlSyncTransport({
+        ...this.options.endpoint,
+        auth: this.session,
+      });
+      this.worker = new SyncWorker(this.options.db, this.transport, {
+        terminalId: terminal ?? '',
+        appVersion: this.options.appVersion,
+        now: this.now,
+      });
       this.workerTerminal = terminal;
     }
     return this.worker;

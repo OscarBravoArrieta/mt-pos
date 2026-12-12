@@ -63,6 +63,16 @@ describe('App', () => {
     expect(status?.querySelector('a')?.getAttribute('href')).toBe('/emparejar');
   });
 
+  it('recién emparejada avisa que descarga sus datos', async () => {
+    const bridge = new FakeSyncBridge();
+    bridge.current = syncStatus({ enrolled: false });
+    const fixture = await render(bridge);
+    const status = (fixture.nativeElement as HTMLElement).querySelector(
+      'pos-sync-indicator [role="status"]',
+    );
+    expect(status?.textContent).toContain('Descargando sus datos');
+  });
+
   it('con la caja al día no muestra avisos', async () => {
     const fixture = await render(new FakeSyncBridge());
     const compiled = fixture.nativeElement as HTMLElement;

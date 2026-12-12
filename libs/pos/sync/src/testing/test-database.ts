@@ -20,6 +20,7 @@ const MIGRATIONS = [
   'local-sync.sql',
   '002-pos-sales.sql',
   '003-pos-sync-hardening.sql',
+  '004-pos-sync-pull.sql',
 ];
 const SCHEMA = MIGRATIONS.map((file) =>
   readFileSync(

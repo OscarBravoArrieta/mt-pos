@@ -122,6 +122,19 @@ Cada caja tiene su propia base SQLite y registra todo como eventos inmutables. L
 4. La caja pide `syncPull(desdeVersion)` y aplica los cambios. Una suscripción GraphQL solo avisa que hay novedades; los datos siempre llegan por pull.
 5. Si la caja estuvo offline más de lo que guarda el `change_log`, hace una recarga completa del catálogo.
 
+**`syncPull` (decidido el 11 dic 2026; tipos en `libs/shared/contracts/src/lib/sync-pull.ts`):**
+
+- **Bitácora.** Triggers de Postgres escriben `ChangeLog` en la misma transacción que el cambio. Así ningún camino de escritura se la salta: ni app-admin ni los scripts. Cubren la terminal, las variantes (y su producto), los medios de pago y los rangos DIAN. Mover solo `nextNumber` de un rango no se anota.
+- **Orden de commit.** Quien escribe en la bitácora toma antes un bloqueo de transacción (`pg_advisory_xact_lock`), una vez por sentencia y antes de tocar filas. Así las versiones se ven en orden de commit, y la caja no se salta una versión que se confirmó tarde. Las escrituras de datos maestros de un tenant van en fila; las ventas no pasan por ahí.
+- **Consulta.** `syncPull(terminalId, sinceVersion, limit)` devuelve `{ toVersion, hasMore, changes[] }`.
+  - Cada cambio trae la fila vigente, una sola vez por página y en orden de versión.
+  - Solo llega lo global, lo de la sucursal de la caja, su propia terminal y sus rangos. Un rango de otra terminal llega sin datos.
+  - Con `sinceVersion = 0` llega todo: es la carga inicial. La migración rellenó la bitácora con lo que ya existía. Mientras la bitácora no se pode, esa misma consulta sirve de recarga completa.
+- **En la caja.** Cada página se aplica en una transacción local junto con `sync_state.last_pulled_version`.
+  - La primera página enrola la caja (`terminal_config`).
+  - Lo borrado queda inactivo, nunca se borra.
+  - Un rango nuevo abre su `numbering_cursor`. Uno existente solo cambia tope, vigencia y estado; `next_number` lo mueve únicamente la venta (regla 6).
+
 **Lote de `syncPush`** (decidido el 30 nov 2026; tipos en `libs/shared/contracts/src/lib/sync-push.ts`):
 
 - **Envío:** `{ terminalId, deviceSentAt, appVersion, protocolVersion, events[] }`, con los eventos en orden de `localSeq`.
@@ -316,12 +329,13 @@ El backend en ejecución usa `ControlPlaneTenantResolver` con el tenant del JWT 
    - Si el token falta o el servidor lo rechaza, los eventos quedan en el outbox y se reenvían. Es un error de tipo `auth`: no marca la caja offline.
    - Si el servidor rechaza el secreto (`DEVICE_AUTH_FAILED`), la caja borra la credencial y hay que emparejarla de nuevo, sin perder nada del outbox.
 
-6. **Sync en la caja de escritorio (decidido el 11 dic 2026).** El proceso principal de Electron abre la base local cifrada y corre `SyncRunner` (`libs/pos/sync`) en segundo plano. Cada 15 s mide el reloj y, si la caja está emparejada, vacía el outbox. Nunca bloquea una venta.
+6. **Sync en la caja de escritorio (decidido el 11 dic 2026).** El proceso principal de Electron abre la base local cifrada y corre `SyncRunner` (`libs/pos/sync`) en segundo plano. Cada 15 s mide el reloj y, si la caja está emparejada, vacía el outbox y pide los cambios de `syncPull`. El primer pull enrola la caja. Nunca bloquea una venta.
    - La dirección del servidor sale de `POS_BACKEND_URL` en desarrollo. La caja instalada solo lee `backend.json` (`{ "graphqlUrl": "…" }`) en su carpeta de datos, así que una variable de entorno no puede redirigirla. Solo HTTPS, salvo `localhost`.
    - Sin emparejar, la caja igual mide el reloj, porque la venta lo exige. Si está enrolada, puede vender, y sus eventos esperan en el outbox.
    - La interfaz ve el estado por el puente IPC `mtPosSync`: `status()` y `pair(código)`, con el mismo control de remitente que el hardware. El estado trae emparejada o no, terminal, pendientes, última sync y un problema: `not-paired`, `pairing-required`, `auth`, `offline`, `server`, `not-configured` o `local-db`. No cruzan secretos, tokens ni la dirección del servidor.
    - Un rechazo de identidad espera 5 minutos antes de reintentar. Con `DEVICE_AUTH_FAILED` el estado pide emparejar de nuevo, y la caja sigue vendiendo.
-   - app-pos muestra un aviso con el problema. Una caja que nunca se emparejó abre la pantalla `/emparejar`, que pide el código `XXXX-XXXX`.
+   - app-pos muestra un aviso con el problema, o «descargando sus datos» mientras la caja emparejada aún no está enrolada. Una caja que nunca se emparejó abre la pantalla `/emparejar`, que pide el código `XXXX-XXXX`.
+   - Al cerrar la app se espera el ciclo en curso antes de cerrar la base local.
 
 Al cliente solo le llega un código (`UNAUTHENTICATED`, `DEVICE_AUTH_FAILED`, `PAIRING_CODE_INVALID`, `FORBIDDEN`). El motivo queda en el log del servidor, sin secretos ni tokens.
 
@@ -329,7 +343,8 @@ Pendientes de esta entrega:
 
 - Comando para revocar una caja. Mientras tanto: `revokedAt` en `DeviceRegistration`.
 - Bloqueo del sync de un tenant `SUSPENDED`.
-- Enrolar la caja desde el servidor (`terminal_config`, catálogo, medios de pago y rango DIAN, con `syncPull`). Hoy solo lo hace el arnés de pruebas.
+- Llevar por `syncPull` lo que falta para vender de verdad: usuarios con PIN, roles, impuestos de cada producto y códigos de barras.
+- Podar la bitácora y la recarga completa cuando la caja quedó por debajo de lo podado.
 - El sync en Android, junto con el adaptador SQLite y el Keystore.
 - Guardar la credencial rechazada como respaldo en vez de borrarla, para el caso de un backend mal configurado.
 

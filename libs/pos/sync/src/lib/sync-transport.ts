@@ -1,4 +1,5 @@
 import type {
+  SyncPullResponse,
   SyncPushRequest,
   SyncPushResponse,
 } from '@mt-pos/shared-contracts';
@@ -8,6 +9,7 @@ import {
   graphqlRequest,
   SyncTransportError,
 } from './graphql-client';
+import type { SyncPuller } from './sync-pull';
 
 export { SyncTransportError, type FetchLike };
 
@@ -45,13 +47,22 @@ const SYNC_PUSH_MUTATION = `mutation SyncPush($input: SyncPushInput!) {
   }
 }`;
 
+const SYNC_PULL_QUERY = `query SyncPull($input: SyncPullInput!) {
+  syncPull(input: $input) {
+    serverTime
+    toVersion
+    hasMore
+    changes { version entity entityId data }
+  }
+}`;
+
 const SERVER_INFO_QUERY = `query SyncServerInfo {
   syncServerInfo { serverTime serverProtocolMin }
 }`;
 
 /**
- * Transporte GraphQL contra `syncPush` y `syncServerInfo` del backend.
- * `syncPush` lleva el token de la caja; si el servidor lo rechaza (venció
+ * Transporte GraphQL contra `syncPush`, `syncPull` y `syncServerInfo` del
+ * backend. `syncPush` y `syncPull` llevan el token de la caja; si el servidor lo rechaza (venció
  * antes de lo previsto, llaves rotadas), pide otro y reintenta una vez.
  * `syncServerInfo` es pública: el reloj se mide aunque la caja no tenga token.
  */
@@ -60,7 +71,7 @@ export function createGraphqlSyncTransport(
     readonly auth?: AccessTokenProvider;
     readonly headers?: Record<string, string>;
   },
-): SyncTransport {
+): SyncTransport & SyncPuller {
   const { auth, headers = {} } = options;
 
   async function authorized<T>(
@@ -94,6 +105,8 @@ export function createGraphqlSyncTransport(
   return {
     push: (input) =>
       authorized<SyncPushResponse>(SYNC_PUSH_MUTATION, { input }, 'syncPush'),
+    pull: (input) =>
+      authorized<SyncPullResponse>(SYNC_PULL_QUERY, { input }, 'syncPull'),
     serverInfo: () =>
       graphqlRequest<SyncServerInfo>(
         options,

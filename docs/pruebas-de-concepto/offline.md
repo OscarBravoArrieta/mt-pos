@@ -86,7 +86,7 @@ El paquete trae binarios precompilados con N-API: no hubo que compilar nada para
 - **«Cajas Electron»:** la simulación con fallas de red usa la base cifrada real del escritorio pero corre en Node, no dentro de Electron. **Cerrada en parte el 11 dic 2026:** `tools/offline-poc/desktop-sync.ts` corre dos cajas, cada una en su proceso de Electron, contra el backend real. Usan el arranque del sync de `app-pos-desktop`: venden sin emparejar, se emparejan con `pair-device`, sincronizan solas y, tras reiniciar, envían lo pendiente. Las fallas de red inyectadas siguen probándose solo en Node.
 - **`StockBalance` no se materializa:** el servidor solo registra movimientos, así que no se probó la contención de dos cajas actualizando el mismo saldo. Se probó que el stock, como suma de movimientos, cuadra.
 - **Android:** el adaptador de `@capacitor-community/sqlite`, que es asíncrono, no se probó.
-- **Otros:** el CUDE real y el registro de contingencias (`fiscal_incident`) quedan fuera. `syncPull` (terminal, catálogo, medios de pago y rangos) se probó el 11 dic 2026 con las dos cajas Electron: se enrolan por pull y reciben un cambio de precio. La interfaz y el IPC tienen pruebas unitarias.
+- **Otros:** el CUDE real y el registro de contingencias (`fiscal_incident`) quedan fuera. `syncPull` (terminal, catálogo, medios de pago y rangos) se probó el 11 dic 2026 con las dos cajas Electron: se enrolan por pull y reciben un cambio de precio. El 12 dic 2026 se agregaron las tarifas de impuestos: cada caja vende con IVA 19 % e INC de bolsas, y el servidor guarda el mismo impuesto. La interfaz y el IPC tienen pruebas unitarias.
 
 ## 6. Si una caja pierde la llave de su base
 

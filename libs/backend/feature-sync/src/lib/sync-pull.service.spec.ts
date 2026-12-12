@@ -2,7 +2,8 @@
 // la migración de la bitácora (triggers de ChangeLog) aplicada. Se saltan si
 // no hay TENANT_DATABASE_URL (por ejemplo en el CI, sin secretos) o si esa
 // base aún no tiene la migración 20261211150000_change_log_triggers; en ese
-// caso lo avisan en la salida.
+// caso lo avisan en la salida. Las de impuestos necesitan además la migración
+// 20261212150000_change_log_taxes.
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { BadRequestException } from '@nestjs/common';
@@ -17,8 +18,10 @@ import { newId } from '@mt-pos/shared-domain';
 import type { ClsService } from 'nestjs-cls';
 import {
   POC_IDS,
+  POC_TAX_IDS,
   createTerminal,
   seedReferenceData,
+  seedTaxedProducts,
   type PocTerminal,
 } from '../testing/poc-fixtures';
 import { SyncPullService } from './sync-pull.service';
@@ -27,8 +30,8 @@ const envFile = join(import.meta.dirname, '../../../../../.env');
 if (existsSync(envFile)) process.loadEnvFile(envFile);
 const hasDatabase = Boolean(process.env['TENANT_DATABASE_URL']);
 
-/** ¿La base de prueba ya tiene los triggers de la bitácora? */
-async function hasChangeLogTriggers(): Promise<boolean> {
+/** ¿Qué triggers de la bitácora tiene ya la base de prueba? */
+async function changeLogTriggers(): Promise<{ base: boolean; taxes: boolean }> {
   const cls = { get: () => POC_TENANT_ID } as unknown as ClsService;
   const probe = new TenantPrismaService(
     cls,
@@ -36,18 +39,30 @@ async function hasChangeLogTriggers(): Promise<boolean> {
   );
   try {
     const prisma = await probe.clientFor(POC_TENANT_ID);
-    const [row] = await prisma.$queryRaw<{ n: bigint }[]>`
-      SELECT COUNT(*) AS n FROM pg_trigger WHERE tgname = 'ProductVariant_change_log'`;
-    return (row?.n ?? 0n) > 0n;
+    const rows = await prisma.$queryRaw<{ tgname: string }[]>`
+      SELECT tgname FROM pg_trigger
+      WHERE tgname IN ('ProductVariant_change_log', 'ProductTax_change_log')`;
+    const names = new Set(rows.map((r) => r.tgname));
+    return {
+      base: names.has('ProductVariant_change_log'),
+      taxes: names.has('ProductTax_change_log'),
+    };
   } finally {
     await probe.onModuleDestroy();
   }
 }
 
-const migrated = hasDatabase && (await hasChangeLogTriggers());
+const triggers = hasDatabase
+  ? await changeLogTriggers()
+  : { base: false, taxes: false };
+const migrated = triggers.base;
 if (hasDatabase && !migrated) {
   console.warn(
     'syncPull: se saltan las pruebas de integración; falta aplicar la migración 20261211150000_change_log_triggers a la base de TENANT_DATABASE_URL.',
+  );
+} else if (hasDatabase && !triggers.taxes) {
+  console.warn(
+    'syncPull: se saltan las pruebas de impuestos; falta aplicar la migración 20261212150000_change_log_taxes a la base de TENANT_DATABASE_URL.',
   );
 }
 
@@ -91,6 +106,7 @@ describe.skipIf(!migrated)('syncPull contra la base real', () => {
     prisma = await tenantPrisma.clientFor(POC_TENANT_ID);
     service = new SyncPullService(tenantPrisma);
     await seedReferenceData(prisma);
+    await seedTaxedProducts(prisma);
     startVersion = await latestVersion();
     terminal = await createTerminal(prisma, 'Caja pull A');
     other = await createTerminal(prisma, 'Caja pull B');
@@ -258,5 +274,181 @@ describe.skipIf(!migrated)('syncPull contra la base real', () => {
   it('una terminal desconocida no recibe nada', async () => {
     const page = await service.pull({ terminalId: newId(), sinceVersion: '0' });
     expect(page).toMatchObject({ toVersion: '0', hasMore: false, changes: [] });
+  });
+
+  describe.skipIf(!triggers.taxes)('impuestos', () => {
+    const T = POC_TAX_IDS;
+    const lastOf = (changes: SyncChange[], entity: string, id: string) =>
+      changes.filter((c) => c.entity === entity && c.entityId === id).at(-1);
+
+    it('la carga inicial trae las tarifas con sus versiones y los impuestos de cada variante', async () => {
+      const { changes } = await pullAll(terminal.terminalId, '0');
+
+      expect(lastOf(changes, 'TaxRate', T.iva19RateId)?.data).toEqual({
+        taxId: T.ivaTaxId,
+        taxCode: 'IVA',
+        kind: 'VAT',
+        dianTaxCode: '01',
+        name: 'IVA 19 %',
+        calculation: 'PERCENT',
+        rate: '19.0000',
+        amountPerUnit: null,
+        unitBasis: null,
+        seriesCode: 'IVA_19',
+        validFrom: '2017-01-01T05:00:00.000Z',
+        validTo: null,
+        active: true,
+      });
+      expect(lastOf(changes, 'TaxRate', T.bolsa2025RateId)?.data).toMatchObject(
+        {
+          amountPerUnit: '70.0000',
+          seriesCode: 'INC_BOLSA',
+          validTo: '2026-01-01T05:00:00.000Z',
+        },
+      );
+      expect(lastOf(changes, 'TaxRate', T.bolsa2026RateId)?.data).toMatchObject(
+        {
+          amountPerUnit: '73.0000',
+          validTo: null,
+        },
+      );
+      expect(
+        lastOf(changes, 'ProductVariant', T.gaseosaVariantId)?.data,
+      ).toMatchObject({
+        price: '2380.00',
+        priceIncludesTax: true,
+        taxes: [{ taxId: T.ivaTaxId, rateId: T.iva19RateId }],
+      });
+      expect(
+        lastOf(changes, 'ProductVariant', POC_IDS.variantId)?.data,
+      ).toMatchObject({ taxes: [] });
+    });
+
+    it('asignar o quitar un impuesto al producto reenvía sus variantes', async () => {
+      const since = await latestVersion();
+      await prisma.productTax.update({
+        where: {
+          productId_taxId: {
+            productId: T.bolsaProductId,
+            taxId: T.bolsaTaxId,
+          },
+        },
+        data: { rateId: T.bolsa2026RateId },
+      });
+      try {
+        const { changes } = await pullAll(terminal.terminalId, since);
+        expect(
+          lastOf(changes, 'ProductVariant', T.bolsaVariantId)?.data,
+        ).toMatchObject({
+          taxes: [{ taxId: T.bolsaTaxId, rateId: T.bolsa2026RateId }],
+        });
+      } finally {
+        await prisma.productTax.update({
+          where: {
+            productId_taxId: {
+              productId: T.bolsaProductId,
+              taxId: T.bolsaTaxId,
+            },
+          },
+          data: { rateId: T.bolsa2025RateId },
+        });
+      }
+    });
+
+    it('quitar el impuesto deja la variante sin impuestos; volver a asignarlo lo trae', async () => {
+      const key = {
+        productId_taxId: {
+          productId: T.gaseosaProductId,
+          taxId: T.ivaTaxId,
+        },
+      };
+      const since = await latestVersion();
+      await prisma.productTax.delete({ where: key });
+      let removed: SyncChange[] = [];
+      try {
+        removed = (await pullAll(terminal.terminalId, since)).changes;
+      } finally {
+        await prisma.productTax.create({
+          data: {
+            productId: T.gaseosaProductId,
+            taxId: T.ivaTaxId,
+            rateId: T.iva19RateId,
+          },
+        });
+      }
+      expect(
+        lastOf(removed, 'ProductVariant', T.gaseosaVariantId)?.data,
+      ).toMatchObject({ taxes: [] });
+      const restored = await pullAll(terminal.terminalId, since);
+      expect(
+        lastOf(restored.changes, 'ProductVariant', T.gaseosaVariantId)?.data,
+      ).toMatchObject({
+        taxes: [{ taxId: T.ivaTaxId, rateId: T.iva19RateId }],
+      });
+    });
+
+    it('borrar el impuesto deja inactivas todas sus tarifas', async () => {
+      const since = await latestVersion();
+      await prisma.tax.update({
+        where: { id: T.bolsaTaxId },
+        data: { deletedAt: new Date() },
+      });
+      let changes: SyncChange[] = [];
+      try {
+        changes = (await pullAll(terminal.terminalId, since)).changes;
+      } finally {
+        await prisma.tax.update({
+          where: { id: T.bolsaTaxId },
+          data: { deletedAt: null },
+        });
+      }
+      for (const id of [T.bolsa2025RateId, T.bolsa2026RateId]) {
+        expect(lastOf(changes, 'TaxRate', id)?.data).toMatchObject({
+          active: false,
+        });
+      }
+    });
+
+    it('una tarifa nueva de la serie llega; un cambio del impuesto reenvía sus tarifas', async () => {
+      const since = await latestVersion();
+      const futureId = newId();
+      await prisma.taxRate.create({
+        data: {
+          id: futureId,
+          taxId: T.ivaTaxId,
+          name: 'IVA prueba futura',
+          calculation: 'PERCENT',
+          rate: '19',
+          seriesCode: `PRUEBA_${futureId.slice(-8)}`,
+          validFrom: new Date('2030-01-01T05:00:00.000Z'),
+        },
+      });
+      await prisma.tax.update({
+        where: { id: T.ivaTaxId },
+        data: { name: `IVA ${futureId.slice(-4)}` },
+      });
+      try {
+        const { changes } = await pullAll(terminal.terminalId, since);
+        expect(lastOf(changes, 'TaxRate', futureId)?.data).toMatchObject({
+          validFrom: '2030-01-01T05:00:00.000Z',
+          active: true,
+        });
+        // El cambio del impuesto anota todas sus tarifas.
+        expect(lastOf(changes, 'TaxRate', T.iva19RateId)).toBeDefined();
+      } finally {
+        await prisma.taxRate.update({
+          where: { id: futureId },
+          data: { deletedAt: new Date() },
+        });
+        await prisma.tax.update({
+          where: { id: T.ivaTaxId },
+          data: { name: 'IVA' },
+        });
+      }
+      const after = await pullAll(terminal.terminalId, since);
+      expect(lastOf(after.changes, 'TaxRate', futureId)?.data).toMatchObject({
+        active: false,
+      });
+    });
   });
 });

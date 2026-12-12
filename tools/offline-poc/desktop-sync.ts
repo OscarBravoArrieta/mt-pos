@@ -22,8 +22,10 @@ import type { ClsService } from 'nestjs-cls';
 import { registerLocalTenant } from '../../libs/backend/tenancy/src/testing/local-tenant';
 import {
   POC_IDS,
+  POC_TAX_IDS,
   createTerminal,
   seedReferenceData,
+  seedTaxedProducts,
 } from '../../libs/backend/feature-sync/src/testing/poc-fixtures';
 import type { CajaSetup } from './caja';
 import type { Check } from './verify';
@@ -184,6 +186,7 @@ async function main(): Promise<void> {
   try {
     const prisma = await tenantPrisma.clientFor(POC_TENANT_ID);
     await seedReferenceData(prisma);
+    await seedTaxedProducts(prisma);
     const variant = await prisma.productVariant.findUniqueOrThrow({
       where: { id: POC_IDS.variantId },
     });
@@ -223,6 +226,10 @@ async function main(): Promise<void> {
             validTo: '2027-12-31',
           },
           cashierId: POC_IDS.cashierId,
+          taxed: {
+            gaseosaVariantId: POC_TAX_IDS.gaseosaVariantId,
+            bolsaVariantId: POC_TAX_IDS.bolsaVariantId,
+          },
         };
         const issued = await issuePairingCodeFromEnv(process.env, {
           tenant: TENANT_SLUG,
@@ -265,28 +272,103 @@ async function main(): Promise<void> {
 
     // Servidor: cada terminal tiene todas sus ventas, sin huecos de local_seq.
     const checks = results.flat();
+    const expectedSales = SALES * 2 + 1;
     for (const c of cajas) {
       const sales = await prisma.sale.findMany({
         where: { terminalId: c.setup.terminalId },
-        select: { localSeq: true, lines: { select: { unitPrice: true } } },
+        select: {
+          localSeq: true,
+          taxTotal: true,
+          lines: {
+            select: {
+              variantId: true,
+              unitPrice: true,
+              taxTotal: true,
+              taxes: {
+                select: {
+                  taxId: true,
+                  rate: true,
+                  amountPerUnit: true,
+                  base: true,
+                  taxableUnits: true,
+                  amount: true,
+                  kind: true,
+                  dianTaxCode: true,
+                },
+              },
+            },
+            orderBy: { lineNumber: 'asc' },
+          },
+        },
         orderBy: { localSeq: 'asc' },
       });
       const prices = [
         ...new Set(
-          sales.flatMap((s) => s.lines.map((l) => l.unitPrice.toFixed(2))),
+          sales.flatMap((s) =>
+            s.lines
+              .filter((l) => l.variantId === variant.id)
+              .map((l) => l.unitPrice.toFixed(2)),
+          ),
         ),
       ];
       const seqs = sales.map((s) => Number(s.localSeq));
       const contiguous = seqs.every((s, i) => i === 0 || s === seqs[i - 1] + 1);
       checks.push({
-        name: `${c.name}: el servidor tiene sus ${SALES * 2} ventas`,
-        ok: sales.length === SALES * 2 && contiguous,
+        name: `${c.name}: el servidor tiene sus ${expectedSales} ventas`,
+        ok: sales.length === expectedSales && contiguous,
         detail: `${sales.length} ventas, local_seq ${seqs[0]}…${seqs.at(-1)}`,
       });
       checks.push({
         name: `${c.name}: vendió al precio viejo y luego al nuevo`,
         ok: prices.length === 2 && prices.includes(newPrice),
         detail: prices.join(', '),
+      });
+      // La venta con impuestos llega con la copia de las tarifas aplicadas.
+      const taxedSale = sales.find((s) =>
+        s.lines.some((l) => l.variantId === POC_TAX_IDS.gaseosaVariantId),
+      );
+      const taxLines = (taxedSale?.lines ?? []).flatMap((l) =>
+        l.taxes.map((t) => ({
+          taxId: t.taxId,
+          rate: t.rate?.toFixed(4) ?? null,
+          amountPerUnit: t.amountPerUnit?.toFixed(4) ?? null,
+          base: t.base.toFixed(2),
+          taxableUnits: t.taxableUnits?.toFixed(4) ?? null,
+          amount: t.amount.toFixed(2),
+          kind: t.kind,
+          dianTaxCode: t.dianTaxCode,
+        })),
+      );
+      const expectedTaxes = [
+        {
+          taxId: POC_TAX_IDS.ivaTaxId,
+          rate: '19.0000',
+          amountPerUnit: null,
+          base: '2000.00',
+          taxableUnits: null,
+          amount: '380.00',
+          kind: 'VAT',
+          dianTaxCode: '01',
+        },
+        {
+          taxId: POC_TAX_IDS.bolsaTaxId,
+          rate: null,
+          amountPerUnit: '73.0000',
+          base: '2.00',
+          taxableUnits: '2.0000',
+          amount: '146.00',
+          kind: 'CONSUMPTION',
+          dianTaxCode: '22',
+        },
+      ];
+      checks.push({
+        name: `${c.name}: el servidor guardó el impuesto de la venta y cada SaleLineTax con su código DIAN`,
+        ok:
+          taxedSale?.taxTotal.toFixed(2) === '526.00' &&
+          JSON.stringify(taxLines) === JSON.stringify(expectedTaxes),
+        detail: `taxTotal ${taxedSale?.taxTotal.toFixed(2)}; ${taxLines
+          .map((t) => `${t.dianTaxCode} ${t.amount}`)
+          .join(' + ')}`,
       });
     }
 

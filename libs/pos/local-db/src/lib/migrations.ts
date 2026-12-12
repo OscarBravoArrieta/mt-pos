@@ -20,6 +20,7 @@ export const LOCAL_MIGRATION_FILES: readonly {
   { version: 2, file: '002-pos-sales.sql' },
   { version: 3, file: '003-pos-sync-hardening.sql' },
   { version: 4, file: '004-pos-sync-pull.sql' },
+  { version: 5, file: '005-pos-taxes.sql' },
 ];
 
 /** PRAGMA de conexión: se fijan al abrir, fuera de cualquier transacción. */

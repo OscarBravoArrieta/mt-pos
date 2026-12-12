@@ -80,6 +80,153 @@ export async function seedReferenceData(prisma: TenantPrismaClient) {
   });
 }
 
+/**
+ * Impuestos y productos gravados de prueba (docs/specs/motor-impuestos.md):
+ * IVA 19 % y el INC a las bolsas plásticas, $70 en 2025 y $73 desde 2026.
+ */
+export const POC_TAX_IDS = {
+  ivaTaxId: '0193a3e0-0000-7000-8000-00000000e001',
+  iva19RateId: '0193a3e0-0000-7000-8000-00000000e002',
+  bolsaTaxId: '0193a3e0-0000-7000-8000-00000000e003',
+  bolsa2025RateId: '0193a3e0-0000-7000-8000-00000000e004',
+  bolsa2026RateId: '0193a3e0-0000-7000-8000-00000000e005',
+  gaseosaProductId: '0193a3e0-0000-7000-8000-00000000e006',
+  gaseosaVariantId: '0193a3e0-0000-7000-8000-00000000e007',
+  bolsaProductId: '0193a3e0-0000-7000-8000-00000000e008',
+  bolsaVariantId: '0193a3e0-0000-7000-8000-00000000e009',
+} as const;
+
+/** Medianoche en hora de Colombia (UTC−5), como las vigencias de las tarifas. */
+const colombiaMidnight = (isoDate: string) =>
+  new Date(`${isoDate}T05:00:00.000Z`);
+
+/** Requiere `seedReferenceData` (unidad). Idempotente. */
+export async function seedTaxedProducts(prisma: TenantPrismaClient) {
+  const ids = POC_TAX_IDS;
+  await prisma.tax.upsert({
+    where: { id: ids.ivaTaxId },
+    update: {},
+    // Códigos de tributo del anexo técnico de la DIAN: 01 IVA, 22 INC bolsas.
+    create: {
+      id: ids.ivaTaxId,
+      code: 'IVA',
+      name: 'IVA',
+      kind: 'VAT',
+      dianTaxCode: '01',
+    },
+  });
+  await prisma.tax.upsert({
+    where: { id: ids.bolsaTaxId },
+    update: {},
+    create: {
+      id: ids.bolsaTaxId,
+      code: 'INC_BOLSA',
+      name: 'INC bolsas plásticas',
+      kind: 'CONSUMPTION',
+      dianTaxCode: '22',
+    },
+  });
+  await prisma.taxRate.upsert({
+    where: { id: ids.iva19RateId },
+    update: {},
+    create: {
+      id: ids.iva19RateId,
+      taxId: ids.ivaTaxId,
+      name: 'IVA 19 %',
+      calculation: 'PERCENT',
+      rate: '19',
+      seriesCode: 'IVA_19',
+      validFrom: colombiaMidnight('2017-01-01'),
+    },
+  });
+  await prisma.taxRate.upsert({
+    where: { id: ids.bolsa2025RateId },
+    update: {},
+    create: {
+      id: ids.bolsa2025RateId,
+      taxId: ids.bolsaTaxId,
+      name: 'INC bolsa 2025',
+      calculation: 'PER_UNIT',
+      amountPerUnit: '70',
+      unitBasis: 'unidad',
+      seriesCode: 'INC_BOLSA',
+      validFrom: colombiaMidnight('2025-01-01'),
+      validTo: colombiaMidnight('2026-01-01'),
+    },
+  });
+  await prisma.taxRate.upsert({
+    where: { id: ids.bolsa2026RateId },
+    update: {},
+    create: {
+      id: ids.bolsa2026RateId,
+      taxId: ids.bolsaTaxId,
+      name: 'INC bolsa 2026',
+      calculation: 'PER_UNIT',
+      amountPerUnit: '73',
+      unitBasis: 'unidad',
+      seriesCode: 'INC_BOLSA',
+      validFrom: colombiaMidnight('2026-01-01'),
+    },
+  });
+  // Gaseosa: $2.380 con IVA 19 % incluido (caso 1 de la spec).
+  await prisma.product.upsert({
+    where: { id: ids.gaseosaProductId },
+    update: {},
+    create: {
+      id: ids.gaseosaProductId,
+      kind: 'STANDARD',
+      name: 'Gaseosa 400 ml',
+      unitId: POC_IDS.unitId,
+    },
+  });
+  await prisma.productVariant.upsert({
+    where: { id: ids.gaseosaVariantId },
+    update: {},
+    create: {
+      id: ids.gaseosaVariantId,
+      productId: ids.gaseosaProductId,
+      sku: 'POC-GASEOSA-400',
+      name: 'Gaseosa 400 ml',
+      price: '2380',
+      isDefault: true,
+    },
+  });
+  // Bolsa: $73 con el INC incluido; apunta a la tarifa de 2025 de su serie
+  // (caso 12): en 2026 se cobra la versión de $73.
+  await prisma.product.upsert({
+    where: { id: ids.bolsaProductId },
+    update: {},
+    create: {
+      id: ids.bolsaProductId,
+      kind: 'STANDARD',
+      name: 'Bolsa plástica',
+      unitId: POC_IDS.unitId,
+    },
+  });
+  await prisma.productVariant.upsert({
+    where: { id: ids.bolsaVariantId },
+    update: {},
+    create: {
+      id: ids.bolsaVariantId,
+      productId: ids.bolsaProductId,
+      sku: 'POC-BOLSA',
+      name: 'Bolsa plástica',
+      price: '73',
+      isDefault: true,
+    },
+  });
+  for (const [productId, taxId, rateId] of [
+    [ids.gaseosaProductId, ids.ivaTaxId, ids.iva19RateId],
+    [ids.bolsaProductId, ids.bolsaTaxId, ids.bolsa2025RateId],
+  ] as const) {
+    await prisma.productTax.upsert({
+      where: { productId_taxId: { productId, taxId } },
+      update: {},
+      create: { productId, taxId, rateId },
+    });
+  }
+}
+
 export interface PocTerminal {
   readonly terminalId: string;
   readonly numberingRangeId: string;

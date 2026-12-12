@@ -318,4 +318,79 @@ describe('pullChanges', () => {
     expect(await query('SELECT * FROM terminal_config')).toEqual([]);
     expect(await lastPulledVersion(db)).toBe('2');
   });
+
+  it('guarda las tarifas con sus versiones y los impuestos de cada variante', async () => {
+    const { db, query } = setup();
+    const IVA = '0193a3e0-0000-7000-8000-00000000d001';
+    const IVA_19 = '0193a3e0-0000-7000-8000-00000000d002';
+    const taxRate = (version: string, active = true): SyncChange => ({
+      version,
+      entity: 'TaxRate',
+      entityId: IVA_19,
+      data: {
+        taxId: IVA,
+        taxCode: 'IVA',
+        kind: 'VAT',
+        dianTaxCode: '01',
+        name: 'IVA 19 %',
+        calculation: 'PERCENT',
+        rate: '19.0000',
+        amountPerUnit: null,
+        unitBasis: null,
+        seriesCode: 'IVA_19',
+        validFrom: '2017-01-01T05:00:00.000Z',
+        validTo: null,
+        active,
+      },
+    });
+    const taxed = (
+      version: string,
+      taxes?: { taxId: string; rateId: string }[],
+    ) =>
+      ({
+        ...variant(version),
+        data: { ...(variant(version).data as object), taxes },
+      }) as SyncChange;
+
+    await pullChanges(
+      db,
+      fakePuller([
+        page('2', [taxRate('1'), taxed('2', [{ taxId: IVA, rateId: IVA_19 }])]),
+      ]).puller,
+      TERMINAL,
+    );
+    expect(
+      await query(
+        'SELECT tax_code, rate, series_code, valid_from, active FROM tax_rate',
+      ),
+    ).toEqual([
+      {
+        tax_code: 'IVA',
+        rate: '19.0000',
+        series_code: 'IVA_19',
+        valid_from: '2017-01-01T05:00:00.000Z',
+        active: 1,
+      },
+    ]);
+    expect(
+      await query('SELECT variant_id, tax_id, rate_id FROM variant_tax'),
+    ).toEqual([{ variant_id: VARIANT, tax_id: IVA, rate_id: IVA_19 }]);
+
+    // Un servidor anterior no envía impuestos: se conservan.
+    await pullChanges(
+      db,
+      fakePuller([page('3', [taxed('3')])]).puller,
+      TERMINAL,
+    );
+    expect(await query('SELECT rate_id FROM variant_tax')).toHaveLength(1);
+
+    // El producto queda excluido y la tarifa se borra: inactiva, no se borra.
+    await pullChanges(
+      db,
+      fakePuller([page('5', [taxed('4', []), taxRate('5', false)])]).puller,
+      TERMINAL,
+    );
+    expect(await query('SELECT * FROM variant_tax')).toEqual([]);
+    expect(await query('SELECT active FROM tax_rate')).toEqual([{ active: 0 }]);
+  });
 });

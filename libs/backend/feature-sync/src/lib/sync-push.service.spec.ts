@@ -15,9 +15,11 @@ import type { SyncEvent, SyncPushRequest } from '@mt-pos/shared-contracts';
 import type { ClsService } from 'nestjs-cls';
 import {
   POC_IDS,
+  POC_TAX_IDS,
   createTerminal,
   saleCompletedEvent,
   seedReferenceData,
+  seedTaxedProducts,
   type PocTerminal,
 } from '../testing/poc-fixtures';
 import type { SyncEventHandler } from './event-handler';
@@ -62,6 +64,7 @@ describe.skipIf(!hasDatabase)('syncPush contra la base real', () => {
   beforeAll(async () => {
     prisma = await tenantPrisma.client();
     await seedReferenceData(prisma);
+    await seedTaxedProducts(prisma);
     service = new SyncPushService(tenantPrisma, [new SaleCompletedHandler()]);
   });
 
@@ -248,6 +251,90 @@ describe.skipIf(!hasDatabase)('syncPush contra la base real', () => {
     await expect(
       prisma.syncRejection.count({ where: { eventId: event.eventId } }),
     ).resolves.toBe(1);
+  });
+
+  it('guarda la copia del impuesto con su clase y su código DIAN; sin ellos (caja anterior), nulos', async (ctx) => {
+    // La columna llega con 20261212160000_sale_line_tax_dian_code: sin ella
+    // (Neon antes de aplicarla) la prueba se salta.
+    const [column] = await prisma.$queryRaw<{ n: bigint }[]>`
+      SELECT COUNT(*) AS n FROM information_schema.columns
+       WHERE table_name = 'SaleLineTax' AND column_name = 'dianTaxCode'`;
+    if ((column?.n ?? 0n) === 0n) {
+      console.warn(
+        'syncPush: se salta la prueba de impuestos; falta aplicar la migración 20261212160000_sale_line_tax_dian_code.',
+      );
+      ctx.skip();
+    }
+    const terminal = await createTerminal(prisma, 'Caja prueba impuestos');
+    const taxedLine = (
+      event: SyncEvent,
+      tax: Record<string, unknown>,
+    ): SyncEvent => {
+      const [line] = payloadOf(event)['lines'] as Payload[];
+      return withPayload(event, {
+        subtotal: '2000.00',
+        taxTotal: '380.00',
+        total: '2380.00',
+        lines: [
+          {
+            ...line,
+            unitPrice: '2380.00',
+            subtotal: '2000.00',
+            taxTotal: '380.00',
+            total: '2380.00',
+            taxes: [
+              {
+                id: newId(),
+                taxId: POC_TAX_IDS.ivaTaxId,
+                rate: '19.0000',
+                amountPerUnit: null,
+                base: '2000.00',
+                taxableUnits: null,
+                amount: '380.00',
+                ...tax,
+              },
+            ],
+          },
+        ],
+      });
+    };
+    const current = taxedLine(saleCompletedEvent(terminal, 1, 1), {
+      kind: 'VAT',
+      dianTaxCode: '01',
+    });
+    const older = taxedLine(saleCompletedEvent(terminal, 2, 2), {});
+    const unknown = taxedLine(saleCompletedEvent(terminal, 3, 3), {
+      kind: 'FUTURO',
+    });
+    const response = await service.push(
+      batch(terminal, [current, older, unknown]),
+    );
+
+    expect(response.results.map((r) => r.error ?? r.status)).toEqual([
+      'APPLIED',
+      'APPLIED',
+      'INVALID_PAYLOAD',
+    ]);
+    const copies = await prisma.saleLineTax.findMany({
+      where: {
+        line: { saleId: { in: [current.aggregateId, older.aggregateId] } },
+      },
+      select: {
+        kind: true,
+        dianTaxCode: true,
+        amount: true,
+        line: { select: { saleId: true } },
+      },
+    });
+    const bySale = new Map(copies.map((c) => [c.line.saleId, c]));
+    expect(bySale.get(current.aggregateId)).toMatchObject({
+      kind: 'VAT',
+      dianTaxCode: '01',
+    });
+    expect(bySale.get(older.aggregateId)).toMatchObject({
+      kind: null,
+      dianTaxCode: null,
+    });
   });
 
   it('tipo sin soporte, versión sin conversor o payload inválido: REJECTED con su código', async () => {

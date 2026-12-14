@@ -1575,6 +1575,9 @@ model SyncConflict {
   // Reenviar el mismo evento en conflicto no crea otra fila.
   @@unique([eventId, terminalId])
   @@index([resolvedAt])
+  // Mayor localSeq de una terminal (TerminalProgress): en cada sync y al
+  // emparejar (docs/arquitectura.md §5, «Base local desactualizada»).
+  @@index([terminalId, localSeq])
 }
 
 /// Eventos del push rechazados por una regla de negocio (EventStatus.REJECTED):

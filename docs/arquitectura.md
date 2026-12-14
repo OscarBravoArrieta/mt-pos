@@ -354,8 +354,18 @@ El backend en ejecución usa `ControlPlaneTenantResolver` con el tenant del JWT 
      - El servidor cuenta lo que tiene en `ProcessedEvent` y en `SyncConflict` de esa terminal, salvo los `TERMINAL_MISMATCH`: guardan la terminal que declaró otra caja.
      - Orden de despliegue: el backend antes que las cajas. Un backend anterior no conoce `lastLocalSeq` y rechaza el emparejamiento.
      - Límites conocidos:
-       - Si se restaura una copia vieja de la base en el mismo equipo, la credencial sigue sirviendo y la caja no se empareja de nuevo, así que esta verificación no corre. El servidor solo se entera por los conflictos `LOCAL_SEQ_REUSED`, cuando los tiquetes ya están impresos. Pendiente: que `syncPush`/`syncPull` devuelvan el mayor `localSeq` recibido y que la caja alerte si va atrás.
        - Verificar y canjear no es atómico: van en dos bases. Un clon con el mismo `local_seq` que la caja original, durante un `--replace` con la original aún activa, podría pasar. Requiere un error de operación; se acepta.
+   - **Base restaurada sin emparejar de nuevo (decidido el 14 dic 2026).** Si se restaura una copia vieja sobre la caja, la credencial sigue sirviendo y la verificación del emparejamiento no corre. Por eso `syncPush` y `syncPull` devuelven `lastReceivedSeq`, el mayor `localSeq` recibido de la terminal (mismo cálculo, `TerminalProgress`).
+     - Tras cada respuesta, en la misma transacción, la caja compara su último `local_seq` (`sqlite_sequence`). Una caja legítima nunca va atrás: el servidor solo conoce lo que ella asignó.
+     - Segunda señal: un `CONFLICT` con `LOCAL_SEQ_REUSED` sobre un evento propio. Otro evento ya usó ese `local_seq`; un reenvío legítimo trae el mismo `eventId` y no llega a ese caso. Cubre la copia que vendió sin red más allá del hueco (ya no va atrás) y marca las dos copias si hay dos activas con la misma terminal.
+     - Si va atrás, guarda la marca en `sync_state` (`stale_since` con la hora del servidor, `stale_local_seq`, `stale_server_seq`; migración local 8). La marca sobrevive a reinicios y nunca se borra sola.
+     - **La venta se bloquea** (`completeSale` responde `STALE_LOCAL_DATA`, como con el reloj): cada venta repetiría un consecutivo DIAN ya impreso. El estado muestra `stale-local-data`, el problema más grave, con el aviso «Esta caja tiene datos restaurados de una copia vieja…».
+     - El sync sigue enviando: lo vendido después de restaurar son ventas reales y cobradas. El servidor manda los `local_seq` repetidos a revisión (`SyncConflict`, `LOCAL_SEQ_REUSED`).
+     - Salida: soporte enrola la caja como terminal nueva, con base nueva y su propio rango. Antes de borrar la base marcada, su outbox debe quedar vacío (las ventas hechas tras restaurar llegan al servidor y lo repetido queda en `SyncConflict` para revisión).
+     - Si falla el cálculo de `lastReceivedSeq`, el servidor responde `null` y la caja no marca nada: el lote ya aplicado no se tumba.
+     - Un evento que declara otra terminal que el lote (`TERMINAL_MISMATCH`) nunca deja un `ProcessedEvent` a nombre de esa terminal, aunque falle guardar el conflicto: contaría como su progreso y bloquearía su venta.
+     - Límite: solo se detecta con red. Lo vendido sin red antes de detectarlo ya salió con números repetidos.
+     - Orden de despliegue: el backend antes que las cajas. Una caja nueva pide `lastReceivedSeq`, y un backend anterior rechazaría la consulta.
 2. **Canje (`pairDevice`).** La caja recibe `deviceId` (el mismo `Terminal.id`), `tenantId` y un secreto aleatorio de 32 bytes, que se entrega una sola vez.
    - El canje es atómico: de dos canjes simultáneos, uno gana.
    - `pairDevice` lee la terminal de la base local (`terminal_config`), nunca de quien lo llama. Si la caja ya tiene terminal, manda su `terminalId`. Un código emitido para otra terminal se rechaza sin gastarlo, así que un `--replace` mal dirigido no le quita la credencial a otra caja.

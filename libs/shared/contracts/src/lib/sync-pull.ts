@@ -25,6 +25,13 @@ export interface SyncPullResponse {
   /** `true` si quedan cambios: la caja pide otra página desde `toVersion`. */
   readonly hasMore: boolean;
   readonly changes: readonly SyncChange[];
+  /**
+   * Mayor `localSeq` que el servidor recibió de esta terminal (BigInt en
+   * texto), o `null` si no ha recibido nada. Si el `local_seq` de la caja va
+   * atrás, su base es una copia vieja restaurada o clonada: la caja deja de
+   * vender (regla 6). Una caja de una versión anterior lo ignora.
+   */
+  readonly lastReceivedSeq?: string | null;
 }
 
 /** Terminal de la caja: sucursal y bodega de la que descuenta. */

@@ -66,6 +66,7 @@ export type SaleErrorCode =
   | 'EMPTY_SALE'
   | 'CLOCK_SKEW'
   | 'CLOCK_NOT_VERIFIED'
+  | 'STALE_LOCAL_DATA'
   | 'INVALID_INPUT'
   | 'UNKNOWN_VARIANT'
   | 'UNKNOWN_PAYMENT_METHOD'
@@ -175,10 +176,20 @@ export async function completeSale(
       clock_skew_ms: number | null;
       online: number;
       last_sync_at: string | null;
+      stale_since: string | null;
     }>(
-      'SELECT clock_skew_ms, online, last_sync_at FROM sync_state WHERE id = 1',
+      'SELECT clock_skew_ms, online, last_sync_at, stale_since FROM sync_state WHERE id = 1',
       [],
     );
+    if (sync?.stale_since) {
+      // Base restaurada o clonada: el servidor ya recibió de esta terminal
+      // ventas que esta base no tiene. Vender repetiría consecutivos DIAN
+      // ya impresos (regla 6). Soporte la enrola como terminal nueva.
+      throw new SaleError(
+        'STALE_LOCAL_DATA',
+        'La base de la caja es una copia vieja: no puede vender',
+      );
+    }
     if (sync?.clock_skew_ms == null) {
       // El enrolamiento exige red: una caja sin ninguna medición no vende.
       throw new SaleError(

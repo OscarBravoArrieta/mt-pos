@@ -73,6 +73,8 @@ export {
   revokeDeviceFromEnv,
   type PairDeviceInput,
 } from './lib/device-auth/run-from-env';
+// Mayor localSeq recibido de una terminal: base local desactualizada.
+export { TerminalProgress } from './lib/device-auth/terminal-progress';
 // Sync: ¿la caja puede sincronizar? (revocada, comercio suspendido).
 export {
   DEVICE_ACCESS_TTL_MS,

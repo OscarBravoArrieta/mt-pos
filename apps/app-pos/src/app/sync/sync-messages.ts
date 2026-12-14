@@ -28,6 +28,8 @@ export function syncStatusMessage(status: SyncStatus): string | null {
       return status.paired && !status.enrolled
         ? $localize`:Estado de sync@@pos.sync.enrolling:Caja emparejada. Descargando sus datos del servidor…`
         : null;
+    case 'stale-local-data':
+      return $localize`:Estado de sync@@pos.sync.staleLocalData:Esta caja tiene datos restaurados de una copia vieja y no puede vender: repetiría números de factura. Llame a soporte.`;
     case 'not-paired':
       return $localize`:Estado de sync@@pos.sync.notPaired:Esta caja no está emparejada. Las ventas se guardan aquí hasta emparejarla.`;
     case 'pairing-required':

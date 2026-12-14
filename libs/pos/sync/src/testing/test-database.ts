@@ -24,6 +24,7 @@ const MIGRATIONS = [
   '005-pos-taxes.sql',
   '006-pos-barcodes.sql',
   '007-pos-users.sql',
+  '008-pos-stale-base.sql',
 ];
 const SCHEMA = MIGRATIONS.map((file) =>
   readFileSync(

@@ -19,7 +19,10 @@ import { ACCESS_TOKEN_SIGNER, AccessTokenGuard } from './access-token.guard';
 import { DeviceAuthService } from './device-auth/device-auth.service';
 import { DeviceAccessGate } from './device-auth/device-access';
 import { PrismaDeviceRegistry } from './device-auth/device-registry';
-import { PrismaTerminalProgress } from './device-auth/terminal-progress';
+import {
+  PrismaTerminalProgress,
+  TerminalProgress,
+} from './device-auth/terminal-progress';
 import { TenantConnectionResolver } from './tenant-connection';
 import { PrismaTenantDirectory } from './tenant-directory';
 import {
@@ -93,18 +96,25 @@ class ControlPlaneShutdown implements OnModuleDestroy {
     },
     {
       provide: DeviceAuthService,
-      inject: [CONTROL_PLANE_PRISMA, ACCESS_TOKEN_SIGNER, TenantPrismaService],
+      inject: [CONTROL_PLANE_PRISMA, ACCESS_TOKEN_SIGNER, TerminalProgress],
       useFactory: (
         controlPlane: ControlPlanePrismaClient,
         signer: AccessTokenSigner,
-        tenants: TenantPrismaService,
+        progress: TerminalProgress,
       ) =>
+        // Al emparejar: ¿la base local va atrás de lo recibido? (regla 6)
         new DeviceAuthService(
           new PrismaDeviceRegistry(controlPlane),
           signer,
-          // Al emparejar: ¿la base local va atrás de lo recibido? (regla 6)
-          new PrismaTerminalProgress(tenants),
+          progress,
         ),
+    },
+    {
+      // Mayor localSeq recibido por terminal: al emparejar y en cada sync.
+      provide: TerminalProgress,
+      inject: [TenantPrismaService],
+      useFactory: (tenants: TenantPrismaService) =>
+        new PrismaTerminalProgress(tenants),
     },
     {
       // Revocación y suspensión en el sync, sin esperar a que venza el token.
@@ -127,6 +137,7 @@ class ControlPlaneShutdown implements OnModuleDestroy {
     TenantPrismaService,
     DeviceAuthService,
     DeviceAccessGate,
+    TerminalProgress,
     UserAuthService,
   ],
 })

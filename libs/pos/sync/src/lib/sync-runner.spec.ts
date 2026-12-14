@@ -360,6 +360,109 @@ describe('SyncRunner', () => {
     runner.stop();
   });
 
+  it('el servidor ya recibió más de lo que tiene esta base: copia vieja, «stale-local-data» y sigue enviando', async () => {
+    const withSeq = (reply: Reply, field: string, seq: string): Reply => {
+      if (reply instanceof Error) return reply;
+      const body = reply.body as { data: Record<string, object> };
+      return {
+        ...reply,
+        body: {
+          data: { [field]: { ...body.data[field], lastReceivedSeq: seq } },
+        },
+      };
+    };
+    const { db, runner, server } = setup({
+      ...ONLINE,
+      SyncPush: (variables: never) =>
+        withSeq(ONLINE.SyncPush(variables), 'syncPush', '40'),
+      SyncPull: (variables: never) =>
+        withSeq(ONLINE.SyncPull(variables), 'syncPull', '40'),
+    });
+    await sell(db, 2);
+    await runner.runNow();
+    // Lo vendido se envió igual: el servidor manda lo repetido a revisión.
+    expect(server.calls).toContain('SyncPush');
+    expect(await runner.status()).toMatchObject({
+      pending: 0,
+      paired: true,
+      problem: 'stale-local-data',
+    });
+  });
+
+  it('LOCAL_SEQ_REUSED sobre un evento propio: copia que vendió más allá del hueco, queda marcada', async () => {
+    const { db, runner } = setup({
+      ...ONLINE,
+      SyncPush: (variables: {
+        input: { events: { eventId: string }[] };
+      }): Reply => ({
+        body: {
+          data: {
+            syncPush: {
+              serverTime: NOW.toISOString(),
+              serverProtocolMin: 1,
+              results: variables.input.events.map((e) => ({
+                eventId: e.eventId,
+                status: 'CONFLICT',
+                error: 'LOCAL_SEQ_REUSED',
+              })),
+            },
+          },
+        },
+      }),
+    });
+    await sell(db, 1);
+    await runner.runNow();
+    expect((await runner.status()).problem).toBe('stale-local-data');
+  });
+
+  it('otro conflicto (no LOCAL_SEQ_REUSED) solo aparta el evento para revisión', async () => {
+    const { db, runner } = setup({
+      ...ONLINE,
+      SyncPush: (variables: {
+        input: { events: { eventId: string }[] };
+      }): Reply => ({
+        body: {
+          data: {
+            syncPush: {
+              serverTime: NOW.toISOString(),
+              serverProtocolMin: 1,
+              results: variables.input.events.map((e) => ({
+                eventId: e.eventId,
+                status: 'CONFLICT',
+                error: 'EVENT_FROM_OTHER_TERMINAL',
+              })),
+            },
+          },
+        },
+      }),
+    });
+    await sell(db, 1);
+    await runner.runNow();
+    expect(await runner.status()).toMatchObject({
+      problem: null,
+      needsReview: 1,
+    });
+  });
+
+  it('caja al día: lastReceivedSeq igual a su último local_seq no la marca', async () => {
+    const { db, runner } = setup({
+      ...ONLINE,
+      SyncPull: (variables: never) => {
+        const reply = ONLINE.SyncPull(variables);
+        if (reply instanceof Error) return reply;
+        const body = reply.body as { data: { syncPull: object } };
+        return {
+          body: {
+            data: { syncPull: { ...body.data.syncPull, lastReceivedSeq: '2' } },
+          },
+        };
+      },
+    });
+    await sell(db, 2);
+    await runner.runNow();
+    expect((await runner.status()).problem).toBeNull();
+  });
+
   it('pair valida la forma, empareja y dispara un ciclo enseguida', async () => {
     const { runner, store, timer } = setup(
       {

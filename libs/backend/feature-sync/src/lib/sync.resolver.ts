@@ -9,6 +9,7 @@ import {
   DeviceAccessGate,
   Public,
   TENANT_ID_KEY,
+  TerminalProgress,
 } from '@mt-pos/backend-tenancy';
 import type {
   SyncPullResponse,
@@ -34,6 +35,7 @@ export class SyncResolver {
     private readonly cls: ClsService,
     private readonly pullService: SyncPullService,
     private readonly access: DeviceAccessGate,
+    private readonly progress: TerminalProgress,
   ) {}
 
   /**
@@ -63,7 +65,9 @@ export class SyncResolver {
       );
     }
     await this.assertCanSync();
-    return this.sync.push(input);
+    const response = await this.sync.push(input);
+    // Después de procesar el lote: incluye lo que acaba de llegar.
+    return { ...response, lastReceivedSeq: await this.lastReceivedSeq() };
   }
 
   /**
@@ -80,7 +84,29 @@ export class SyncResolver {
       );
     }
     await this.assertCanSync();
-    return this.pullService.pull(input);
+    const response = await this.pullService.pull(input);
+    return { ...response, lastReceivedSeq: await this.lastReceivedSeq() };
+  }
+
+  /**
+   * Mayor `localSeq` recibido de la terminal del token. Si la caja va atrás,
+   * su base es una copia vieja (restaurada o clonada) y deja de vender.
+   */
+  private async lastReceivedSeq(): Promise<string | null> {
+    try {
+      const seq = await this.progress.lastConfirmedSeq(
+        this.cls.get<string>(TENANT_ID_KEY),
+        this.cls.get<string>(DEVICE_ID_KEY),
+      );
+      return seq === null ? null : seq.toString();
+    } catch (error) {
+      // El lote ya se aplicó: no se tumba la respuesta. Con `null` la caja no
+      // marca nada y lo revisa en la siguiente.
+      this.logger.warn(
+        `No se pudo calcular lastReceivedSeq: ${error instanceof Error ? error.name : 'error'}`,
+      );
+      return null;
+    }
   }
 
   /**

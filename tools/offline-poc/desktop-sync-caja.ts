@@ -9,12 +9,13 @@
 // → entra con el PIN del cajero recibido por syncPull → recibe un cambio de precio del servidor en segundo plano y
 // vende con él → con el comercio suspendido vende, avisa y no envía; al
 // reactivarlo envía → (solo con REVOKE=1) revocada pide emparejar, sigue
-// vendiendo y, emparejada de nuevo, envía lo pendiente.
+// vendiendo; una copia vieja de su base no puede rehabilitarla; emparejada
+// de nuevo con su base al día, envía lo pendiente.
 //
 // Entrada por variables: CAJA_DIR, CAJA_SETUP (JSON de CajaSetup sin llave),
 // PAIRING_CODE, POS_BACKEND_URL, SALES, REVOKE. El código no se imprime.
 // Salida: una línea `RESULT {…}` con las comprobaciones.
-import { existsSync, readFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { app, safeStorage } from 'electron';
 import type { SyncStatus } from '@mt-pos/pos-sync';
@@ -209,6 +210,19 @@ async function restartUntil(
   }
 }
 
+/**
+ * Copia la base de la caja (con su llave y el WAL) a otra carpeta, sin la
+ * credencial: es la «copia de seguridad» que un técnico restauraría. Solo con
+ * el sync detenido.
+ */
+function snapshotDatabase(to: string): void {
+  mkdirSync(to, { recursive: true });
+  for (const file of ['caja.db', 'caja.db-wal', 'caja.db-shm', 'caja.key']) {
+    if (existsSync(join(DIR, file)))
+      copyFileSync(join(DIR, file), join(to, file));
+  }
+}
+
 async function run(): Promise<Check[]> {
   const checks: Check[] = [];
   const begun = Date.now();
@@ -287,6 +301,9 @@ async function run(): Promise<Check[]> {
     `enrolada ${status.enrolled}, problema ${status.problem}`,
   );
   await sync.stop();
+  // Copia de la base recién enrolada, antes de vender: luego quedará vieja.
+  const staleDir = join(DIR, 'copia-vieja');
+  if (env['REVOKE'] === '1') snapshotDatabase(staleDir);
   const firstPrice = await localPrice(setup);
   add(
     'Recibió el catálogo del servidor',
@@ -404,6 +421,23 @@ async function run(): Promise<Check[]> {
     const revokedSale = await sell(setup, 1);
     add('Revocada: sigue vendiendo', revokedSale === null, revokedSale ?? '');
     const code = await ask('repair');
+    // Restaurar la copia vieja en otro equipo: el servidor la rechaza porque
+    // reusaría local_seq y consecutivos, y no gasta el código.
+    const staleSync = await startDesktopSync({
+      dataDir: staleDir,
+      migrationsDir: setup.migrationsDir,
+      storage: safeStorage,
+      isPackaged: false,
+      env: { POS_BACKEND_URL: env['POS_BACKEND_URL'] },
+      appVersion: 'desktop-sync-poc',
+    });
+    const staleAttempt = await staleSync.service.pair(code);
+    await staleSync.stop();
+    add(
+      'Una copia vieja de su base no puede rehabilitarla (STALE_LOCAL_DATA)',
+      !staleAttempt.ok && staleAttempt.failure === 'STALE_LOCAL_DATA',
+      JSON.stringify(staleAttempt),
+    );
     sync = await start();
     const repaired = await sync.service.pair(code);
     await sync.stop();

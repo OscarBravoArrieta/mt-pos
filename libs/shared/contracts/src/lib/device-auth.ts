@@ -33,6 +33,15 @@ export interface DevicePairingRequest {
    * como terminal nueva.
    */
   readonly terminalId?: string;
+  /**
+   * Último `local_seq` que la caja asignó, solo junto con `terminalId`. Si va
+   * atrás de lo que el servidor ya recibió de esa terminal, la base local es
+   * una copia vieja: reusaría `local_seq` y consecutivos DIAN ya gastados
+   * (regla 6). El servidor rechaza el código con `LOCAL_DATA_STALE`, sin
+   * gastarlo. Una caja de una versión anterior no lo envía y pasa sin esa
+   * verificación (regla 12).
+   */
+  readonly lastLocalSeq?: number;
 }
 
 export interface DevicePairingResponse {
@@ -70,4 +79,5 @@ export type DeviceAuthErrorCode =
   | 'UNAUTHENTICATED' // falta el token o venció: pedir otro con el secreto
   | 'DEVICE_AUTH_FAILED' // el secreto no sirve: hay que emparejar de nuevo
   | 'PAIRING_CODE_INVALID' // código inexistente, vencido o ya usado
+  | 'LOCAL_DATA_STALE' // la base local va atrás de lo que el servidor ya recibió
   | 'TENANT_SUSPENDED'; // comercio suspendido: el sync espera, la caja sigue vendiendo

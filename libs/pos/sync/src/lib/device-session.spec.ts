@@ -164,6 +164,54 @@ describe('pairDevice', () => {
     expect(empty.value).toBeNull();
   });
 
+  it('con base enrolada manda su último local_seq; una base vieja no guarda credencial', async () => {
+    const { db, raw } = openTestDatabase();
+    raw
+      .prepare(
+        'INSERT INTO terminal_config (id, terminal_id, branch_id, warehouse_id) VALUES (1, ?, ?, ?)',
+      )
+      .run(DEVICE, 'sucursal', 'bodega');
+    const insert = raw.prepare(
+      `INSERT INTO outbox (event_id, event_type, aggregate_type, aggregate_id, payload, protocol_version, occurred_at)
+       VALUES (?, 'SaleCompleted', 'Sale', ?, '{}', 1, '2026-12-14T15:00:00Z')`,
+    );
+    for (const i of [1, 2, 3]) insert.run(`e${i}`, `s${i}`);
+    const server = fakeServer({
+      PairDevice: () => gqlError('LOCAL_DATA_STALE'),
+    });
+    const store = new MemoryStore();
+    await expect(
+      pairDevice({
+        endpoint: { url: 'u', fetch: server.fetch },
+        store,
+        db,
+        code: 'K7QM-3XPD',
+        platform: 'windows',
+        appVersion: '0.1.0',
+      }),
+    ).rejects.toMatchObject({ kind: 'auth', code: 'LOCAL_DATA_STALE' });
+    expect(server.calls[0].variables).toMatchObject({
+      input: { terminalId: DEVICE, lastLocalSeq: 3 },
+    });
+    expect(store.value).toBeNull();
+  });
+
+  it('sin base enrolada no manda local_seq', async () => {
+    const server = fakeServer({
+      PairDevice: () => gqlError('PAIRING_CODE_INVALID'),
+    });
+    await pairDevice({
+      endpoint: { url: 'u', fetch: server.fetch },
+      store: new MemoryStore(),
+      db: emptyDb(),
+      code: 'K7QM-3XPD',
+      platform: 'windows',
+      appVersion: '0.1.0',
+    }).catch(() => undefined);
+    const input = (server.calls[0].variables as { input: object }).input;
+    expect(input).not.toHaveProperty('lastLocalSeq');
+  });
+
   it('un código inválido no guarda nada', async () => {
     const server = fakeServer({
       PairDevice: () => gqlError('PAIRING_CODE_INVALID'),

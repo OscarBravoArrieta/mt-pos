@@ -347,6 +347,15 @@ El backend en ejecución usa `ControlPlaneTenantResolver` con el tenant del JWT 
    - Si la terminal ya tiene una caja, el comando exige `--replace`. Al canjear el código nuevo, la credencial anterior deja de servir.
    - `--replace` es solo para una caja que perdió su credencial y conserva su base local. Una caja que perdió su base se enrola como terminal nueva (§2): con el mismo `terminalId` reiniciaría `local_seq` y los consecutivos.
    - Esa regla se hace cumplir (decidido el 11 dic 2026): un código de `--replace` solo se canjea si la caja presenta la terminal de su base local (`terminal_config`). Sin base local, el código se rechaza sin gastarlo y la caja original conserva su credencial.
+   - Además, la base local no puede ir atrás de lo que el servidor ya recibió (decidido el 14 dic 2026). Al emparejar con `terminalId`, la caja envía `lastLocalSeq`, su último `local_seq`, leído de `sqlite_sequence`. El servidor lo compara con el mayor `ProcessedEvent.localSeq` de esa terminal. Si va atrás, es una copia vieja o un disco clonado: reusaría `local_seq` y consecutivos DIAN ya impresos (regla 6). Se rechaza con `LOCAL_DATA_STALE`, sin gastar el código, y la caja muestra «Esta caja tiene una copia vieja de sus datos…». Soporte la enrola como terminal nueva.
+     - Comparar `local_seq` basta: cada venta toma su consecutivo y escribe su evento en la misma transacción (regla 4).
+     - No detecta ventas que la caja original nunca envió, ni un cliente modificado que declare otro número. Protege contra errores de operación, no contra un cliente malicioso.
+     - Una caja de una versión anterior no envía `lastLocalSeq`: pasa sin esa verificación y queda un aviso en el log (regla 12). Cuando todas lo envíen, se vuelve obligatorio (contract).
+     - El servidor cuenta lo que tiene en `ProcessedEvent` y en `SyncConflict` de esa terminal, salvo los `TERMINAL_MISMATCH`: guardan la terminal que declaró otra caja.
+     - Orden de despliegue: el backend antes que las cajas. Un backend anterior no conoce `lastLocalSeq` y rechaza el emparejamiento.
+     - Límites conocidos:
+       - Si se restaura una copia vieja de la base en el mismo equipo, la credencial sigue sirviendo y la caja no se empareja de nuevo, así que esta verificación no corre. El servidor solo se entera por los conflictos `LOCAL_SEQ_REUSED`, cuando los tiquetes ya están impresos. Pendiente: que `syncPush`/`syncPull` devuelvan el mayor `localSeq` recibido y que la caja alerte si va atrás.
+       - Verificar y canjear no es atómico: van en dos bases. Un clon con el mismo `local_seq` que la caja original, durante un `--replace` con la original aún activa, podría pasar. Requiere un error de operación; se acepta.
 2. **Canje (`pairDevice`).** La caja recibe `deviceId` (el mismo `Terminal.id`), `tenantId` y un secreto aleatorio de 32 bytes, que se entrega una sola vez.
    - El canje es atómico: de dos canjes simultáneos, uno gana.
    - `pairDevice` lee la terminal de la base local (`terminal_config`), nunca de quien lo llama. Si la caja ya tiene terminal, manda su `terminalId`. Un código emitido para otra terminal se rechaza sin gastarlo, así que un `--replace` mal dirigido no le quita la credencial a otra caja.
@@ -389,7 +398,7 @@ El backend en ejecución usa `ControlPlaneTenantResolver` con el tenant del JWT 
      - En ambos casos el servidor no recibe ni entrega nada.
    - **Riesgo anotado (pendiente con el asesor tributario):** con el comercio suspendido, el push se bloquea completo. Cuando exista el módulo fiscal, los documentos electrónicos de un comercio suspendido no llegarían a la DIAN dentro del plazo, y la sanción sería del comercio. Hay que decidir si los documentos fiscales pasan aunque el comercio esté suspendido.
 
-Al cliente solo le llega un código (`UNAUTHENTICATED`, `DEVICE_AUTH_FAILED`, `PAIRING_CODE_INVALID`, `FORBIDDEN`, `TENANT_SUSPENDED`). El motivo queda en el log del servidor, sin secretos ni tokens.
+Al cliente solo le llega un código (`UNAUTHENTICATED`, `DEVICE_AUTH_FAILED`, `PAIRING_CODE_INVALID`, `LOCAL_DATA_STALE`, `FORBIDDEN`, `TENANT_SUSPENDED`). El motivo queda en el log del servidor, sin secretos ni tokens.
 
 Pendientes de esta entrega:
 

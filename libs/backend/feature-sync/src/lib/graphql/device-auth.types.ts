@@ -1,4 +1,4 @@
-import { Field, InputType, ObjectType } from '@nestjs/graphql';
+import { Field, Float, InputType, ObjectType } from '@nestjs/graphql';
 import type {
   DevicePairingRequest,
   DevicePairingResponse,
@@ -16,6 +16,11 @@ export class DevicePairingInput implements DevicePairingRequest {
   @Field(() => String) platform!: DevicePlatform;
   @Field() appVersion!: string;
   @Field({ nullable: true }) terminalId?: string;
+  /**
+   * `Float` y no `Int` (32 bits): admite los mismos enteros seguros que valida
+   * el servicio; `ProcessedEvent.localSeq` es BigInt.
+   */
+  @Field(() => Float, { nullable: true }) lastLocalSeq?: number;
 }
 
 @ObjectType('DevicePairingResult')

@@ -43,6 +43,13 @@ export class DeviceAuthResolver {
     @Args('input', { type: () => DevicePairingInput })
     input: DevicePairingInput,
   ): Promise<DevicePairingResponse> {
+    if (input.terminalId && input.lastLocalSeq == null) {
+      // Caja de una versión anterior: se empareja sin verificar que su base
+      // esté al día (regla 12). Cuando todas envíen el dato, será obligatorio.
+      this.logger.warn(
+        `Emparejamiento sin lastLocalSeq (${logSafe(input.terminalId)}, versión ${logSafe(input.appVersion)}): base local sin verificar`,
+      );
+    }
     return this.guarded(() => this.auth.pair(input));
   }
 
@@ -70,4 +77,11 @@ export class DeviceAuthResolver {
       throw error;
     }
   }
+}
+
+/** Valor del cliente para el log: una línea, sin pasar de 64 caracteres. */
+function logSafe(value: unknown): string {
+  return String(value)
+    .replace(/[\r\n\t]/g, ' ')
+    .slice(0, 64);
 }

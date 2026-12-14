@@ -62,6 +62,10 @@ const DEVICE_TOKEN_MUTATION = `mutation DeviceToken($input: DeviceTokenInput!) {
  * - Sin base (caja nueva o que la perdió), un código de `--replace` se
  *   rechaza: reusar la terminal reiniciaría `local_seq` y los consecutivos
  *   DIAN. Esa caja se enrola como terminal nueva (docs/arquitectura.md §2).
+ * - Con base enrolada viaja también su último `local_seq`. Si va atrás de lo
+ *   que el servidor ya recibió de esa terminal (copia vieja de la base, disco
+ *   clonado), el servidor rechaza el código, sin gastarlo, con
+ *   `code = 'LOCAL_DATA_STALE'`.
  */
 export async function pairDevice(options: {
   readonly endpoint: GraphqlEndpoint;
@@ -74,10 +78,12 @@ export async function pairDevice(options: {
 }): Promise<DeviceCredential> {
   const { endpoint, store, db, code, platform, appVersion } = options;
   const terminalId = await readLocalTerminalId(db);
+  const lastLocalSeq =
+    terminalId === undefined ? undefined : await readLastLocalSeq(db);
   const paired = await graphqlRequest<DevicePairingResponse>(
     endpoint,
     PAIR_DEVICE_MUTATION,
-    { input: { code, platform, appVersion, terminalId } },
+    { input: { code, platform, appVersion, terminalId, lastLocalSeq } },
     'pairDevice',
   );
   if (terminalId !== undefined && paired.deviceId !== terminalId) {
@@ -109,6 +115,23 @@ async function readLocalTerminalId(
     ),
   );
   return row?.terminal_id ?? undefined;
+}
+
+/**
+ * Último `local_seq` que asignó la caja. `sqlite_sequence` lo conserva
+ * aunque se poden filas del outbox; el MAX cubre una base sin esa fila.
+ */
+async function readLastLocalSeq(db: LocalDatabase): Promise<number> {
+  const [row] = await db.transaction((tx) =>
+    tx.query<{ last: number | null }>(
+      `SELECT MAX(
+         COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'outbox'), 0),
+         COALESCE((SELECT MAX(local_seq) FROM outbox), 0)
+       ) AS last`,
+      [],
+    ),
+  );
+  return Number(row?.last ?? 0);
 }
 
 export interface DeviceSessionOptions {

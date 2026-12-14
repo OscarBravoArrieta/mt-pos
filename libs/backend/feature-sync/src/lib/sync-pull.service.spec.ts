@@ -3,7 +3,8 @@
 // no hay TENANT_DATABASE_URL (por ejemplo en el CI, sin secretos) o si esa
 // base aún no tiene la migración 20261211150000_change_log_triggers; en ese
 // caso lo avisan en la salida. Las de impuestos necesitan además la migración
-// 20261212150000_change_log_taxes.
+// 20261212150000_change_log_taxes, y las de códigos de barras las migraciones
+// 20261214150000_scale_label_format y 20261214150100_change_log_barcodes.
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { BadRequestException } from '@nestjs/common';
@@ -17,9 +18,12 @@ import type { SyncChange, SyncPullResponse } from '@mt-pos/shared-contracts';
 import { newId } from '@mt-pos/shared-domain';
 import type { ClsService } from 'nestjs-cls';
 import {
+  POC_BARCODES,
+  POC_BARCODE_IDS,
   POC_IDS,
   POC_TAX_IDS,
   createTerminal,
+  seedBarcodes,
   seedReferenceData,
   seedTaxedProducts,
   type PocTerminal,
@@ -31,7 +35,11 @@ if (existsSync(envFile)) process.loadEnvFile(envFile);
 const hasDatabase = Boolean(process.env['TENANT_DATABASE_URL']);
 
 /** ¿Qué triggers de la bitácora tiene ya la base de prueba? */
-async function changeLogTriggers(): Promise<{ base: boolean; taxes: boolean }> {
+async function changeLogTriggers(): Promise<{
+  base: boolean;
+  taxes: boolean;
+  barcodes: boolean;
+}> {
   const cls = { get: () => POC_TENANT_ID } as unknown as ClsService;
   const probe = new TenantPrismaService(
     cls,
@@ -41,11 +49,13 @@ async function changeLogTriggers(): Promise<{ base: boolean; taxes: boolean }> {
     const prisma = await probe.clientFor(POC_TENANT_ID);
     const rows = await prisma.$queryRaw<{ tgname: string }[]>`
       SELECT tgname FROM pg_trigger
-      WHERE tgname IN ('ProductVariant_change_log', 'ProductTax_change_log')`;
+      WHERE tgname IN ('ProductVariant_change_log', 'ProductTax_change_log',
+                       'Barcode_change_log')`;
     const names = new Set(rows.map((r) => r.tgname));
     return {
       base: names.has('ProductVariant_change_log'),
       taxes: names.has('ProductTax_change_log'),
+      barcodes: names.has('Barcode_change_log'),
     };
   } finally {
     await probe.onModuleDestroy();
@@ -54,7 +64,7 @@ async function changeLogTriggers(): Promise<{ base: boolean; taxes: boolean }> {
 
 const triggers = hasDatabase
   ? await changeLogTriggers()
-  : { base: false, taxes: false };
+  : { base: false, taxes: false, barcodes: false };
 const migrated = triggers.base;
 if (hasDatabase && !migrated) {
   console.warn(
@@ -63,6 +73,11 @@ if (hasDatabase && !migrated) {
 } else if (hasDatabase && !triggers.taxes) {
   console.warn(
     'syncPull: se saltan las pruebas de impuestos; falta aplicar la migración 20261212150000_change_log_taxes a la base de TENANT_DATABASE_URL.',
+  );
+}
+if (hasDatabase && migrated && !triggers.barcodes) {
+  console.warn(
+    'syncPull: se saltan las pruebas de códigos de barras; faltan las migraciones 20261214150000_scale_label_format y 20261214150100_change_log_barcodes en la base de TENANT_DATABASE_URL.',
   );
 }
 
@@ -107,6 +122,7 @@ describe.skipIf(!migrated)('syncPull contra la base real', () => {
     service = new SyncPullService(tenantPrisma);
     await seedReferenceData(prisma);
     await seedTaxedProducts(prisma);
+    await seedBarcodes(prisma);
     startVersion = await latestVersion();
     terminal = await createTerminal(prisma, 'Caja pull A');
     other = await createTerminal(prisma, 'Caja pull B');
@@ -449,6 +465,106 @@ describe.skipIf(!migrated)('syncPull contra la base real', () => {
       expect(lastOf(after.changes, 'TaxRate', futureId)?.data).toMatchObject({
         active: false,
       });
+    });
+  });
+
+  describe.skipIf(!triggers.barcodes)('códigos de barras', () => {
+    const B = POC_BARCODE_IDS;
+    const lastOf = (changes: SyncChange[], entity: string, id: string) =>
+      changes.filter((c) => c.entity === entity && c.entityId === id).at(-1);
+
+    it('la carga inicial trae los códigos con su empaque y el PLU de báscula', async () => {
+      const { changes } = await pullAll(terminal.terminalId, '0');
+      expect(lastOf(changes, 'Barcode', B.aguaEanId)?.data).toEqual({
+        variantId: POC_IDS.variantId,
+        code: POC_BARCODES.aguaEan,
+        kind: 'EAN13',
+        packQuantity: '1.0000',
+        active: true,
+      });
+      expect(lastOf(changes, 'Barcode', B.aguaPackId)?.data).toMatchObject({
+        packQuantity: '6.0000',
+      });
+      expect(lastOf(changes, 'Barcode', B.tomatePluId)?.data).toEqual({
+        variantId: B.tomateVariantId,
+        code: POC_BARCODES.tomatePlu,
+        kind: 'SCALE_PLU',
+        packQuantity: '1.0000',
+        active: true,
+      });
+    });
+
+    it('borrar un código lo envía inactivo', async () => {
+      const since = await latestVersion();
+      await prisma.barcode.update({
+        where: { id: B.aguaPackId },
+        data: { deletedAt: new Date() },
+      });
+      try {
+        const { changes } = await pullAll(terminal.terminalId, since);
+        expect(lastOf(changes, 'Barcode', B.aguaPackId)?.data).toMatchObject({
+          active: false,
+        });
+      } finally {
+        await prisma.barcode.update({
+          where: { id: B.aguaPackId },
+          data: { deletedAt: null },
+        });
+      }
+    });
+
+    it('el formato de báscula llega solo a su sucursal; si se va, llega sin datos', async () => {
+      const otherBranch = await prisma.branch.create({
+        data: { code: `POC-${newId().slice(-8)}`, name: 'Otra sucursal' },
+      });
+      const since = await latestVersion();
+      const format = await prisma.scaleLabelFormat.create({
+        data: {
+          branchId: POC_IDS.branchId,
+          prefix: '28',
+          valueKind: 'PRICE',
+        },
+      });
+      try {
+        const mine = await pullAll(terminal.terminalId, since);
+        expect(
+          lastOf(mine.changes, 'ScaleLabelFormat', format.id)?.data,
+        ).toEqual({
+          prefix: '28',
+          pluLength: 5,
+          valueLength: 5,
+          valueKind: 'PRICE',
+          active: true,
+        });
+
+        const moved = await latestVersion();
+        await prisma.scaleLabelFormat.update({
+          where: { id: format.id },
+          data: { branchId: otherBranch.id },
+        });
+        const after = await pullAll(terminal.terminalId, moved);
+        expect(
+          lastOf(after.changes, 'ScaleLabelFormat', format.id),
+        ).toMatchObject({
+          data: null,
+        });
+      } finally {
+        await prisma.scaleLabelFormat.delete({ where: { id: format.id } });
+        await prisma.branch.delete({ where: { id: otherBranch.id } });
+      }
+    });
+
+    it('rechaza un formato que no cabe en un EAN-13', async () => {
+      await expect(
+        prisma.scaleLabelFormat.create({
+          data: {
+            branchId: POC_IDS.branchId,
+            prefix: '29',
+            pluLength: 6,
+            valueLength: 6,
+          },
+        }),
+      ).rejects.toThrow();
     });
   });
 });

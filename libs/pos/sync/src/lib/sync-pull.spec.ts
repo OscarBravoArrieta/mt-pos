@@ -393,4 +393,187 @@ describe('pullChanges', () => {
     expect(await query('SELECT * FROM variant_tax')).toEqual([]);
     expect(await query('SELECT active FROM tax_rate')).toEqual([{ active: 0 }]);
   });
+
+  it('guarda los códigos de barras, el PLU de báscula y los formatos de la sucursal', async () => {
+    const { db, query } = setup();
+    const EAN = '0193a3e0-0000-7000-8000-00000000e001';
+    const PACK = '0193a3e0-0000-7000-8000-00000000e002';
+    const PLU = '0193a3e0-0000-7000-8000-00000000e003';
+    const FORMAT = '0193a3e0-0000-7000-8000-00000000e004';
+    const barcode = (
+      version: string,
+      id: string,
+      data: Partial<{
+        code: string;
+        kind: string;
+        packQuantity: string;
+        active: boolean;
+      }>,
+    ): SyncChange => ({
+      version,
+      entity: 'Barcode',
+      entityId: id,
+      data: {
+        variantId: VARIANT,
+        code: '7702004003508',
+        kind: 'EAN13',
+        packQuantity: '1.0000',
+        active: true,
+        ...data,
+      },
+    });
+
+    await pullChanges(
+      db,
+      fakePuller([
+        page('4', [
+          barcode('1', EAN, {}),
+          barcode('2', PACK, {
+            code: '17702004003505',
+            kind: 'INTERNAL',
+            packQuantity: '6.0000',
+          }),
+          barcode('3', PLU, { code: '01234', kind: 'SCALE_PLU' }),
+          {
+            version: '4',
+            entity: 'ScaleLabelFormat',
+            entityId: FORMAT,
+            data: {
+              prefix: '28',
+              pluLength: 5,
+              valueLength: 5,
+              valueKind: 'PRICE',
+              active: true,
+            },
+          },
+        ]),
+      ]).puller,
+      TERMINAL,
+    );
+    expect(
+      await query(
+        'SELECT code, kind, pack_quantity, plu, active FROM barcode ORDER BY id',
+      ),
+    ).toEqual([
+      {
+        code: '7702004003508',
+        kind: 'EAN13',
+        pack_quantity: '1.0000',
+        plu: null,
+        active: 1,
+      },
+      {
+        code: '17702004003505',
+        kind: 'INTERNAL',
+        pack_quantity: '6.0000',
+        plu: null,
+        active: 1,
+      },
+      {
+        code: '01234',
+        kind: 'SCALE_PLU',
+        pack_quantity: '1.0000',
+        plu: 1234,
+        active: 1,
+      },
+    ]);
+    expect(
+      await query(
+        'SELECT prefix, plu_length, value_length, value_kind, active FROM scale_label_format',
+      ),
+    ).toEqual([
+      {
+        prefix: '28',
+        plu_length: 5,
+        value_length: 5,
+        value_kind: 'PRICE',
+        active: 1,
+      },
+    ]);
+
+    // El código pasa del empaque a otro id y el borrado queda inactivo. El
+    // formato borrado o que pasó a otra sucursal (sin datos) se quita: sin
+    // formatos, la caja vuelve al de por defecto.
+    const MOVED = '0193a3e0-0000-7000-8000-00000000e005';
+    await pullChanges(
+      db,
+      fakePuller([
+        page('7', [
+          barcode('5', MOVED, {
+            code: '17702004003505',
+            packQuantity: '12.0000',
+          }),
+          { version: '6', entity: 'Barcode', entityId: EAN, data: null },
+          {
+            version: '7',
+            entity: 'ScaleLabelFormat',
+            entityId: FORMAT,
+            data: null,
+          },
+        ]),
+      ]).puller,
+      TERMINAL,
+    );
+    expect(
+      await query(
+        "SELECT id, pack_quantity, active FROM barcode WHERE code = '17702004003505'",
+      ),
+    ).toEqual([{ id: MOVED, pack_quantity: '12.0000', active: 1 }]);
+    expect(
+      await query(
+        "SELECT id, active FROM barcode WHERE id IN ('" +
+          EAN +
+          "', '" +
+          PACK +
+          "') ORDER BY id",
+      ),
+    ).toEqual([
+      { id: EAN, active: 0 },
+      { id: PACK, active: 0 },
+    ]);
+    expect(await query('SELECT * FROM scale_label_format')).toEqual([]);
+  });
+
+  it('si la terminal cambia de sucursal, quita sus formatos y vuelve a pedir desde 0', async () => {
+    const { db, query } = setup();
+    const OTHER_BRANCH = '0193a3e0-0000-7000-8000-00000000b0ff';
+    const format: SyncChange = {
+      version: '2',
+      entity: 'ScaleLabelFormat',
+      entityId: '0193a3e0-0000-7000-8000-00000000e004',
+      data: {
+        prefix: '28',
+        pluLength: 5,
+        valueLength: 5,
+        valueKind: 'PRICE',
+        active: true,
+      },
+    };
+    await pullChanges(
+      db,
+      fakePuller([page('2', [terminal('1'), format])]).puller,
+      TERMINAL,
+    );
+    expect(await query('SELECT prefix FROM scale_label_format')).toEqual([
+      { prefix: '28' },
+    ]);
+
+    const moved: SyncChange = {
+      ...terminal('9'),
+      data: { branchId: OTHER_BRANCH, warehouseId: WAREHOUSE, active: true },
+    } as SyncChange;
+    const { puller, requests } = fakePuller([
+      page('9', [moved]),
+      // Desde 0, con la sucursal nueva: no trae formatos.
+      page('9', [moved]),
+    ]);
+    const result = await pullChanges(db, puller, TERMINAL);
+    expect(requests.map((r) => r.sinceVersion)).toEqual(['2', '0']);
+    expect(result).toMatchObject({ pages: 2, toVersion: '9' });
+    expect(await query('SELECT * FROM scale_label_format')).toEqual([]);
+    expect(await query('SELECT branch_id FROM terminal_config')).toEqual([
+      { branch_id: OTHER_BRANCH },
+    ]);
+    expect(await lastPulledVersion(db)).toBe('9');
+  });
 });

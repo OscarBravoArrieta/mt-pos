@@ -6,9 +6,11 @@ import {
 import {
   SYNC_PULL_DEFAULT_LIMIT,
   SYNC_PULL_MAX_LIMIT,
+  type BarcodeData,
   type NumberingRangeData,
   type PaymentMethodData,
   type ProductVariantData,
+  type ScaleLabelFormatData,
   type SyncChange,
   type SyncEntity,
   type SyncPullRequest,
@@ -31,9 +33,15 @@ const ENTITIES: ReadonlySet<string> = new Set<SyncEntity>([
   'PaymentMethod',
   'NumberingRange',
   'TaxRate',
+  'Barcode',
+  'ScaleLabelFormat',
 ]);
 
 type OwnedRange = NumberingRangeData & { readonly terminalId: string | null };
+type BranchFormat = ScaleLabelFormatData & {
+  readonly branchId: string;
+  readonly deleted: boolean;
+};
 
 interface Loaded {
   readonly Terminal: Map<string, TerminalData>;
@@ -41,6 +49,8 @@ interface Loaded {
   readonly PaymentMethod: Map<string, PaymentMethodData>;
   readonly NumberingRange: Map<string, OwnedRange>;
   readonly TaxRate: Map<string, TaxRateSyncData>;
+  readonly Barcode: Map<string, BarcodeData>;
+  readonly ScaleLabelFormat: Map<string, BranchFormat>;
 }
 
 /**
@@ -49,7 +59,8 @@ interface Loaded {
  * Lee la bitácora (`ChangeLog`, la escriben triggers de Postgres) desde la
  * versión que pide la caja: lo global y lo de su sucursal. Por cada entidad
  * devuelve la fila vigente, una sola vez por página, en orden de versión. Las
- * terminales y los rangos de otras cajas de la sucursal se omiten.
+ * terminales y los rangos de otras cajas de la sucursal se omiten; un
+ * formato de báscula que ya no es de la sucursal llega sin datos.
  *
  * No modifica nada: una página repetida da el mismo resultado.
  */
@@ -111,7 +122,10 @@ export class SyncPullService {
       a.version < b.version ? -1 : a.version > b.version ? 1 : 0,
     );
     const changes = ordered.map(({ version, entity, id }) =>
-      toChange(loaded, version.toString(), entity, id, request.terminalId),
+      toChange(loaded, version.toString(), entity, id, {
+        terminalId: request.terminalId,
+        branchId: terminal.branchId,
+      }),
     );
 
     const last = rows.at(-1);
@@ -129,45 +143,55 @@ export class SyncPullService {
   ): Promise<Loaded> {
     const ids = (entity: SyncEntity) =>
       wanted.filter((w) => w.entity === entity).map((w) => w.id);
-    const [terminals, variants, methods, ranges, rates] = await Promise.all([
-      prisma.terminal.findMany({ where: { id: { in: ids('Terminal') } } }),
-      prisma.productVariant.findMany({
-        where: { id: { in: ids('ProductVariant') } },
-        include: {
-          product: {
-            select: {
-              active: true,
-              deletedAt: true,
-              isSellable: true,
-              priceIncludesTax: true,
-              taxes: {
-                select: { taxId: true, rateId: true },
-                orderBy: { taxId: 'asc' },
+    const [terminals, variants, methods, ranges, rates, barcodes, formats] =
+      await Promise.all([
+        prisma.terminal.findMany({ where: { id: { in: ids('Terminal') } } }),
+        prisma.productVariant.findMany({
+          where: { id: { in: ids('ProductVariant') } },
+          include: {
+            product: {
+              select: {
+                active: true,
+                deletedAt: true,
+                isSellable: true,
+                priceIncludesTax: true,
+                taxes: {
+                  select: { taxId: true, rateId: true },
+                  orderBy: { taxId: 'asc' },
+                },
               },
             },
           },
-        },
-      }),
-      prisma.paymentMethod.findMany({
-        where: { id: { in: ids('PaymentMethod') } },
-      }),
-      prisma.numberingRange.findMany({
-        where: { id: { in: ids('NumberingRange') } },
-      }),
-      prisma.taxRate.findMany({
-        where: { id: { in: ids('TaxRate') } },
-        include: {
-          tax: {
-            select: {
-              code: true,
-              kind: true,
-              dianTaxCode: true,
-              deletedAt: true,
+        }),
+        prisma.paymentMethod.findMany({
+          where: { id: { in: ids('PaymentMethod') } },
+        }),
+        prisma.numberingRange.findMany({
+          where: { id: { in: ids('NumberingRange') } },
+        }),
+        prisma.taxRate.findMany({
+          where: { id: { in: ids('TaxRate') } },
+          include: {
+            tax: {
+              select: {
+                code: true,
+                kind: true,
+                dianTaxCode: true,
+                deletedAt: true,
+              },
             },
           },
-        },
-      }),
-    ]);
+        }),
+        // Solo si la página los trae: una base que aún no recibe la migración
+        // de los formatos (las migraciones van en oleadas, regla 12) no tiene
+        // la tabla ni cambios de ella en la bitácora.
+        ifAny(ids('Barcode'), (idList) =>
+          prisma.barcode.findMany({ where: { id: { in: idList } } }),
+        ),
+        ifAny(ids('ScaleLabelFormat'), (idList) =>
+          prisma.scaleLabelFormat.findMany({ where: { id: { in: idList } } }),
+        ),
+      ]);
 
     return {
       Terminal: new Map(
@@ -250,20 +274,47 @@ export class SyncPullService {
           },
         ]),
       ),
+      Barcode: new Map(
+        barcodes.map((b) => [
+          b.id,
+          {
+            variantId: b.variantId,
+            code: b.code,
+            kind: b.kind,
+            packQuantity: b.packQuantity.toFixed(4),
+            active: !b.deletedAt,
+          },
+        ]),
+      ),
+      ScaleLabelFormat: new Map(
+        formats.map((f) => [
+          f.id,
+          {
+            branchId: f.branchId,
+            prefix: f.prefix,
+            pluLength: f.pluLength,
+            valueLength: f.valueLength,
+            valueKind: f.valueKind,
+            active: f.active,
+            deleted: f.deletedAt !== null,
+          },
+        ]),
+      ),
     };
   }
 }
 
 /**
  * Cambio para la caja. Un rango de otra terminal (o que pasó a otra) llega
- * sin datos: si la caja lo tenía, lo desactiva; nunca ve rangos ajenos.
+ * sin datos: si la caja lo tenía, lo desactiva; nunca ve rangos ajenos. Lo
+ * mismo un formato de báscula que pasó a otra sucursal.
  */
 function toChange(
   loaded: Loaded,
   version: string,
   entity: SyncEntity,
   entityId: string,
-  terminalId: string,
+  owner: { readonly terminalId: string; readonly branchId: string },
 ): SyncChange {
   switch (entity) {
     case 'Terminal':
@@ -294,9 +345,36 @@ function toChange(
         entityId,
         data: loaded.TaxRate.get(entityId) ?? null,
       };
+    case 'Barcode':
+      return {
+        version,
+        entity,
+        entityId,
+        data: loaded.Barcode.get(entityId) ?? null,
+      };
+    case 'ScaleLabelFormat': {
+      const format = loaded.ScaleLabelFormat.get(entityId);
+      // Borrado, de otra sucursal o inexistente: sin datos. La caja lo quita
+      // y, si no le quedan formatos, vuelve al de por defecto.
+      if (!format || format.deleted || format.branchId !== owner.branchId) {
+        return { version, entity, entityId, data: null };
+      }
+      return {
+        version,
+        entity,
+        entityId,
+        data: {
+          prefix: format.prefix,
+          pluLength: format.pluLength,
+          valueLength: format.valueLength,
+          valueKind: format.valueKind,
+          active: format.active,
+        },
+      };
+    }
     case 'NumberingRange': {
       const range = loaded.NumberingRange.get(entityId);
-      if (!range || range.terminalId !== terminalId) {
+      if (!range || range.terminalId !== owner.terminalId) {
         return { version, entity, entityId, data: null };
       }
       return {
@@ -316,6 +394,14 @@ function toChange(
       };
     }
   }
+}
+
+/** Consulta solo si hay ids; si no, ninguna fila. */
+async function ifAny<T>(
+  ids: string[],
+  query: (ids: string[]) => Promise<T[]>,
+): Promise<T[]> {
+  return ids.length > 0 ? query(ids) : [];
 }
 
 function parseVersion(raw: string): bigint {

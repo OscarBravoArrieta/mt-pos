@@ -10,14 +10,21 @@
  *   nunca se borra, porque hay ventas que lo referencian.
  * - Tarifas → `tax_rate`, con todas sus versiones; los impuestos de cada
  *   variante → `variant_tax` (regla 10).
+ * - Códigos de barras → `barcode` (lo borrado queda inactivo). Formatos de la
+ *   etiqueta de báscula de la sucursal → `scale_label_format`: es
+ *   configuración, no la referencia ninguna venta, así que un formato borrado
+ *   se quita. Si la terminal cambia de sucursal, se quitan todos y el pull
+ *   vuelve a empezar desde 0 para traer los de la sucursal nueva.
  * - Rangos DIAN → `numbering_cursor`. Un rango nuevo abre su cursor; uno que
  *   ya existe solo cambia tope, vigencia y estado. El número siguiente lo
  *   consume solo la caja (regla 6).
  */
 import type {
+  BarcodeData,
   NumberingRangeData,
   PaymentMethodData,
   ProductVariantData,
+  ScaleLabelFormatData,
   SyncChange,
   SyncPullRequest,
   SyncPullResponse,
@@ -54,11 +61,15 @@ export async function pullChanges(
   let since = await lastPulledVersion(db);
   for (; pages < maxPages;) {
     const page = await puller.pull({ terminalId, sinceVersion: since });
-    await db.transaction((tx) => applyPullPage(tx, terminalId, page));
+    const saved = await db.transaction((tx) =>
+      applyPullPage(tx, terminalId, page),
+    );
     pages++;
     changes += page.changes.length;
-    since = page.toVersion;
-    if (!page.hasMore) break;
+    // La terminal cambió de sucursal: se vuelve a pedir desde 0.
+    const restarted = saved !== page.toVersion;
+    since = saved;
+    if (!page.hasMore && !restarted) break;
   }
   return { pages, changes, toVersion: since };
 }
@@ -73,38 +84,54 @@ export async function lastPulledVersion(db: LocalDatabase): Promise<string> {
   return String(row?.v ?? 0);
 }
 
-/** Aplica una página y avanza la versión, en la transacción dada. */
+/**
+ * Aplica una página y avanza la versión, en la transacción dada. Devuelve la
+ * versión guardada: `toVersion`, o "0" si la terminal cambió de sucursal (lo
+ * de la sucursal nueva tiene versiones que la caja ya pasó).
+ */
 export async function applyPullPage(
   tx: LocalTransaction,
   terminalId: string,
   page: SyncPullResponse,
-): Promise<void> {
+): Promise<string> {
   if (!/^\d{1,19}$/.test(page.toVersion)) {
     throw new Error('syncPull devolvió una versión inválida');
   }
+  let branchChanged = false;
   for (const change of page.changes) {
-    await applyChange(tx, terminalId, change);
+    if (await applyChange(tx, terminalId, change)) branchChanged = true;
   }
+  const saved = branchChanged ? '0' : page.toVersion;
   await tx.execute(
     `INSERT INTO sync_state (id, terminal_id, last_pulled_version) VALUES (1, ?, ?)
      ON CONFLICT (id) DO UPDATE SET
        terminal_id = excluded.terminal_id,
        last_pulled_version = excluded.last_pulled_version`,
-    [terminalId, Number(page.toVersion)],
+    [terminalId, Number(saved)],
   );
+  return saved;
 }
 
+/** Devuelve `true` si la terminal cambió de sucursal. */
 async function applyChange(
   tx: LocalTransaction,
   terminalId: string,
   change: SyncChange,
+): Promise<boolean> {
+  if (change.entity === 'Terminal') {
+    return change.entityId === terminalId && change.data
+      ? applyTerminal(tx, terminalId, change.data)
+      : false;
+  }
+  await applyMasterData(tx, change);
+  return false;
+}
+
+async function applyMasterData(
+  tx: LocalTransaction,
+  change: Exclude<SyncChange, { entity: 'Terminal' }>,
 ): Promise<void> {
   switch (change.entity) {
-    case 'Terminal':
-      if (change.entityId === terminalId && change.data) {
-        await applyTerminal(tx, terminalId, change.data);
-      }
-      return;
     case 'ProductVariant':
       return change.data
         ? applyVariant(tx, change.entityId, change.data)
@@ -117,6 +144,16 @@ async function applyChange(
       return change.data
         ? applyTaxRate(tx, change.entityId, change.data)
         : deactivate(tx, 'tax_rate', 'id', change.entityId);
+    case 'Barcode':
+      return change.data
+        ? applyBarcode(tx, change.entityId, change.data)
+        : deactivate(tx, 'barcode', 'id', change.entityId);
+    case 'ScaleLabelFormat':
+      return change.data
+        ? applyScaleLabelFormat(tx, change.entityId, change.data)
+        : tx.execute('DELETE FROM scale_label_format WHERE id = ?', [
+            change.entityId,
+          ]);
     case 'NumberingRange':
       return change.data
         ? applyRange(tx, change.entityId, change.data)
@@ -136,9 +173,9 @@ async function applyTerminal(
   tx: LocalTransaction,
   terminalId: string,
   data: TerminalData,
-): Promise<void> {
-  const [current] = await tx.query<{ terminal_id: string }>(
-    'SELECT terminal_id FROM terminal_config WHERE id = 1',
+): Promise<boolean> {
+  const [current] = await tx.query<{ terminal_id: string; branch_id: string }>(
+    'SELECT terminal_id, branch_id FROM terminal_config WHERE id = 1',
     [],
   );
   if (current && current.terminal_id !== terminalId) {
@@ -153,6 +190,10 @@ async function applyTerminal(
        warehouse_id = excluded.warehouse_id`,
     [terminalId, data.branchId, data.warehouseId ?? ''],
   );
+  if (!current || current.branch_id === data.branchId) return false;
+  // Otra sucursal: sus formatos de báscula no son los de esta caja.
+  await tx.execute('DELETE FROM scale_label_format', []);
+  return true;
 }
 
 async function applyVariant(
@@ -233,6 +274,64 @@ async function applyTaxRate(
   );
 }
 
+async function applyBarcode(
+  tx: LocalTransaction,
+  id: string,
+  data: BarcodeData,
+): Promise<void> {
+  await freeUnique(tx, 'barcode', 'code', data.code, id);
+  // El PLU se guarda como número: la etiqueta trae "01234" y el código "1234".
+  const plu =
+    data.kind === 'SCALE_PLU' && /^\d{1,9}$/.test(data.code)
+      ? Number(data.code)
+      : null;
+  await tx.execute(
+    `INSERT INTO barcode (id, variant_id, code, kind, pack_quantity, plu, active)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (id) DO UPDATE SET
+       variant_id = excluded.variant_id,
+       code = excluded.code,
+       kind = excluded.kind,
+       pack_quantity = excluded.pack_quantity,
+       plu = excluded.plu,
+       active = excluded.active`,
+    [
+      id,
+      data.variantId,
+      data.code,
+      data.kind,
+      data.packQuantity,
+      plu,
+      data.active ? 1 : 0,
+    ],
+  );
+}
+
+async function applyScaleLabelFormat(
+  tx: LocalTransaction,
+  id: string,
+  data: ScaleLabelFormatData,
+): Promise<void> {
+  await tx.execute(
+    `INSERT INTO scale_label_format (id, prefix, plu_length, value_length, value_kind, active)
+       VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT (id) DO UPDATE SET
+       prefix = excluded.prefix,
+       plu_length = excluded.plu_length,
+       value_length = excluded.value_length,
+       value_kind = excluded.value_kind,
+       active = excluded.active`,
+    [
+      id,
+      data.prefix,
+      data.pluLength,
+      data.valueLength,
+      data.valueKind,
+      data.active ? 1 : 0,
+    ],
+  );
+}
+
 async function applyPaymentMethod(
   tx: LocalTransaction,
   id: string,
@@ -289,7 +388,11 @@ async function applyRange(
 }
 
 type Table =
-  'catalog_variant' | 'payment_method' | 'numbering_cursor' | 'tax_rate';
+  | 'catalog_variant'
+  | 'payment_method'
+  | 'numbering_cursor'
+  | 'tax_rate'
+  | 'barcode';
 
 function deactivate(
   tx: LocalTransaction,
@@ -307,7 +410,7 @@ function deactivate(
  */
 async function freeUnique(
   tx: LocalTransaction,
-  table: 'catalog_variant' | 'payment_method',
+  table: 'catalog_variant' | 'payment_method' | 'barcode',
   column: 'sku' | 'code',
   value: string,
   id: string,

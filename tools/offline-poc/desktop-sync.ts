@@ -21,9 +21,12 @@ import {
 import type { ClsService } from 'nestjs-cls';
 import { registerLocalTenant } from '../../libs/backend/tenancy/src/testing/local-tenant';
 import {
+  POC_BARCODES,
+  POC_BARCODE_IDS,
   POC_IDS,
   POC_TAX_IDS,
   createTerminal,
+  seedBarcodes,
   seedReferenceData,
   seedTaxedProducts,
 } from '../../libs/backend/feature-sync/src/testing/poc-fixtures';
@@ -187,6 +190,7 @@ async function main(): Promise<void> {
     const prisma = await tenantPrisma.clientFor(POC_TENANT_ID);
     await seedReferenceData(prisma);
     await seedTaxedProducts(prisma);
+    await seedBarcodes(prisma);
     const variant = await prisma.productVariant.findUniqueOrThrow({
       where: { id: POC_IDS.variantId },
     });
@@ -230,6 +234,11 @@ async function main(): Promise<void> {
             gaseosaVariantId: POC_TAX_IDS.gaseosaVariantId,
             bolsaVariantId: POC_TAX_IDS.bolsaVariantId,
           },
+          scanned: [
+            POC_BARCODES.aguaEan,
+            POC_BARCODES.aguaPack,
+            POC_BARCODES.tomateLabel,
+          ],
         };
         const issued = await issuePairingCodeFromEnv(process.env, {
           tenant: TENANT_SLUG,
@@ -272,7 +281,7 @@ async function main(): Promise<void> {
 
     // Servidor: cada terminal tiene todas sus ventas, sin huecos de local_seq.
     const checks = results.flat();
-    const expectedSales = SALES * 2 + 1;
+    const expectedSales = SALES * 2 + 2;
     for (const c of cajas) {
       const sales = await prisma.sale.findMany({
         where: { terminalId: c.setup.terminalId },
@@ -282,6 +291,7 @@ async function main(): Promise<void> {
           lines: {
             select: {
               variantId: true,
+              quantity: true,
               unitPrice: true,
               taxTotal: true,
               taxes: {
@@ -369,6 +379,21 @@ async function main(): Promise<void> {
         detail: `taxTotal ${taxedSale?.taxTotal.toFixed(2)}; ${taxLines
           .map((t) => `${t.dianTaxCode} ${t.amount}`)
           .join(' + ')}`,
+      });
+      // La venta escaneada llega con las cantidades que resolvió la caja.
+      const scannedSale = sales.find((s) =>
+        s.lines.some((l) => l.variantId === POC_BARCODE_IDS.tomateVariantId),
+      );
+      const scannedLines = (scannedSale?.lines ?? [])
+        .map(
+          (l) =>
+            `${l.variantId === variant.id ? 'agua' : 'tomate'} ${l.quantity.toFixed(4)}`,
+        )
+        .join(', ');
+      checks.push({
+        name: `${c.name}: el servidor recibió las cantidades escaneadas (1, paca x6, 1,25 kg)`,
+        ok: scannedLines === 'agua 1.0000, agua 6.0000, tomate 1.2500',
+        detail: scannedLines,
       });
     }
 

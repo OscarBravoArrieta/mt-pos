@@ -1,7 +1,7 @@
 // Una caja simulada: la base local real del escritorio (SQLite cifrado con
 // SQLCipher, apps/app-pos-desktop/src/local-db), la venta real
 // (pos-feature-sale) y el worker de sync real (pos-sync) con red simulada.
-import { completeSale } from '@mt-pos/pos-feature-sale';
+import { completeSale, resolveScan } from '@mt-pos/pos-feature-sale';
 import {
   DeviceSession,
   SyncWorker,
@@ -44,6 +44,8 @@ export interface CajaSetup {
   readonly cashierId: string;
   /** Productos con impuestos (seedTaxedProducts); solo los usa desktop-sync. */
   readonly taxed?: { gaseosaVariantId: string; bolsaVariantId: string };
+  /** Códigos a escanear en una venta (seedBarcodes); solo los usa desktop-sync. */
+  readonly scanned?: readonly string[];
 }
 
 /**
@@ -209,6 +211,29 @@ export class Caja {
           { variantId: taxed.gaseosaVariantId, quantity: '1' },
           { variantId: taxed.bolsaVariantId, quantity: '2' },
         ],
+        payment: { paymentMethodId: this.setup.paymentMethod.id },
+      },
+    );
+  }
+
+  /**
+   * Escanea los códigos de `setup.scanned` (código, empaque, etiqueta de
+   * báscula) y los vende en una venta. Todo sale de la base local: sin red.
+   */
+  async sellScanned(): Promise<void> {
+    const codes = this.setup.scanned;
+    if (!codes) throw new Error('La caja no tiene códigos para escanear');
+    const lines = [];
+    for (const code of codes) {
+      const item = await resolveScan(this.local.db, code);
+      lines.push({ variantId: item.variantId, quantity: item.quantity });
+    }
+    await completeSale(
+      this.local.db,
+      { terminalId: this.setup.terminalId, now: () => new Date() },
+      {
+        cashierId: this.setup.cashierId,
+        lines,
         payment: { paymentMethodId: this.setup.paymentMethod.id },
       },
     );

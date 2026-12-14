@@ -5,7 +5,8 @@
 // Recorrido: sin emparejar mide el reloj y no vende → rechaza un código falso
 // → se empareja con el de pair-device → se enrola por syncPull → vende y
 // envía al reiniciar → vende gaseosa con IVA y bolsas con los impuestos
-// recibidos → recibe un cambio de precio del servidor en segundo plano y
+// recibidos → vende escaneando un EAN-13, su paca y una etiqueta de báscula
+// → recibe un cambio de precio del servidor en segundo plano y
 // vende con él.
 //
 // Entrada por variables: CAJA_DIR, CAJA_SETUP (JSON de CajaSetup sin llave),
@@ -94,6 +95,26 @@ async function sellTaxed(
       taxTotal: sale?.tax_total,
       taxes: taxes.map((t) => `${t.tax_code} ${t.amount}`).join(', '),
     };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) };
+  } finally {
+    caja.close();
+  }
+}
+
+/** Vende escaneando y devuelve las cantidades que la caja guardó. */
+async function sellScanned(
+  setup: CajaSetup,
+): Promise<{ error: string | null; quantities?: string }> {
+  const caja = await openCaja(setup);
+  try {
+    await caja.sellScanned();
+    const lines = await caja.query<{ quantity: string }>(
+      `SELECT l.quantity FROM sale_line l
+        WHERE l.sale_id = (SELECT id FROM sale ORDER BY occurred_at DESC, id DESC LIMIT 1)
+        ORDER BY l.line_number`,
+    );
+    return { error: null, quantities: lines.map((l) => l.quantity).join(', ') };
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) };
   } finally {
@@ -226,6 +247,14 @@ async function run(): Promise<Check[]> {
       taxed.taxTotal === '526.00' &&
       taxed.taxes === 'IVA 380.00, INC_BOLSA 146.00',
     taxed.error ?? `impuesto ${taxed.taxTotal}; ${taxed.taxes}`,
+  );
+  // Agua por EAN-13 (1), su paca x6 (6) y tomate con etiqueta de báscula de
+  // 1.250 g (1,25 kg), con los códigos y el formato recibidos por syncPull.
+  const scanned = await sellScanned(setup);
+  add(
+    'Vende escaneando: EAN-13, paca x6 y etiqueta de báscula de 1,25 kg',
+    scanned.error === null && scanned.quantities === '1, 6, 1.25',
+    scanned.error ?? `cantidades ${scanned.quantities}`,
   );
   sync = await start();
   status = await waitFor(sync, (s) => s.pending === 0 && s.problem === null);

@@ -6,10 +6,14 @@ import {
   type IssuePairingCodeInput,
   issuePairingCode,
   PairingError,
+  revokeDevice,
+  type RevokeDeviceInput,
 } from './device-auth.service';
 import {
   type DeviceRecord,
   DeviceRegistry,
+  type DeviceRevocation,
+  type RevocationResult,
   type NewPairingCode,
   type PairingRedemption,
   type RedemptionResult,
@@ -26,6 +30,8 @@ interface StoredDevice {
   tenantId: string;
   credentialHash: string;
   revokedAt: Date | null;
+  revokedBy?: string | null;
+  revokeReason?: string | null;
   platform: string;
   appVersion: string;
   lastSeenAt: Date | null;
@@ -35,7 +41,10 @@ interface StoredDevice {
 class InMemoryRegistry extends DeviceRegistry {
   tenant: TenantRecord = { id: TENANT, slug: 'tienda-sol', status: 'ACTIVE' };
   operators = new Map([['soporte@marjo.co', OPERATOR]]);
-  codes: (NewPairingCode & { usedAt: Date | null })[] = [];
+  codes: (Omit<NewPairingCode, 'expiresAt'> & {
+    expiresAt: Date;
+    usedAt: Date | null;
+  })[] = [];
   devices = new Map<string, StoredDevice>();
 
   async findTenant(idOrSlug: string) {
@@ -79,6 +88,9 @@ class InMemoryRegistry extends DeviceRegistry {
     if (existing && existing.revokedAt === null && !code.replace) {
       return { outcome: 'ALREADY_PAIRED' };
     }
+    if (existing && r.expectedTerminalId === undefined) {
+      return { outcome: 'REPLACE_WITHOUT_LOCAL_DATA' };
+    }
     code.usedAt = r.now;
     this.devices.set(code.terminalId, {
       tenantId: code.tenantId,
@@ -93,6 +105,19 @@ class InMemoryRegistry extends DeviceRegistry {
       deviceId: code.terminalId,
       tenantId: code.tenantId,
     };
+  }
+  async revokeDevice(v: DeviceRevocation): Promise<RevocationResult> {
+    const d = this.devices.get(v.deviceId) as StoredDevice;
+    for (const c of this.codes) {
+      if (c.terminalId === v.deviceId && !c.usedAt && c.expiresAt > v.now) {
+        c.expiresAt = v.now;
+      }
+    }
+    if (d.revokedAt !== null) return 'ALREADY_REVOKED';
+    d.revokedAt = v.now;
+    d.revokedBy = v.revokedBy;
+    d.revokeReason = v.reason;
+    return 'REVOKED';
   }
   async recordSeen(deviceId: string, now: Date, appVersion: string) {
     const d = this.devices.get(deviceId) as StoredDevice;
@@ -126,6 +151,18 @@ function setup() {
     service,
     issue: (overrides?: Partial<IssuePairingCodeInput>) =>
       issuePairingCode(registry, input(overrides), clock),
+    revoke: (overrides: Partial<RevokeDeviceInput> = {}) =>
+      revokeDevice(
+        registry,
+        {
+          tenant: 'tienda-sol',
+          terminalId: TERMINAL,
+          operatorEmail: 'soporte@marjo.co',
+          reason: 'Caja robada',
+          ...overrides,
+        },
+        clock,
+      ),
     advance: (ms: number) => {
       now = new Date(now.getTime() + ms);
     },
@@ -373,5 +410,89 @@ describe('DeviceAuthService.issueToken y verifyAccessToken', () => {
         expect(error.reason).not.toContain(wrong);
         expect(error.message).not.toContain(device.deviceSecret);
       });
+  });
+});
+
+describe('revokeDevice', () => {
+  async function paired() {
+    const ctx = setup();
+    const device = await ctx.service.pair(pairing((await ctx.issue()).code));
+    return { ...ctx, request: { ...device, appVersion: '0.1.0' } };
+  }
+
+  it('revoca: la caja deja de recibir token y queda quién y por qué', async () => {
+    const { revoke, service, registry, request } = await paired();
+    await expect(revoke()).resolves.toEqual({
+      result: 'REVOKED',
+      tenantId: TENANT,
+    });
+    const stored = registry.devices.get(TERMINAL) as StoredDevice;
+    expect(stored.revokedAt?.toISOString()).toBe('2026-12-09T15:00:00.000Z');
+    expect(stored.revokedBy).toBe(OPERATOR);
+    expect(stored.revokeReason).toBe('Caja robada');
+    await expectAuthError(service.issueToken(request), 'DEVICE_AUTH_FAILED');
+  });
+
+  it('es idempotente y sin motivo guarda null', async () => {
+    const { revoke, registry } = await paired();
+    await revoke({ reason: '  ' });
+    await expect(revoke()).resolves.toMatchObject({
+      result: 'ALREADY_REVOKED',
+    });
+    const stored = registry.devices.get(TERMINAL) as StoredDevice;
+    expect(stored.revokeReason).toBeNull();
+  });
+
+  it('anula los códigos que la terminal no ha canjeado', async () => {
+    const { revoke, issue, service } = await paired();
+    const pending = await issue({ replace: true });
+    await revoke();
+    await expectAuthError(
+      service.pair({ ...pairing(pending.code), terminalId: TERMINAL }),
+      'PAIRING_CODE_INVALID',
+    );
+  });
+
+  it('revoca aunque el comercio esté suspendido o cancelado', async () => {
+    const { revoke, registry } = await paired();
+    registry.tenant = { ...registry.tenant, status: 'SUSPENDED' };
+    await expect(revoke()).resolves.toMatchObject({ result: 'REVOKED' });
+  });
+
+  it('exige operador autorizado, terminal UUID y una caja del tenant', async () => {
+    const { revoke } = await paired();
+    await expectPairingError(
+      revoke({ operatorEmail: 'nadie@x.co' }),
+      'OPERATOR_NOT_ALLOWED',
+    );
+    await expectPairingError(revoke({ terminalId: 'caja-1' }), 'INVALID_INPUT');
+    await expectPairingError(revoke({ tenant: 'otra' }), 'TENANT_NOT_FOUND');
+    await expectPairingError(
+      revoke({ terminalId: '0193a5c2-0000-7000-8000-000000000000' }),
+      'DEVICE_NOT_FOUND',
+    );
+    await expectPairingError(
+      revoke({ reason: 'x'.repeat(501) }),
+      'INVALID_INPUT',
+    );
+  });
+
+  it('rehabilitar: se empareja de nuevo, pero solo con su base local', async () => {
+    const { revoke, issue, service, registry } = await paired();
+    await revoke();
+    // Ya no está activa: no hace falta --replace.
+    const { code } = await issue();
+    // Sin base local reiniciaría local_seq y los consecutivos (reglas 3 y 6).
+    await expectAuthError(service.pair(pairing(code)), 'PAIRING_CODE_INVALID');
+    expect(registry.codes.at(-1)?.usedAt).toBeNull();
+    const again = await service.pair({
+      ...pairing(code),
+      terminalId: TERMINAL,
+    });
+    const stored = registry.devices.get(TERMINAL) as StoredDevice;
+    expect(stored.revokedAt).toBeNull();
+    await expect(
+      service.issueToken({ ...again, appVersion: '0.1.0' }),
+    ).resolves.toBeDefined();
   });
 });

@@ -1,5 +1,11 @@
-import { ForbiddenException } from '@nestjs/common';
-import { DEVICE_ID_KEY } from '@mt-pos/backend-tenancy';
+import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
+import {
+  DEVICE_ID_KEY,
+  type DeviceAccess,
+  type DeviceAccessGate,
+  TENANT_ID_KEY,
+} from '@mt-pos/backend-tenancy';
+import { GraphQLError } from 'graphql';
 import type { ClsService } from 'nestjs-cls';
 import type { SyncPushInput } from './graphql/sync-push.types';
 import { SyncResolver } from './sync.resolver';
@@ -8,8 +14,10 @@ import type { SyncPullService } from './sync-pull.service';
 import type { SyncPushService } from './sync-push.service';
 
 const DEVICE = '0193a5c2-8c2f-7d4b-8e3a-5f6b7c8d9e0f';
+const TENANT = '0193a5c2-7b1e-7c3a-9d2f-4e5a6b7c8d9e';
+const OTHER = '0193a5c2-0000-7000-8000-000000000000';
 
-function setup() {
+function setup(access: DeviceAccess = 'OK') {
   const pushed: SyncPushInput[] = [];
   const sync = {
     push: async (input: SyncPushInput) => {
@@ -25,9 +33,26 @@ function setup() {
     },
   } as unknown as SyncPullService;
   const cls = {
-    get: (key: string) => (key === DEVICE_ID_KEY ? DEVICE : undefined),
+    get: (key: string) =>
+      key === DEVICE_ID_KEY
+        ? DEVICE
+        : key === TENANT_ID_KEY
+          ? TENANT
+          : undefined,
   } as unknown as ClsService;
-  return { resolver: new SyncResolver(sync, cls, pull), pushed, pulled };
+  const checked: [string, string][] = [];
+  const gate = {
+    check: async (tenantId: string, deviceId: string) => {
+      checked.push([tenantId, deviceId]);
+      return access;
+    },
+  } as unknown as DeviceAccessGate;
+  return {
+    resolver: new SyncResolver(sync, cls, pull, gate),
+    pushed,
+    pulled,
+    checked,
+  };
 }
 
 const batch = (terminalId: string) =>
@@ -39,18 +64,40 @@ const batch = (terminalId: string) =>
     events: [],
   }) as SyncPushInput;
 
+const pullInput = (terminalId: string): SyncPullInput => ({
+  terminalId,
+  sinceVersion: '0',
+});
+
 describe('SyncResolver.syncPush', () => {
   it('acepta el lote de la terminal del token', async () => {
-    const { resolver, pushed } = setup();
+    const { resolver, pushed, checked } = setup();
     await resolver.syncPush(batch(DEVICE));
     expect(pushed).toHaveLength(1);
+    expect(checked).toEqual([[TENANT, DEVICE]]);
   });
 
-  it('rechaza el lote de otra terminal sin procesarlo', () => {
+  it('rechaza el lote de otra terminal sin procesarlo', async () => {
     const { resolver, pushed } = setup();
-    expect(() =>
-      resolver.syncPush(batch('0193a5c2-0000-7000-8000-000000000000')),
-    ).toThrow(ForbiddenException);
+    await expect(resolver.syncPush(batch(OTHER))).rejects.toThrow(
+      ForbiddenException,
+    );
+    expect(pushed).toHaveLength(0);
+  });
+
+  it('a una caja revocada le responde como a un token inválido', async () => {
+    const { resolver, pushed } = setup('REVOKED');
+    await expect(resolver.syncPush(batch(DEVICE))).rejects.toThrow(
+      UnauthorizedException,
+    );
+    expect(pushed).toHaveLength(0);
+  });
+
+  it('con el comercio suspendido no recibe nada y avisa', async () => {
+    const { resolver, pushed } = setup('TENANT_SUSPENDED');
+    const error = await resolver.syncPush(batch(DEVICE)).catch((e) => e);
+    expect(error).toBeInstanceOf(GraphQLError);
+    expect((error as GraphQLError).extensions['code']).toBe('TENANT_SUSPENDED');
     expect(pushed).toHaveLength(0);
   });
 });
@@ -58,18 +105,30 @@ describe('SyncResolver.syncPush', () => {
 describe('SyncResolver.syncPull', () => {
   it('responde a la terminal del token', async () => {
     const { resolver, pulled } = setup();
-    await resolver.syncPull({ terminalId: DEVICE, sinceVersion: '0' });
+    await resolver.syncPull(pullInput(DEVICE));
     expect(pulled).toHaveLength(1);
   });
 
-  it('no entrega datos de otra terminal', () => {
+  it('no entrega datos de otra terminal', async () => {
     const { resolver, pulled } = setup();
-    expect(() =>
-      resolver.syncPull({
-        terminalId: '0193a5c2-0000-7000-8000-000000000000',
-        sinceVersion: '0',
-      }),
-    ).toThrow(ForbiddenException);
+    await expect(resolver.syncPull(pullInput(OTHER))).rejects.toThrow(
+      ForbiddenException,
+    );
+    expect(pulled).toHaveLength(0);
+  });
+
+  it('no entrega datos a una caja revocada', async () => {
+    const { resolver, pulled } = setup('REVOKED');
+    await expect(resolver.syncPull(pullInput(DEVICE))).rejects.toThrow(
+      UnauthorizedException,
+    );
+    expect(pulled).toHaveLength(0);
+  });
+
+  it('no entrega datos con el comercio suspendido', async () => {
+    const { resolver, pulled } = setup('TENANT_SUSPENDED');
+    const error = await resolver.syncPull(pullInput(DEVICE)).catch((e) => e);
+    expect((error as GraphQLError).extensions['code']).toBe('TENANT_SUSPENDED');
     expect(pulled).toHaveLength(0);
   });
 });

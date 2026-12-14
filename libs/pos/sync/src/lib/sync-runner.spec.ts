@@ -285,6 +285,81 @@ describe('SyncRunner', () => {
     runner.stop();
   });
 
+  it('revocada con el token vigente: el sync la rechaza, pide otro token, se lo niegan y pide emparejar', async () => {
+    let tokens = 0;
+    const { db, runner, store, server } = setup({
+      ...ONLINE,
+      DeviceToken: () =>
+        ++tokens === 1 ? ONLINE.DeviceToken() : gqlError('DEVICE_AUTH_FAILED'),
+      SyncPush: () => gqlError('UNAUTHENTICATED'),
+    });
+    await sell(db, 2);
+    await runner.runNow();
+    expect(server.calls).toEqual([
+      'SyncServerInfo',
+      'DeviceToken',
+      'SyncPush',
+      'DeviceToken',
+    ]);
+    expect(store.value).toBeNull();
+    // Las ventas no se pierden: esperan a que la emparejen de nuevo.
+    expect(await runner.status()).toMatchObject({
+      pending: 2,
+      problem: 'pairing-required',
+    });
+  });
+
+  it('enrolada y sin credencial tras reiniciar: sigue pidiendo emparejar de nuevo, no como caja nueva', async () => {
+    const { db, runner, store, timer } = setup(ONLINE);
+    await runner.runNow();
+    expect((await runner.status()).enrolled).toBe(true);
+    // Revocada: DeviceSession borró la credencial; luego la caja se reinicia.
+    await store.clear();
+    const restarted = new SyncRunner({
+      db,
+      store,
+      endpoint: {
+        url: 'http://servidor/api/graphql',
+        fetch: fakeServer(ONLINE).fetch,
+      },
+      platform: 'windows',
+      appVersion: '0.1.0',
+      now: () => NOW,
+      schedule: timer.schedule,
+    });
+    expect(await restarted.status()).toMatchObject({
+      paired: false,
+      enrolled: true,
+      problem: 'pairing-required',
+    });
+  });
+
+  it('comercio suspendido: avisa, conserva credencial y token, y al reactivar vacía el outbox', async () => {
+    let suspended = true;
+    const { db, runner, store, timer, server } = setup({
+      ...ONLINE,
+      SyncPush: (variables: never) =>
+        suspended ? gqlError('TENANT_SUSPENDED') : ONLINE.SyncPush(variables),
+    });
+    await sell(db, 2);
+    runner.start();
+    await runner.runNow();
+    expect(store.value).not.toBeNull();
+    expect(await runner.status()).toMatchObject({
+      paired: true,
+      pending: 2,
+      online: true,
+      problem: 'suspended',
+    });
+    expect(timer.last().ms).toBe(5 * 60_000);
+    suspended = false;
+    await runner.runNow();
+    expect(await runner.status()).toMatchObject({ pending: 0, problem: null });
+    // Un solo token en todo el proceso: la suspensión no lo invalida.
+    expect(server.calls.filter((c) => c === 'DeviceToken')).toHaveLength(1);
+    runner.stop();
+  });
+
   it('pair valida la forma, empareja y dispara un ciclo enseguida', async () => {
     const { runner, store, timer } = setup(
       {

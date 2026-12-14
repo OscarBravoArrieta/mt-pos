@@ -92,6 +92,22 @@ model Tenant {
   pairingCodes   DevicePairingCode[]
   fiscalAccounts FiscalProviderAccount[]
   migrationRuns  MigrationRunTenant[]
+  statusChanges  TenantStatusChange[]
+}
+
+/// Historial de cambios de estado del tenant (`app-backend:set-tenant-status`).
+/// Solo se agrega: es la evidencia ante un reclamo por la suspensión.
+model TenantStatusChange {
+  id         String       @id @default(uuid(7)) @db.Uuid
+  tenantId   String       @db.Uuid
+  tenant     Tenant       @relation(fields: [tenantId], references: [id])
+  fromStatus TenantStatus
+  toStatus   TenantStatus
+  reason     String
+  changedBy  String       @db.Uuid // PlatformUser de soporte
+  changedAt  DateTime     @default(now())
+
+  @@index([tenantId, changedAt])
 }
 
 /// Un proyecto Neon por tenant. Las cadenas de conexión van cifradas
@@ -214,6 +230,9 @@ model DeviceRegistration {
   registeredAt    DateTime  @default(now())
   lastSeenAt      DateTime?
   revokedAt       DateTime?
+  /// PlatformUser que la revocó (`app-backend:revoke-device`).
+  revokedBy       String?   @db.Uuid
+  revokeReason    String?
 
   @@index([tenantId])
 }

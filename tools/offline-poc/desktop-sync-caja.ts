@@ -7,10 +7,12 @@
 // envía al reiniciar → vende gaseosa con IVA y bolsas con los impuestos
 // recibidos → vende escaneando un EAN-13, su paca y una etiqueta de báscula
 // → entra con el PIN del cajero recibido por syncPull → recibe un cambio de precio del servidor en segundo plano y
-// vende con él.
+// vende con él → con el comercio suspendido vende, avisa y no envía; al
+// reactivarlo envía → (solo con REVOKE=1) revocada pide emparejar, sigue
+// vendiendo y, emparejada de nuevo, envía lo pendiente.
 //
 // Entrada por variables: CAJA_DIR, CAJA_SETUP (JSON de CajaSetup sin llave),
-// PAIRING_CODE, POS_BACKEND_URL, SALES. El código no se imprime.
+// PAIRING_CODE, POS_BACKEND_URL, SALES, REVOKE. El código no se imprime.
 // Salida: una línea `RESULT {…}` con las comprobaciones.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -175,6 +177,38 @@ async function askPriceChange(): Promise<string> {
   }
 }
 
+/**
+ * Pide al orquestador una acción en el servidor (suspender, revocar…) y
+ * espera su respuesta, que deja en `<acción>.txt` en la carpeta de la caja.
+ */
+async function ask(action: string): Promise<string> {
+  console.log(`ASK ${action}`);
+  const file = join(DIR, `${action}.txt`);
+  for (;;) {
+    if (existsSync(file)) return readFileSync(file, 'utf8').trim();
+    await sleep(100);
+  }
+}
+
+/**
+ * Reinicia el sync hasta que se cumpla `done`. Arrancar dispara un ciclo
+ * enseguida: así la prueba no espera los 5 minutos de reintento tras un
+ * rechazo. Devuelve el sync detenido y el último estado.
+ */
+async function restartUntil(
+  start: () => Promise<DesktopSync>,
+  done: (s: SyncStatus) => boolean,
+  timeoutMs = 90_000,
+): Promise<SyncStatus> {
+  const until = Date.now() + timeoutMs;
+  for (;;) {
+    const sync = await start();
+    const status = await waitFor(sync, done, 5_000);
+    await sync.stop();
+    if (done(status) || Date.now() >= until) return status;
+  }
+}
+
 async function run(): Promise<Check[]> {
   const checks: Check[] = [];
   const begun = Date.now();
@@ -330,6 +364,64 @@ async function run(): Promise<Check[]> {
     againError ?? `pendientes ${status.pending}`,
   );
   await sync.stop();
+
+  // 7. Comercio suspendido: la caja vende, avisa y no envía; conserva la
+  //    credencial. Al reactivarlo envía lo pendiente sin intervención.
+  await ask('suspend');
+  const suspendedSale = await sell(setup, 1);
+  status = await restartUntil(start, (s) => s.problem === 'suspended');
+  add(
+    'Suspendido: vende, avisa «suspended» y la venta espera en el outbox',
+    suspendedSale === null &&
+      status.problem === 'suspended' &&
+      status.paired &&
+      status.online &&
+      status.pending === 1,
+    suspendedSale ??
+      `problema ${status.problem}, emparejada ${status.paired}, pendientes ${status.pending}`,
+  );
+  await ask('reactivate');
+  status = await restartUntil(
+    start,
+    (s) => s.pending === 0 && s.problem === null,
+  );
+  add(
+    'Reactivado: envía lo que vendió suspendido, sin emparejar de nuevo',
+    status.pending === 0 && status.problem === null && status.paired,
+    `pendientes ${status.pending}, problema ${status.problem}`,
+  );
+
+  // 8. Revocada: pide emparejar, sigue vendiendo y conserva el outbox.
+  //    Emparejada de nuevo (con su base local), envía lo pendiente.
+  if (env['REVOKE'] === '1') {
+    await ask('revoke');
+    status = await restartUntil(start, (s) => s.problem === 'pairing-required');
+    add(
+      'Revocada: el servidor la rechaza sin esperar a que venza el token',
+      status.problem === 'pairing-required' && !status.paired,
+      `problema ${status.problem}, emparejada ${status.paired}`,
+    );
+    const revokedSale = await sell(setup, 1);
+    add('Revocada: sigue vendiendo', revokedSale === null, revokedSale ?? '');
+    const code = await ask('repair');
+    sync = await start();
+    const repaired = await sync.service.pair(code);
+    await sync.stop();
+    status = await restartUntil(
+      start,
+      (s) => s.pending === 0 && s.problem === null,
+    );
+    add(
+      'Emparejada de nuevo con su base: envía lo que vendió revocada',
+      repaired.ok &&
+        repaired.terminalId === setup.terminalId &&
+        status.pending === 0 &&
+        status.problem === null,
+      repaired.ok
+        ? `pendientes ${status.pending}, problema ${status.problem}`
+        : repaired.failure,
+    );
+  }
   return checks;
 }
 

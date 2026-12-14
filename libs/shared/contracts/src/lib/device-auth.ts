@@ -69,4 +69,5 @@ export interface DeviceTokenResponse {
 export type DeviceAuthErrorCode =
   | 'UNAUTHENTICATED' // falta el token o venció: pedir otro con el secreto
   | 'DEVICE_AUTH_FAILED' // el secreto no sirve: hay que emparejar de nuevo
-  | 'PAIRING_CODE_INVALID'; // código inexistente, vencido o ya usado
+  | 'PAIRING_CODE_INVALID' // código inexistente, vencido o ya usado
+  | 'TENANT_SUSPENDED'; // comercio suspendido: el sync espera, la caja sigue vendiendo

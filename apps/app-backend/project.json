@@ -71,6 +71,22 @@
         "command": "node dist/apps/app-backend/set-pin.js",
         "cwd": "{workspaceRoot}"
       }
+    },
+    "revoke-device": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["build"],
+      "options": {
+        "command": "node dist/apps/app-backend/revoke-device.js",
+        "cwd": "{workspaceRoot}"
+      }
+    },
+    "set-tenant-status": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["build"],
+      "options": {
+        "command": "node dist/apps/app-backend/set-tenant-status.js",
+        "cwd": "{workspaceRoot}"
+      }
     }
   }
 }

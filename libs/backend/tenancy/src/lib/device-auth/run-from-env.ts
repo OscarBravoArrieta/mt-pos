@@ -14,6 +14,9 @@ import { PrismaTenantDirectory } from '../tenant-directory';
 import {
   issuePairingCode,
   type IssuedPairingCode,
+  revokeDevice,
+  type RevokeDeviceInput,
+  type RevokedDevice,
   type TerminalRecord,
 } from './device-auth.service';
 import { PrismaDeviceRegistry } from './device-registry';
@@ -59,6 +62,19 @@ export async function issuePairingCodeFromEnv(
     });
   } finally {
     await Promise.all(opened.map((client) => client.$disconnect()));
+    await controlPlane.$disconnect();
+  }
+}
+
+/** Revoca una caja (`revoke-device`). Variable: `CONTROL_PLANE_DATABASE_URL`. */
+export async function revokeDeviceFromEnv(
+  env: Env,
+  input: RevokeDeviceInput,
+): Promise<RevokedDevice> {
+  const controlPlane = createControlPlanePrisma(env);
+  try {
+    return await revokeDevice(new PrismaDeviceRegistry(controlPlane), input);
+  } finally {
     await controlPlane.$disconnect();
   }
 }

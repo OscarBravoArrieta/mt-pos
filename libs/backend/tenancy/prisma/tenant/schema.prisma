@@ -75,6 +75,12 @@ enum BarcodeKind {
   SCALE_PLU // código de báscula con peso o precio embebido
 }
 
+/// Qué trae la etiqueta de báscula después del PLU.
+enum ScaleLabelValue {
+  WEIGHT // peso en gramos
+  PRICE // precio en pesos
+}
+
 enum TaxKind {
   VAT // IVA
   CONSUMPTION // impuesto nacional al consumo (INC)
@@ -323,25 +329,26 @@ model TenantSettings {
 // =============================================================================
 
 model Branch {
-  id               String            @id @default(uuid(7)) @db.Uuid
-  code             String            @unique
-  name             String
-  address          String?
-  cityCode         String?
-  phone            String?
-  active           Boolean           @default(true)
-  createdAt        DateTime          @default(now())
-  updatedAt        DateTime          @updatedAt
-  deletedAt        DateTime?
-  warehouses       Warehouse[]
-  terminals        Terminal[]
-  printers         Printer[]
-  priceLists       PriceList[]
-  userRoles        UserRole[]
-  sales            Sale[]
-  diningAreas      DiningArea[]
-  kitchenStations  KitchenStation[]
-  restaurantOrders RestaurantOrder[]
+  id                String             @id @default(uuid(7)) @db.Uuid
+  code              String             @unique
+  name              String
+  address           String?
+  cityCode          String?
+  phone             String?
+  active            Boolean            @default(true)
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  deletedAt         DateTime?
+  warehouses        Warehouse[]
+  terminals         Terminal[]
+  printers          Printer[]
+  priceLists        PriceList[]
+  userRoles         UserRole[]
+  sales             Sale[]
+  diningAreas       DiningArea[]
+  kitchenStations   KitchenStation[]
+  restaurantOrders  RestaurantOrder[]
+  scaleLabelFormats ScaleLabelFormat[]
 }
 
 model Warehouse {
@@ -598,6 +605,27 @@ model Barcode {
   createdAt    DateTime       @default(now())
   updatedAt    DateTime       @updatedAt
   deletedAt    DateTime?
+}
+
+/// Formato de la etiqueta de báscula (EAN-13) en una sucursal:
+/// [prefijo y relleno][PLU][valor][dígito de control]. El PLU y el valor van
+/// pegados al dígito de control; los dígitos entre el prefijo y el PLU no se
+/// leen. Gana el prefijo más largo. Una sucursal sin formatos usa el de la
+/// caja por defecto: prefijo 2, PLU de 5, peso en gramos de 5.
+model ScaleLabelFormat {
+  id          String          @id @default(uuid(7)) @db.Uuid
+  branchId    String          @db.Uuid
+  branch      Branch          @relation(fields: [branchId], references: [id])
+  prefix      String // "2", "20", "28"...
+  pluLength   Int             @default(5)
+  valueLength Int             @default(5)
+  valueKind   ScaleLabelValue @default(WEIGHT)
+  active      Boolean         @default(true)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  deletedAt   DateTime?
+
+  @@index([branchId])
 }
 
 /// branchId nulo = lista general.

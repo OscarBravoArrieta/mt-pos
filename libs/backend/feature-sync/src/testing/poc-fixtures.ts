@@ -227,6 +227,77 @@ export async function seedTaxedProducts(prisma: TenantPrismaClient) {
   }
 }
 
+/**
+ * Códigos de barras de la prueba (docs/arquitectura.md §3): el agua con su
+ * EAN-13 y su paca x6, y tomate pesable con el PLU 01234 de la báscula. La
+ * sucursal no tiene formatos de etiqueta: la caja usa el de por defecto.
+ */
+export const POC_BARCODE_IDS = {
+  aguaEanId: '0193a3e0-0000-7000-8000-00000000f001',
+  aguaPackId: '0193a3e0-0000-7000-8000-00000000f002',
+  tomateProductId: '0193a3e0-0000-7000-8000-00000000f003',
+  tomateVariantId: '0193a3e0-0000-7000-8000-00000000f004',
+  tomatePluId: '0193a3e0-0000-7000-8000-00000000f005',
+} as const;
+
+export const POC_BARCODES = {
+  aguaEan: '7702004003508',
+  aguaPack: '17702004003505',
+  tomatePlu: '01234',
+  /** Etiqueta de báscula por defecto: 2 0 01234 01250 8 → 1,250 kg. */
+  tomateLabel: '2001234012508',
+} as const;
+
+/** Requiere `seedReferenceData` (sucursal y agua). Idempotente. */
+export async function seedBarcodes(prisma: TenantPrismaClient) {
+  const ids = POC_BARCODE_IDS;
+  const kg = await prisma.unit.upsert({
+    where: { code: 'KG' },
+    update: {},
+    create: { code: 'KG', name: 'Kilogramo' },
+  });
+  await prisma.product.upsert({
+    where: { id: ids.tomateProductId },
+    update: {},
+    create: {
+      id: ids.tomateProductId,
+      kind: 'STANDARD',
+      name: 'Tomate chonto',
+      unitId: kg.id,
+      isWeighed: true,
+    },
+  });
+  await prisma.productVariant.upsert({
+    where: { id: ids.tomateVariantId },
+    update: {},
+    create: {
+      id: ids.tomateVariantId,
+      productId: ids.tomateProductId,
+      sku: 'POC-TOMATE-KG',
+      name: 'Tomate chonto',
+      price: '4980',
+      isDefault: true,
+    },
+  });
+  for (const [id, variantId, code, kind, packQuantity] of [
+    [ids.aguaEanId, POC_IDS.variantId, POC_BARCODES.aguaEan, 'EAN13', '1'],
+    [ids.aguaPackId, POC_IDS.variantId, POC_BARCODES.aguaPack, 'INTERNAL', '6'],
+    [
+      ids.tomatePluId,
+      ids.tomateVariantId,
+      POC_BARCODES.tomatePlu,
+      'SCALE_PLU',
+      '1',
+    ],
+  ] as const) {
+    await prisma.barcode.upsert({
+      where: { id },
+      update: {},
+      create: { id, variantId, code, kind, packQuantity },
+    });
+  }
+}
+
 export interface PocTerminal {
   readonly terminalId: string;
   readonly numberingRangeId: string;

@@ -7,6 +7,7 @@
  *   Aplicar los cambios en orden de versión deja la caja igual al servidor.
  * - Con `sinceVersion = "0"` llega todo: es la carga inicial de una caja.
  * - Solo llega lo de la caja: lo global, su sucursal, su terminal y sus rangos.
+ * - Una caja ignora las entidades que no conoce (de una versión más nueva).
  */
 export interface SyncPullRequest {
   readonly terminalId: string;
@@ -84,6 +85,41 @@ export interface TaxRateSyncData {
   readonly active: boolean;
 }
 
+/**
+ * Código de barras de una variante (`Barcode`). Global, como las variantes.
+ * `kind`: EAN13, EAN8, UPC, INTERNAL o SCALE_PLU; en SCALE_PLU, `code` es el
+ * PLU que la báscula imprime en su etiqueta. `packQuantity` es la cantidad
+ * que vende un escaneo (caja x6 = "6.0000"), Decimal(18,4) como texto.
+ */
+export interface BarcodeData {
+  readonly variantId: string;
+  readonly code: string;
+  readonly kind: string;
+  readonly packQuantity: string;
+  /** `false` si el código tiene borrado lógico. */
+  readonly active: boolean;
+}
+
+/**
+ * Formato de la etiqueta de báscula de la sucursal (EAN-13):
+ * [prefijo y relleno][PLU][valor][dígito de control]. Una sucursal sin
+ * formatos usa `DEFAULT_SCALE_LABEL_FORMAT` de libs/shared/domain.
+ */
+export interface ScaleLabelFormatData {
+  /** Dígitos con los que empieza la etiqueta ("2", "20"...). */
+  readonly prefix: string;
+  readonly pluLength: number;
+  readonly valueLength: number;
+  /** WEIGHT (gramos) o PRICE (pesos). */
+  readonly valueKind: string;
+  /**
+   * `false`: la sucursal lo apagó. Un formato borrado (o de otra sucursal)
+   * llega con `data: null` y la caja lo quita: sin formatos, usa el de por
+   * defecto.
+   */
+  readonly active: boolean;
+}
+
 export interface PaymentMethodData {
   readonly code: string;
   readonly name: string;
@@ -122,7 +158,9 @@ export type SyncChange =
   | ChangeOf<'ProductVariant', ProductVariantData>
   | ChangeOf<'PaymentMethod', PaymentMethodData>
   | ChangeOf<'NumberingRange', NumberingRangeData>
-  | ChangeOf<'TaxRate', TaxRateSyncData>;
+  | ChangeOf<'TaxRate', TaxRateSyncData>
+  | ChangeOf<'Barcode', BarcodeData>
+  | ChangeOf<'ScaleLabelFormat', ScaleLabelFormatData>;
 
 export type SyncEntity = SyncChange['entity'];
 

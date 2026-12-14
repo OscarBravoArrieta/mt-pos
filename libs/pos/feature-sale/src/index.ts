@@ -9,3 +9,10 @@ export {
   type SaleErrorCode,
   type SaleLineInput,
 } from './lib/complete-sale';
+// Escaneo: código de barras o etiqueta de báscula → variante y cantidad, sin red.
+export {
+  ScanError,
+  resolveScan,
+  type ScanErrorCode,
+  type ScannedItem,
+} from './lib/resolve-scan';

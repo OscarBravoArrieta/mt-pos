@@ -124,7 +124,7 @@ Cada caja tiene su propia base SQLite y registra todo como eventos inmutables. L
 
 **`syncPull` (decidido el 11 dic 2026; tipos en `libs/shared/contracts/src/lib/sync-pull.ts`):**
 
-- **Bitácora.** Triggers de Postgres escriben `ChangeLog` en la misma transacción que el cambio. Así ningún camino de escritura se la salta: ni app-admin ni los scripts. Cubren la terminal, las variantes (y su producto), los medios de pago, los rangos DIAN y las tarifas de impuestos. Mover solo `nextNumber` de un rango no se anota. Asignar o quitar un impuesto a un producto anota sus variantes; cambiar un impuesto anota todas sus tarifas.
+- **Bitácora.** Triggers de Postgres escriben `ChangeLog` en la misma transacción que el cambio. Así ningún camino de escritura se la salta: ni app-admin ni los scripts. Cubren la terminal, las variantes (y su producto), los medios de pago, los rangos DIAN, las tarifas de impuestos, los códigos de barras y los formatos de la etiqueta de báscula. Mover solo `nextNumber` de un rango no se anota. Asignar o quitar un impuesto a un producto anota sus variantes; cambiar un impuesto anota todas sus tarifas.
 - **Orden de commit.** Quien escribe en la bitácora toma antes un bloqueo de transacción (`pg_advisory_xact_lock`), una vez por sentencia y antes de tocar filas. Así las versiones se ven en orden de commit, y la caja no se salta una versión que se confirmó tarde. Las escrituras de datos maestros de un tenant van en fila; las ventas no pasan por ahí.
 - **Consulta.** `syncPull(terminalId, sinceVersion, limit)` devuelve `{ toVersion, hasMore, changes[] }`.
   - Cada cambio trae la fila vigente, una sola vez por página y en orden de versión.
@@ -149,6 +149,12 @@ Cada caja tiene su propia base SQLite y registra todo como eventos inmutables. L
   - La migración del servidor toma el bloqueo de la bitácora antes del relleno.
   - Pendiente: que el servidor exija que la vigencia empiece a medianoche de Colombia (por ejemplo con un `CHECK` en `TaxRate` o una validación en app-admin).
   - Alcance actual: IVA, INC e INC de bolsas. Los saludables van en otra entrega.
+- **Códigos de barras (decidido el 12 dic 2026).**
+  - `Barcode` es global, como las variantes: variante, código, clase y `packQuantity`. Lo borrado llega inactivo.
+  - `ScaleLabelFormat` es de la sucursal (ver §3). Uno apagado llega con `active: false`. Uno borrado, o que pasó a otra sucursal, llega sin datos y la caja lo quita: es configuración y ninguna venta lo referencia.
+  - Si la terminal cambia de sucursal, la caja quita todos sus formatos y vuelve a pedir el pull desde 0. Los de la sucursal nueva tienen versiones que ya había pasado.
+  - En la caja quedan en `barcode` y `scale_label_format` (migración local 6, que vuelve a pedir el pull desde 0, como la 5).
+  - El servidor consulta cada entidad solo si la página la trae: una base que todavía no recibe la migración de los formatos sigue respondiendo.
 
 **Lote de `syncPush`** (decidido el 30 nov 2026; tipos en `libs/shared/contracts/src/lib/sync-push.ts`):
 
@@ -196,6 +202,22 @@ La app Angular nunca habla con un dispositivo directamente. Llama a `HardwarePor
 - **El cajón se abre con un pulso desde la impresora.** Es la conexión más común y evita un driver adicional. Cada apertura sin venta queda registrada con usuario y motivo, y requiere permiso.
 - **El lector se trata como teclado.** Se detecta por una ráfaga de teclas muy rápida terminada en Enter, así funciona en cualquier pantalla sin configuración.
 - **Las básculas de etiqueta se soportan desde el MVP**: el código de barras que imprime la báscula trae el PLU y el peso o precio. Funciona en todas las plataformas sin driver. La báscula conectada por cable queda para la fase 2.
+- **El formato de la etiqueta de báscula es un dato de la sucursal** (decidido el 12 dic 2026). Cada marca de báscula y cada comercio lo configuran distinto, así que no va en el código.
+  - `ScaleLabelFormat`: prefijo, dígitos del PLU, dígitos del valor y si el valor es peso en gramos (`WEIGHT`) o precio en pesos (`PRICE`). Una sucursal puede tener varios, p. ej. `2` con peso y `28` con precio. Gana el prefijo más largo.
+  - La etiqueta es un EAN-13: `[prefijo y relleno][PLU][valor][dígito de control]`. El PLU y el valor van pegados al dígito de control; los dígitos entre el prefijo y el PLU no se leen. Un `CHECK` en la base impide un formato que no quepa en 13 dígitos.
+  - Una sucursal sin formatos usa el de por defecto (`DEFAULT_SCALE_LABEL_FORMAT` en `libs/shared/domain`): prefijo 2, PLU de 5 dígitos y peso en gramos de 5 dígitos. Si la sucursal tiene formatos y todos están apagados, la caja no lee etiquetas. Si los borra todos, vuelve al de por defecto.
+  - El PLU se registra como un `Barcode` de clase `SCALE_PLU` con el PLU como código. Un PLU suelto no vende nada: solo vale dentro de una etiqueta.
+- **Escaneo en la caja: `resolveScan`** (`libs/pos/feature-sale`). Convierte el código en variante y cantidad, solo con la base local (regla 1). La lectura del código (dígito de control GS1, formas de un UPC, etiqueta) es pura y está en `libs/shared/domain`.
+  - Primero busca el código registrado. Un UPC-A de 12 dígitos también se busca como EAN-13 con un 0 delante. Un empaque vende su `packQuantity`.
+  - Un código registrado gana sobre la lectura como etiqueta: un código interno que empiece por 2 no se confunde con una báscula.
+  - Si no está registrado y es un código GS1 con el dígito de control mal, pide escanear de nuevo (`INVALID_CHECK_DIGIT`).
+  - Etiqueta de peso: los gramos pasan a kilos (el precio de un pesable es por kilo). Etiqueta de precio: la cantidad es el precio impreso entre el precio por kilo, con 4 decimales. El total de la línea puede diferir del impreso en menos de precio × 0,00005 (en un queso de $34.000/kg, menos de $2).
+  - Errores, cada uno con su código para i18n: `EMPTY_CODE`, `INVALID_CHECK_DIGIT`, `UNKNOWN_BARCODE`, `UNKNOWN_PLU`, `DUPLICATE_PLU`, `PRODUCT_INACTIVE`, `INVALID_SCALE_VALUE`.
+  - `DUPLICATE_PLU`: `1234` y `01234` son códigos distintos con el mismo PLU. Si son de productos distintos, la caja no adivina cuál vender.
+  - Pendientes:
+    - la pantalla de venta con el lector como teclado;
+    - si una etiqueta de precio debe cobrar exactamente el precio impreso;
+    - que app-admin exija un PLU numérico, que quepa en el formato y no se repita.
 - **Cola de impresión local** con reintentos. Las comandas se enrutan por estación (cocina, bar) según la categoría del producto. Si una impresora de cocina falla, la comanda sigue visible en la pantalla de cocina.
 - **Datáfono en el MVP: no integrado.** El cajero registra el pago con tarjeta y el número de aprobación. La integración con los adquirentes requiere acuerdos comerciales y certificación, así que va en la fase 2.
 
@@ -358,7 +380,7 @@ Pendientes de esta entrega:
 
 - Comando para revocar una caja. Mientras tanto: `revokedAt` en `DeviceRegistration`.
 - Bloqueo del sync de un tenant `SUSPENDED`.
-- Llevar por `syncPull` lo que falta para vender de verdad: usuarios con PIN, roles y códigos de barras. Los impuestos ya llegan (12 dic 2026), salvo los saludables.
+- Llevar por `syncPull` lo que falta para vender de verdad: usuarios con PIN y roles. Los impuestos ya llegan (12 dic 2026), salvo los saludables, y los códigos de barras también (14 dic 2026).
 - Podar la bitácora y la recarga completa cuando la caja quedó por debajo de lo podado.
 - El sync en Android, junto con el adaptador SQLite y el Keystore.
 - Guardar la credencial rechazada como respaldo en vez de borrarla, para el caso de un backend mal configurado.

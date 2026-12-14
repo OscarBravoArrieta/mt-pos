@@ -15,6 +15,9 @@
  *   configuración, no la referencia ninguna venta, así que un formato borrado
  *   se quita. Si la terminal cambia de sucursal, se quitan todos y el pull
  *   vuelve a empezar desde 0 para traer los de la sucursal nueva.
+ * - Usuarios → `pos_user` (con el hash del PIN) y sus roles de la sucursal →
+ *   `pos_user_role`; roles con sus reglas de CASL → `pos_role`. Lo borrado
+ *   queda inactivo: hay ventas que referencian al cajero.
  * - Rangos DIAN → `numbering_cursor`. Un rango nuevo abre su cursor; uno que
  *   ya existe solo cambia tope, vigencia y estado. El número siguiente lo
  *   consume solo la caja (regla 6).
@@ -23,7 +26,9 @@ import type {
   BarcodeData,
   NumberingRangeData,
   PaymentMethodData,
+  PosUserData,
   ProductVariantData,
+  RoleData,
   ScaleLabelFormatData,
   SyncChange,
   SyncPullRequest,
@@ -154,6 +159,14 @@ async function applyMasterData(
         : tx.execute('DELETE FROM scale_label_format WHERE id = ?', [
             change.entityId,
           ]);
+    case 'User':
+      return change.data
+        ? applyUser(tx, change.entityId, change.data)
+        : deactivate(tx, 'pos_user', 'id', change.entityId);
+    case 'Role':
+      return change.data
+        ? applyRole(tx, change.entityId, change.data)
+        : deactivate(tx, 'pos_role', 'id', change.entityId);
     case 'NumberingRange':
       return change.data
         ? applyRange(tx, change.entityId, change.data)
@@ -332,6 +345,43 @@ async function applyScaleLabelFormat(
   );
 }
 
+async function applyUser(
+  tx: LocalTransaction,
+  id: string,
+  data: PosUserData,
+): Promise<void> {
+  await tx.execute(
+    `INSERT INTO pos_user (id, name, pin_hash, active) VALUES (?, ?, ?, ?)
+     ON CONFLICT (id) DO UPDATE SET
+       name = excluded.name,
+       pin_hash = excluded.pin_hash,
+       active = excluded.active`,
+    [id, data.name, data.pinHash, data.active ? 1 : 0],
+  );
+  await tx.execute('DELETE FROM pos_user_role WHERE user_id = ?', [id]);
+  for (const roleId of new Set(data.roleIds)) {
+    await tx.execute(
+      'INSERT INTO pos_user_role (user_id, role_id) VALUES (?, ?)',
+      [id, roleId],
+    );
+  }
+}
+
+async function applyRole(
+  tx: LocalTransaction,
+  id: string,
+  data: RoleData,
+): Promise<void> {
+  await tx.execute(
+    `INSERT INTO pos_role (id, name, rules, active) VALUES (?, ?, ?, ?)
+     ON CONFLICT (id) DO UPDATE SET
+       name = excluded.name,
+       rules = excluded.rules,
+       active = excluded.active`,
+    [id, data.name, JSON.stringify(data.rules ?? []), data.active ? 1 : 0],
+  );
+}
+
 async function applyPaymentMethod(
   tx: LocalTransaction,
   id: string,
@@ -392,7 +442,9 @@ type Table =
   | 'payment_method'
   | 'numbering_cursor'
   | 'tax_rate'
-  | 'barcode';
+  | 'barcode'
+  | 'pos_user'
+  | 'pos_role';
 
 function deactivate(
   tx: LocalTransaction,

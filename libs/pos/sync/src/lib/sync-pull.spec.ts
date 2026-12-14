@@ -576,4 +576,92 @@ describe('pullChanges', () => {
     ]);
     expect(await lastPulledVersion(db)).toBe('9');
   });
+
+  it('guarda usuarios con su PIN y roles; quitar un rol o borrar el usuario se refleja', async () => {
+    const { db, query } = setup();
+    const ANA = '0193a3e0-0000-7000-8000-00000000d101';
+    const CAJERO = '0193a3e0-0000-7000-8000-00000000d301';
+    const SUPERVISOR = '0193a3e0-0000-7000-8000-00000000d302';
+    const rules = [{ action: 'create', subject: 'Sale' }];
+    const role = (version: string, id: string, name: string): SyncChange => ({
+      version,
+      entity: 'Role',
+      entityId: id,
+      data: { name, rules, active: true },
+    });
+    const user = (
+      version: string,
+      patch: Partial<{
+        pinHash: string | null;
+        roleIds: string[];
+        active: boolean;
+      }> = {},
+    ): SyncChange => ({
+      version,
+      entity: 'User',
+      entityId: ANA,
+      data: {
+        name: 'Ana Cajera',
+        pinHash: 'scrypt$15$8$1$sal$hash',
+        roleIds: [CAJERO, SUPERVISOR],
+        active: true,
+        ...patch,
+      },
+    });
+
+    await pullChanges(
+      db,
+      fakePuller([
+        page('3', [
+          role('1', CAJERO, 'cajero'),
+          role('2', SUPERVISOR, 'supervisor'),
+          user('3'),
+        ]),
+      ]).puller,
+      TERMINAL,
+    );
+    expect(await query('SELECT name, pin_hash, active FROM pos_user')).toEqual([
+      { name: 'Ana Cajera', pin_hash: 'scrypt$15$8$1$sal$hash', active: 1 },
+    ]);
+    expect(
+      await query('SELECT role_id FROM pos_user_role ORDER BY role_id'),
+    ).toEqual([{ role_id: CAJERO }, { role_id: SUPERVISOR }]);
+    expect(await query('SELECT name, rules FROM pos_role ORDER BY id')).toEqual(
+      [
+        { name: 'cajero', rules: JSON.stringify(rules) },
+        { name: 'supervisor', rules: JSON.stringify(rules) },
+      ],
+    );
+
+    // Pierde el rol de supervisor y le borran el PIN.
+    await pullChanges(
+      db,
+      fakePuller([page('4', [user('4', { roleIds: [CAJERO], pinHash: null })])])
+        .puller,
+      TERMINAL,
+    );
+    expect(await query('SELECT role_id FROM pos_user_role')).toEqual([
+      { role_id: CAJERO },
+    ]);
+    expect(await query('SELECT pin_hash FROM pos_user')).toEqual([
+      { pin_hash: null },
+    ]);
+
+    // Usuario y rol borrados: quedan inactivos (hay ventas con ese cajero).
+    await pullChanges(
+      db,
+      fakePuller([
+        page('6', [
+          { version: '5', entity: 'User', entityId: ANA, data: null },
+          { version: '6', entity: 'Role', entityId: CAJERO, data: null },
+        ]),
+      ]).puller,
+      TERMINAL,
+    );
+    expect(await query('SELECT active FROM pos_user')).toEqual([{ active: 0 }]);
+    expect(await query('SELECT id, active FROM pos_role ORDER BY id')).toEqual([
+      { id: CAJERO, active: 0 },
+      { id: SUPERVISOR, active: 1 },
+    ]);
+  });
 });

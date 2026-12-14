@@ -82,3 +82,15 @@ export interface UserAuthErrorBody {
 /** Política de contraseñas: la valida el backend y la muestra app-admin. */
 export const PASSWORD_MIN_LENGTH = 10;
 export const PASSWORD_MAX_LENGTH = 128;
+
+/**
+ * Errores de `setMyPin` y `resetUserPin` (GraphQL, `extensions.code`). El PIN
+ * de la caja: 6 dígitos, no trivial (docs/arquitectura.md §5).
+ */
+export type PinErrorCode =
+  | 'PIN_FORMAT' // no son 6 dígitos
+  | 'PIN_TRIVIAL' // repetido, en escalera o un patrón corto
+  | 'INVALID_CREDENTIALS' // contraseña actual errada
+  | 'USER_NOT_FOUND' // resetUserPin: usuario desconocido
+  | 'FORBIDDEN' // sin persona en la sesión, o usuario inactivo
+  | 'TOO_MANY_REQUESTS'; // límite de intentos

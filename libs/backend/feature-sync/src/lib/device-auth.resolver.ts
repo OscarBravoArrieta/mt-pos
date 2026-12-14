@@ -17,7 +17,7 @@ import {
   DeviceTokenInput,
   DeviceTokenResultObject,
 } from './graphql/device-auth.types';
-import { GQL_THROTTLE_TTL_MS, GqlThrottlerGuard } from './gql-throttler.guard';
+import { GQL_THROTTLE_TTL_MS, GqlThrottlerGuard } from '@mt-pos/backend-authz';
 
 const limit = (perMinute: number) =>
   Throttle({ default: { limit: perMinute, ttl: GQL_THROTTLE_TTL_MS } });

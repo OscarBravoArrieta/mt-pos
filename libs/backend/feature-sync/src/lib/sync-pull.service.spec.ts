@@ -4,7 +4,8 @@
 // base aún no tiene la migración 20261211150000_change_log_triggers; en ese
 // caso lo avisan en la salida. Las de impuestos necesitan además la migración
 // 20261212150000_change_log_taxes, y las de códigos de barras las migraciones
-// 20261214150000_scale_label_format y 20261214150100_change_log_barcodes.
+// 20261214150000_scale_label_format y 20261214150100_change_log_barcodes, y
+// las de usuarios la migración 20261214170000_change_log_users.
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { BadRequestException } from '@nestjs/common';
@@ -15,15 +16,18 @@ import {
   type TenantPrismaClient,
 } from '@mt-pos/backend-tenancy';
 import type { SyncChange, SyncPullResponse } from '@mt-pos/shared-contracts';
+import { verifyPin } from '@mt-pos/shared-authz';
 import { newId } from '@mt-pos/shared-domain';
 import type { ClsService } from 'nestjs-cls';
 import {
   POC_BARCODES,
   POC_BARCODE_IDS,
+  POC_CASHIER_PIN,
   POC_IDS,
   POC_TAX_IDS,
   createTerminal,
   seedBarcodes,
+  seedCashier,
   seedReferenceData,
   seedTaxedProducts,
   type PocTerminal,
@@ -39,6 +43,7 @@ async function changeLogTriggers(): Promise<{
   base: boolean;
   taxes: boolean;
   barcodes: boolean;
+  users: boolean;
 }> {
   const cls = { get: () => POC_TENANT_ID } as unknown as ClsService;
   const probe = new TenantPrismaService(
@@ -50,12 +55,13 @@ async function changeLogTriggers(): Promise<{
     const rows = await prisma.$queryRaw<{ tgname: string }[]>`
       SELECT tgname FROM pg_trigger
       WHERE tgname IN ('ProductVariant_change_log', 'ProductTax_change_log',
-                       'Barcode_change_log')`;
+                       'Barcode_change_log', 'User_change_log')`;
     const names = new Set(rows.map((r) => r.tgname));
     return {
       base: names.has('ProductVariant_change_log'),
       taxes: names.has('ProductTax_change_log'),
       barcodes: names.has('Barcode_change_log'),
+      users: names.has('User_change_log'),
     };
   } finally {
     await probe.onModuleDestroy();
@@ -64,7 +70,7 @@ async function changeLogTriggers(): Promise<{
 
 const triggers = hasDatabase
   ? await changeLogTriggers()
-  : { base: false, taxes: false, barcodes: false };
+  : { base: false, taxes: false, barcodes: false, users: false };
 const migrated = triggers.base;
 if (hasDatabase && !migrated) {
   console.warn(
@@ -73,6 +79,11 @@ if (hasDatabase && !migrated) {
 } else if (hasDatabase && !triggers.taxes) {
   console.warn(
     'syncPull: se saltan las pruebas de impuestos; falta aplicar la migración 20261212150000_change_log_taxes a la base de TENANT_DATABASE_URL.',
+  );
+}
+if (hasDatabase && migrated && !triggers.users) {
+  console.warn(
+    'syncPull: se saltan las pruebas de usuarios; falta la migración 20261214170000_change_log_users en la base de TENANT_DATABASE_URL.',
   );
 }
 if (hasDatabase && migrated && !triggers.barcodes) {
@@ -91,6 +102,7 @@ describe.skipIf(!migrated)('syncPull contra la base real', () => {
   let service: SyncPullService;
   let terminal: PocTerminal;
   let other: PocTerminal;
+  let cajeroRoleId: string;
   /** Versión antes de que esta prueba creara sus terminales. */
   let startVersion: string;
 
@@ -123,6 +135,7 @@ describe.skipIf(!migrated)('syncPull contra la base real', () => {
     await seedReferenceData(prisma);
     await seedTaxedProducts(prisma);
     await seedBarcodes(prisma);
+    ({ cajeroRoleId } = await seedCashier(prisma));
     startVersion = await latestVersion();
     terminal = await createTerminal(prisma, 'Caja pull A');
     other = await createTerminal(prisma, 'Caja pull B');
@@ -565,6 +578,94 @@ describe.skipIf(!migrated)('syncPull contra la base real', () => {
           },
         }),
       ).rejects.toThrow();
+    });
+  });
+
+  describe.skipIf(!triggers.users)('usuarios con PIN y roles', () => {
+    const lastOf = (changes: SyncChange[], entity: string, id: string) =>
+      changes.filter((c) => c.entity === entity && c.entityId === id).at(-1);
+
+    it('la carga inicial trae al cajero con el hash de su PIN y su rol, y el rol con sus reglas', async () => {
+      const { changes } = await pullAll(terminal.terminalId, '0');
+      const cashier = lastOf(changes, 'User', POC_IDS.cashierId)?.data as {
+        name: string;
+        pinHash: string;
+        roleIds: string[];
+        active: boolean;
+      };
+      expect(cashier).toMatchObject({
+        name: 'Cajera de prueba',
+        roleIds: [cajeroRoleId],
+        active: true,
+      });
+      expect(await verifyPin(POC_CASHIER_PIN, cashier.pinHash)).toBe(true);
+      // Nunca la contraseña ni el correo.
+      expect(Object.keys(cashier).sort()).toEqual([
+        'active',
+        'name',
+        'pinHash',
+        'roleIds',
+      ]);
+      expect(lastOf(changes, 'Role', cajeroRoleId)?.data).toMatchObject({
+        name: 'cajero',
+        active: true,
+        rules: expect.arrayContaining([
+          expect.objectContaining({ action: 'create', subject: 'Sale' }),
+        ]),
+      });
+    });
+
+    it('un rol de otra sucursal no llega; asignarlo o quitarlo reenvía al usuario', async () => {
+      const otherBranch = await prisma.branch.create({
+        data: { code: `POC-${newId().slice(-8)}`, name: 'Otra sucursal' },
+      });
+      const role = await prisma.role.create({
+        data: { name: `prueba-${newId().slice(-8)}`, rules: [] },
+      });
+      const since = await latestVersion();
+      const assigned = await prisma.userRole.create({
+        data: {
+          userId: POC_IDS.cashierId,
+          roleId: role.id,
+          branchId: otherBranch.id,
+        },
+      });
+      try {
+        const { changes } = await pullAll(terminal.terminalId, since);
+        expect(lastOf(changes, 'User', POC_IDS.cashierId)?.data).toMatchObject({
+          roleIds: [cajeroRoleId],
+        });
+      } finally {
+        await prisma.userRole.delete({ where: { id: assigned.id } });
+        await prisma.role.update({
+          where: { id: role.id },
+          data: { deletedAt: new Date() },
+        });
+        await prisma.branch.delete({ where: { id: otherBranch.id } });
+      }
+    });
+
+    it('borrar el PIN llega sin PIN; tocar solo updatedAt no anota nada', async () => {
+      const since = await latestVersion();
+      await prisma.user.update({
+        where: { id: POC_IDS.cashierId },
+        data: { updatedAt: new Date() },
+      });
+      expect(await latestVersion()).toBe(since);
+
+      await prisma.user.update({
+        where: { id: POC_IDS.cashierId },
+        data: { pinHash: null },
+      });
+      try {
+        const { changes } = await pullAll(terminal.terminalId, since);
+        expect(lastOf(changes, 'User', POC_IDS.cashierId)?.data).toMatchObject({
+          pinHash: null,
+          active: true,
+        });
+      } finally {
+        await seedCashier(prisma);
+      }
     });
   });
 });

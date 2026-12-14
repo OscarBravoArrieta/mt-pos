@@ -120,6 +120,34 @@ export interface ScaleLabelFormatData {
   readonly active: boolean;
 }
 
+/**
+ * Persona que puede entrar a la caja con su PIN (`User`). Global; los roles
+ * son solo los que aplican en la sucursal de la caja (`UserRole.branchId`
+ * nulo o el de la caja). Nunca viaja la contraseña ni el correo.
+ */
+export interface PosUserData {
+  readonly name: string;
+  /**
+   * Hash scrypt del PIN (`hashPin` de libs/shared/authz); `null` si no tiene
+   * PIN: aparece en la caja pero no puede entrar.
+   */
+  readonly pinHash: string | null;
+  readonly roleIds: readonly string[];
+  /** `false` si está inactivo o tiene borrado lógico. */
+  readonly active: boolean;
+}
+
+/**
+ * Rol con sus reglas de CASL (`Role.rules`, JSON crudo). La caja las valida
+ * con `parseRules`: un rol con reglas que no entiende se ignora.
+ */
+export interface RoleData {
+  readonly name: string;
+  readonly rules: unknown;
+  /** `false` si tiene borrado lógico. */
+  readonly active: boolean;
+}
+
 export interface PaymentMethodData {
   readonly code: string;
   readonly name: string;
@@ -160,7 +188,9 @@ export type SyncChange =
   | ChangeOf<'NumberingRange', NumberingRangeData>
   | ChangeOf<'TaxRate', TaxRateSyncData>
   | ChangeOf<'Barcode', BarcodeData>
-  | ChangeOf<'ScaleLabelFormat', ScaleLabelFormatData>;
+  | ChangeOf<'ScaleLabelFormat', ScaleLabelFormatData>
+  | ChangeOf<'User', PosUserData>
+  | ChangeOf<'Role', RoleData>;
 
 export type SyncEntity = SyncChange['entity'];
 

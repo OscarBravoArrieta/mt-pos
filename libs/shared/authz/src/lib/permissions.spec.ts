@@ -1,5 +1,6 @@
 import { subject } from '@casl/ability';
 import {
+  canOn,
   createAppAbility,
   interpolateRules,
   InvalidRuleError,
@@ -114,5 +115,22 @@ describe('interpolateRules', () => {
     const mine = interpolateRules(rules, { user: { id: ANA } });
     expect(mine[0].conditions).toEqual({ cashierId: ANA });
     expect(rules[0].conditions).toEqual({ cashierId: '${user.id}' });
+  });
+});
+
+describe('canOn', () => {
+  const ANA = '0193a5c2-9d3a-7e5c-9f4b-6a7b8c9d0e1f';
+  const LUIS = '0193a5c2-9d3a-7e5c-9f4b-6a7b8c9d0e20';
+
+  it('el cajero vende solo como él mismo; el supervisor como cualquiera', () => {
+    const cajero = createAppAbility(
+      interpolateRules(SYSTEM_ROLES.cajero, { user: { id: ANA } }),
+    );
+    expect(canOn(cajero, 'create', 'Sale', { cashierId: ANA })).toBe(true);
+    expect(canOn(cajero, 'create', 'Sale', { cashierId: LUIS })).toBe(false);
+    expect(canOn(cajero, 'void', 'Sale', { cashierId: ANA })).toBe(false);
+
+    const supervisor = createAppAbility(SYSTEM_ROLES.supervisor);
+    expect(canOn(supervisor, 'void', 'Sale', { cashierId: ANA })).toBe(true);
   });
 });

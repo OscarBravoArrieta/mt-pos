@@ -8,3 +8,7 @@ export {
   createServerAbility,
   type ServerAbility,
 } from './lib/server-ability';
+export {
+  GQL_THROTTLE_TTL_MS,
+  GqlThrottlerGuard,
+} from './lib/gql-throttler.guard';

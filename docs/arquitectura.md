@@ -124,7 +124,7 @@ Cada caja tiene su propia base SQLite y registra todo como eventos inmutables. L
 
 **`syncPull` (decidido el 11 dic 2026; tipos en `libs/shared/contracts/src/lib/sync-pull.ts`):**
 
-- **Bitácora.** Triggers de Postgres escriben `ChangeLog` en la misma transacción que el cambio. Así ningún camino de escritura se la salta: ni app-admin ni los scripts. Cubren la terminal, las variantes (y su producto), los medios de pago, los rangos DIAN, las tarifas de impuestos, los códigos de barras y los formatos de la etiqueta de báscula. Mover solo `nextNumber` de un rango no se anota. Asignar o quitar un impuesto a un producto anota sus variantes; cambiar un impuesto anota todas sus tarifas.
+- **Bitácora.** Triggers de Postgres escriben `ChangeLog` en la misma transacción que el cambio. Así ningún camino de escritura se la salta: ni app-admin ni los scripts. Cubren la terminal, las variantes (y su producto), los medios de pago, los rangos DIAN, las tarifas de impuestos, los códigos de barras, los formatos de la etiqueta de báscula, los usuarios con su PIN y los roles. Mover solo `nextNumber` de un rango no se anota. Asignar o quitar un impuesto a un producto anota sus variantes; cambiar un impuesto anota todas sus tarifas.
 - **Orden de commit.** Quien escribe en la bitácora toma antes un bloqueo de transacción (`pg_advisory_xact_lock`), una vez por sentencia y antes de tocar filas. Así las versiones se ven en orden de commit, y la caja no se salta una versión que se confirmó tarde. Las escrituras de datos maestros de un tenant van en fila; las ventas no pasan por ahí.
 - **Consulta.** `syncPull(terminalId, sinceVersion, limit)` devuelve `{ toVersion, hasMore, changes[] }`.
   - Cada cambio trae la fila vigente, una sola vez por página y en orden de versión.
@@ -362,7 +362,7 @@ El backend en ejecución usa `ControlPlaneTenantResolver` con el tenant del JWT 
    - Todo exige token salvo lo marcado con `@Public()`: `syncServerInfo` (el reloj se mide aunque la caja no esté emparejada), `pairDevice`, `deviceToken` y `/api/auth/*`.
    - `pairDevice` y `deviceToken` tienen límite de intentos por IP: 10 y 60 por minuto (`TOO_MANY_REQUESTS`). Las cajas de una tienda comparten IP.
    - `syncPush` rechaza con `FORBIDDEN` un lote cuyo `terminalId` no sea el `deviceId` del token.
-5. **Venta.** La venta nunca pide token ni red (regla 1). El cajero entra con su PIN local (`User.pinHash`).
+5. **Venta.** La venta nunca pide token ni red (regla 1). El cajero entra con su PIN local (`User.pinHash`; ver «Usuarios con PIN en la caja»).
    - Si el token falta o el servidor lo rechaza, los eventos quedan en el outbox y se reenvían. Es un error de tipo `auth`: no marca la caja offline.
    - Si el servidor rechaza el secreto (`DEVICE_AUTH_FAILED`), la caja borra la credencial y hay que emparejarla de nuevo, sin perder nada del outbox.
 
@@ -380,7 +380,7 @@ Pendientes de esta entrega:
 
 - Comando para revocar una caja. Mientras tanto: `revokedAt` en `DeviceRegistration`.
 - Bloqueo del sync de un tenant `SUSPENDED`.
-- Llevar por `syncPull` lo que falta para vender de verdad: usuarios con PIN y roles. Los impuestos ya llegan (12 dic 2026), salvo los saludables, y los códigos de barras también (14 dic 2026).
+- Ya llega por `syncPull` lo que hacía falta para vender de verdad: impuestos (12 dic 2026, salvo los saludables), códigos de barras, y usuarios con PIN y roles (14 dic 2026).
 - Podar la bitácora y la recarga completa cuando la caja quedó por debajo de lo podado.
 - El sync en Android, junto con el adaptador SQLite y el Keystore.
 - Guardar la credencial rechazada como respaldo en vez de borrarla, para el caso de un backend mal configurado.
@@ -434,7 +434,26 @@ Pendientes de esta entrega:
 3. **Consultas.** `me` entrega las reglas de la persona, ya con su id. `roles` (solo quien puede leer `Role`) es la primera operación protegida.
 4. **app-admin.** `PermissionsService` carga `me` con cada token nuevo y expone `can()`, que se puede leer como signal. El menú oculta opciones con `visible` y las rutas se protegen con `requirePermission`. Ocultar no protege: decide el servidor.
 
-Pendientes: permisos de cada módulo de negocio al construirlo; roles personalizados en pantalla (fase 2); reglas en la caja sin red, que viajan por sync (§2), y el PIN para autorizar acciones de supervisor.
+Pendientes: permisos de cada módulo de negocio al construirlo; roles personalizados en pantalla (fase 2). Las reglas ya llegan a la caja sin red, con el PIN (abajo).
+
+**Usuarios con PIN en la caja (decidido el 14 dic 2026).** El cajero entra a la caja con su PIN y la caja revisa sus permisos con CASL, sin red (regla 1).
+
+1. **El PIN.** Exactamente 6 dígitos. Se rechazan los triviales: repetidos (`000000`), en escalera (`123456`, `987654`) o con un patrón corto (`121212`, `123123`). Se guarda en `User.pinHash` como scrypt con sal por usuario (N = 2^15, unos 170 ms en un PC), en el formato de las contraseñas.
+   - La implementación es `hashPin`/`verifyPin` de `libs/shared/authz`, en JavaScript puro (`@noble/hashes`). Android no tiene `node:crypto`, y backend y caja deben dar el mismo resultado.
+   - La persona lo pone en app-admin («Mi PIN de caja») con `setMyPin(pin, password)`. Pide la contraseña actual, para que una sesión olvidada no baste. Tiene límite de intentos por IP.
+   - `resetUserPin(userId)` lo borra; exige `update User`.
+   - Para soporte y pruebas: `echo <PIN> | npx nx run app-backend:set-pin -- --tenant <slug> --email <correo> --operator <correo> [--clear]`. El PIN entra por la entrada estándar, nunca como argumento.
+2. **Por `syncPull`.** `User` viaja con nombre, hash del PIN, activo y los roles que aplican en la sucursal de la caja. `Role` viaja con sus reglas en JSON. Nunca viajan la contraseña ni el correo. Triggers en `User`, `UserRole` y `Role`; un cambio solo de `updatedAt` no se anota.
+3. **En la caja** (migración local 7: `pos_user`, `pos_role`, `pos_user_role`, `pin_attempt`; vuelve a pedir el pull desde 0).
+   - `signIn(userId, pin)`: se elige el usuario de una lista (`listPosUsers`) y se digita el PIN. Los hashes llevan sal, así que la caja no puede buscar a alguien solo por su PIN.
+   - Bloqueo por intentos: 5 PIN errados seguidos bloquean a ese usuario 5 minutos, y cada bloqueo nuevo duplica la espera. Un PIN correcto reinicia la cuenta. Quien adivina nunca acierta, así que su espera sigue creciendo.
+   - Los permisos son las reglas de sus roles, con `${user.id}` reemplazado. Un rol con reglas que la caja no entiende se ignora.
+   - `completeSale` exige un cajero activo de la caja con `create Sale` como él mismo. Si no, da `CASHIER_NOT_ALLOWED`, sin escribir nada ni consumir el consecutivo. La exigencia empieza cuando la caja recibió su primer usuario por pull: una caja recién actualizada sin red, o de un cliente cuya base aún no tiene la migración de usuarios (oleadas, regla 12), sigue vendiendo como antes. Los usuarios desactivados se quedan en la caja, así que la exigencia no se pierde.
+   - `authorize(supervisorId, pin, acción, tema)` devuelve `authorizedBy`. Queda listo para anular, devolver y dar descuentos cuando se construyan.
+4. **Seguridad asumida.** Para verificar sin red, la caja tiene el hash del PIN. Quien se lleve la base y su llave puede probar todos los PIN fuera de línea; con 6 dígitos y este costo son unas 28 horas por núcleo. Las defensas son la base cifrada (SQLCipher, llave en `safeStorage` o Keystore), el hash lento y el bloqueo. El PIN solo sirve dentro de la caja: nunca entra a app-admin ni a la API.
+5. **Riesgo aceptado.** Un PIN cambiado o borrado, o un rol quitado, sigue sirviendo en una caja sin red hasta su próximo `syncPull`. El bloqueo por PIN compara con el reloj del equipo: quien adelanta la hora lo levanta antes (para eso hace falta administrar el equipo).
+
+Pendientes: la pantalla de entrada en app-pos (va con la pantalla de venta); las operaciones que usan `authorize`; usuarios de varias sucursales con roles distintos (el MVP tiene una sola sucursal).
 
 **Alta de un cliente.** Comando portable `npx nx run app-backend:provision-tenant` (`libs/backend/tenancy/src/lib/provisioning`):
 

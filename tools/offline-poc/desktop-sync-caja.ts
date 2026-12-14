@@ -6,7 +6,7 @@
 // → se empareja con el de pair-device → se enrola por syncPull → vende y
 // envía al reiniciar → vende gaseosa con IVA y bolsas con los impuestos
 // recibidos → vende escaneando un EAN-13, su paca y una etiqueta de báscula
-// → recibe un cambio de precio del servidor en segundo plano y
+// → entra con el PIN del cajero recibido por syncPull → recibe un cambio de precio del servidor en segundo plano y
 // vende con él.
 //
 // Entrada por variables: CAJA_DIR, CAJA_SETUP (JSON de CajaSetup sin llave),
@@ -122,6 +122,32 @@ async function sellScanned(
   }
 }
 
+/**
+ * Entra con el PIN del cajero y, al final, prueba el bloqueo: 5 PIN errados
+ * bloquean; 5 minutos después vuelve a entrar.
+ */
+async function signInChecks(
+  setup: CajaSetup,
+): Promise<{ ok: string | null; wrong: string[]; afterLock: string | null }> {
+  const caja = await openCaja(setup);
+  try {
+    const pin = setup.cashierPin as string;
+    const ok = await caja.signIn(pin);
+    const start = new Date();
+    const wrong: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      wrong.push((await caja.signIn('000001', start)) ?? 'ENTRÓ');
+    }
+    const afterLock = await caja.signIn(
+      pin,
+      new Date(start.getTime() + 5 * 60 * 1000 + 1000),
+    );
+    return { ok, wrong, afterLock };
+  } finally {
+    caja.close();
+  }
+}
+
 async function localPrice(setup: CajaSetup): Promise<string | null> {
   const caja = await openCaja(setup);
   try {
@@ -232,6 +258,20 @@ async function run(): Promise<Check[]> {
     'Recibió el catálogo del servidor',
     firstPrice === setup.variant.price,
     `precio local ${firstPrice}`,
+  );
+  // El cajero llegó por syncPull con el hash de su PIN y su rol.
+  const pins = await signInChecks(setup);
+  add(
+    'Entra con el PIN del cajero recibido por syncPull',
+    pins.ok === null,
+    pins.ok ?? '',
+  );
+  add(
+    'Cinco PIN errados bloquean; cinco minutos después vuelve a entrar',
+    pins.wrong.join(',') ===
+      'WRONG_PIN,WRONG_PIN,WRONG_PIN,WRONG_PIN,LOCKED,LOCKED' &&
+      pins.afterLock === null,
+    `${pins.wrong.join(', ')}; después: ${pins.afterLock ?? 'entró'}`,
   );
 
   // 5. Vende y, al volver a abrir, envía sin pedir código.

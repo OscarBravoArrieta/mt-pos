@@ -11,6 +11,7 @@
  */
 import {
   createMongoAbility,
+  subject as asSubject,
   type MongoAbility,
   type RawRuleOf,
 } from '@casl/ability';
@@ -205,4 +206,17 @@ export function interpolateRules(
 /** Habilidad para el navegador y la caja (intérprete de CASL). */
 export function createAppAbility(rules: readonly AppRule[]): AppAbility {
   return createMongoAbility<AppAbility>([...rules]);
+}
+
+/**
+ * ¿Puede hacer `action` sobre esta fila de `subjectType`? Con las condiciones
+ * de las reglas (p. ej. el cajero solo vende como él mismo: `cashierId`).
+ */
+export function canOn(
+  ability: AppAbility,
+  action: Action,
+  subjectType: Exclude<Subject, 'all'>,
+  fields: Readonly<Record<string, unknown>>,
+): boolean {
+  return ability.can(action, asSubject(subjectType, { ...fields }) as never);
 }

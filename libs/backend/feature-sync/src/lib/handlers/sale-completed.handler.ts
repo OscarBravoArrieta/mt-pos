@@ -16,12 +16,14 @@ import {
   type SyncEventHandler,
   type TxClient,
 } from '../event-handler';
+import { applyStockMovements } from '../stock/stock-balance';
 
 /**
  * Aplica `SaleCompleted`: la venta, sus líneas con la copia de los impuestos,
- * los pagos, los movimientos de inventario (regla 5) y el documento fiscal con
- * el consecutivo que tomó la caja (regla 6). Todo con los ids nacidos en la
- * caja (regla 3) y sin recalcular nada: los valores son los que la caja cobró.
+ * los pagos, los movimientos de inventario con su saldo (regla 5) y el
+ * documento fiscal con el consecutivo que tomó la caja (regla 6). Todo con los
+ * ids nacidos en la caja (regla 3) y sin recalcular nada: los valores son los
+ * que la caja cobró.
  *
  * **Consecutivo repetido** (decidido el 1 dic 2026): la venta, los pagos y el
  * inventario se aplican igual, porque la venta ocurrió y el stock debe seguir
@@ -116,6 +118,17 @@ export class SaleCompletedHandler implements SyncEventHandler {
           receivedAt,
         })),
       });
+      // El saldo se materializa en la misma transacción (regla 5).
+      await applyStockMovements(
+        tx,
+        p.inventoryMovements.map((m) => ({
+          warehouseId: m.warehouseId,
+          variantId: m.variantId,
+          lotId: null,
+          quantity: m.quantity,
+          occurredAt,
+        })),
+      );
     }
     await applyFiscalDocument(tx, event, p);
   }

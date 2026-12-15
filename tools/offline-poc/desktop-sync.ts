@@ -37,7 +37,7 @@ import {
   seedTaxedProducts,
 } from '../../libs/backend/feature-sync/src/testing/poc-fixtures';
 import type { CajaSetup } from './caja';
-import type { Check } from './verify';
+import { checkStockBalance, stockGaps, type Check } from './verify';
 
 const ROOT = join(import.meta.dirname, '../..');
 if (existsSync(join(ROOT, '.env'))) process.loadEnvFile(join(ROOT, '.env'));
@@ -251,6 +251,7 @@ async function main(): Promise<void> {
     await seedTaxedProducts(prisma);
     await seedBarcodes(prisma);
     await seedCashier(prisma);
+    const stockBaseline = await stockGaps(prisma);
     const variant = await prisma.productVariant.findUniqueOrThrow({
       where: { id: POC_IDS.variantId },
     });
@@ -430,6 +431,13 @@ async function main(): Promise<void> {
       detail: changes.map((c) => `${c.fromStatus} → ${c.toStatus}`).join(', '),
     });
     await controlPlane.$disconnect();
+    serverChecks.push(
+      await checkStockBalance(
+        prisma,
+        stockBaseline,
+        cajas.map((c) => c.setup.terminalId),
+      ),
+    );
 
     // Servidor: cada terminal tiene todas sus ventas, sin huecos de local_seq.
     // Más una vendida suspendida, y otra revocada en la caja revocada.

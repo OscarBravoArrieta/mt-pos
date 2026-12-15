@@ -33,6 +33,11 @@ module.exports = {
           entryName: 'set-tenant-status',
           entryPath: './src/set-tenant-status.ts',
         },
+        // Conciliar StockBalance con la suma de movimientos.
+        {
+          entryName: 'reconcile-stock',
+          entryPath: './src/reconcile-stock.ts',
+        },
       ],
       tsConfig: './tsconfig.app.json',
       assets: ['./src/assets'],

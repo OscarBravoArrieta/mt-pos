@@ -27,7 +27,10 @@ type Reply = { status?: number; body: unknown } | Error;
 
 /** Servidor simulado por operación de GraphQL. */
 function fakeServer(
-  handlers: Record<string, (variables: never) => Reply | Promise<Reply>>,
+  handlers: Record<
+    string,
+    (variables: never, query: string) => Reply | Promise<Reply>
+  >,
 ) {
   const calls: string[] = [];
   const fetch: FetchLike = async (_url, init) => {
@@ -37,13 +40,21 @@ function fakeServer(
     };
     const operation = /(?:mutation|query)\s+(\w+)/.exec(query)?.[1] ?? '';
     calls.push(operation);
-    const reply = (await handlers[operation]?.(variables)) ?? {
+    const reply = (await handlers[operation]?.(variables, query)) ?? {
       status: 500,
       body: {},
     };
     if (reply instanceof Error) throw reply;
     const status = reply.status ?? 200;
-    return { ok: status < 400, status, json: async () => reply.body };
+    // Como GraphQL: lastReceivedSeq solo vuelve si la consulta lo pidió.
+    const body = query.includes('lastReceivedSeq')
+      ? reply.body
+      : JSON.parse(
+          JSON.stringify(reply.body, (key, value: unknown) =>
+            key === 'lastReceivedSeq' ? undefined : value,
+          ),
+        );
+    return { ok: status < 400, status, json: async () => body };
   };
   return { fetch, calls };
 }
@@ -56,7 +67,11 @@ const ONLINE = {
   SyncServerInfo: (): Reply => ({
     body: {
       data: {
-        syncServerInfo: { serverTime: NOW.toISOString(), serverProtocolMin: 1 },
+        syncServerInfo: {
+          serverTime: NOW.toISOString(),
+          serverProtocolMin: 1,
+          capabilities: ['lastReceivedSeq', 'pairingLastLocalSeq'],
+        },
       },
     },
   }),
@@ -153,7 +168,10 @@ async function sell(
 }
 
 function setup(
-  handlers: Record<string, (variables: never) => Reply | Promise<Reply>>,
+  handlers: Record<
+    string,
+    (variables: never, query: string) => Reply | Promise<Reply>
+  >,
   credential: DeviceCredential | null = {
     deviceId: DEVICE,
     tenantId: TENANT,
@@ -387,6 +405,54 @@ describe('SyncRunner', () => {
       paired: true,
       problem: 'stale-local-data',
     });
+  });
+
+  it('backend que no anuncia lastReceivedSeq: no lo pide y sigue sincronizando', async () => {
+    // Un backend sin ese campo rechaza la consulta entera si lo trae
+    // (GRAPHQL_VALIDATION_FAILED). Sí conoce `capabilities`: ver el límite en
+    // docs/arquitectura.md §2, «Capacidades del servidor».
+    const strict =
+      (handler: (variables: never) => Reply) =>
+      (variables: never, query: string): Reply =>
+        query.includes('lastReceivedSeq')
+          ? {
+              status: 400,
+              body: {
+                errors: [
+                  {
+                    message: 'Cannot query field "lastReceivedSeq"',
+                    extensions: { code: 'GRAPHQL_VALIDATION_FAILED' },
+                  },
+                ],
+              },
+            }
+          : handler(variables);
+    const { db, runner, server } = setup({
+      ...ONLINE,
+      SyncServerInfo: () => ({
+        body: {
+          data: {
+            syncServerInfo: {
+              serverTime: NOW.toISOString(),
+              serverProtocolMin: 1,
+            },
+          },
+        },
+      }),
+      SyncPush: strict(ONLINE.SyncPush),
+      SyncPull: strict(ONLINE.SyncPull),
+    });
+    await sell(db, 2);
+    await runner.runNow();
+    expect(server.calls).toEqual(
+      expect.arrayContaining(['SyncPush', 'SyncPull']),
+    );
+    expect(await runner.status()).toMatchObject({
+      pending: 0,
+      paired: true,
+      problem: null,
+    });
+    runner.stop();
   });
 
   it('LOCAL_SEQ_REUSED sobre un evento propio: copia que vendió más allá del hueco, queda marcada', async () => {

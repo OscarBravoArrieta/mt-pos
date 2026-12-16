@@ -434,12 +434,14 @@ describe.each([
 
 describe('adaptador asíncrono: puente lento como en Android', () => {
   it('si vence el tiempo con una sentencia en vuelo, espera que termine y deshace todo', async () => {
-    // Cada sentencia tarda 80 ms en el puente; la transacción tiene 120 ms:
-    // vence con la segunda en vuelo.
+    // Cada sentencia tarda 20 ms en el puente y la transacción tiene 150 ms:
+    // la primera pide 20 sentencias (400 ms o más), así que vence con una en
+    // vuelo aunque el equipo esté cargado. La última transacción, de una
+    // sentencia, deja más de 100 ms de margen.
     const { db, raw } = openNodeLocalDatabase(':memory:', {
       asyncDriver: true,
-      bridgeDelayMs: 80,
-      transactionTimeoutMs: 120,
+      bridgeDelayMs: 20,
+      transactionTimeoutMs: 150,
     });
     const insert = (id: string) => (tx: LocalTransaction) =>
       tx.execute(
@@ -448,11 +450,11 @@ describe('adaptador asíncrono: puente lento como en Android', () => {
       );
     await expect(
       db.transaction(async (tx) => {
-        await insert('venta')(tx);
-        await insert('evento')(tx);
+        for (let i = 0; i < 20; i++) await insert(`venta-${i}`)(tx);
       }),
     ).rejects.toBeInstanceOf(TransactionTimeoutError);
-    // La segunda terminó después del vencimiento y quedó deshecha con todo.
+    // La que estaba en vuelo terminó después del vencimiento y quedó deshecha
+    // con todo.
     await sleep(200);
     expect(raw.prepare('SELECT id FROM fiscal_incident').all()).toEqual([]);
     // La cola sigue: una transacción que cabe en el tiempo confirma.

@@ -278,6 +278,17 @@ describe('UserAuthService.login', () => {
   });
 });
 
+describe('UserAuthService.confirmPassword', () => {
+  it('confirma la contraseña de la persona y rechaza otra o una persona inexistente', async () => {
+    const { service } = setup();
+    expect(await service.confirmPassword('u1', PASSWORD)).toBe(true);
+    expect(await service.confirmPassword('u1', 'otra-contraseña')).toBe(false);
+    expect(await service.confirmPassword('no-existe', PASSWORD)).toBe(false);
+    // La persona inexistente verifica contra el hash señuelo con los parámetros
+    // reales (N = 2^17): con las pruebas en paralelo pasa de los 5 s por defecto.
+  }, 30_000);
+});
+
 describe('UserAuthService.selectTenant y refresh', () => {
   it('elige un comercio de los suyos y rechaza uno ajeno', async () => {
     const { service, signer, now } = setup([

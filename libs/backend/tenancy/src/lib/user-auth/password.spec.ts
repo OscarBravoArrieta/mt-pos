@@ -22,7 +22,8 @@ describe('hashPassword y verifyPassword', () => {
       false,
     );
     expect(needsRehash(stored)).toBe(false);
-  });
+    // N = 2^17 tres veces: con las pruebas en paralelo pasa de los 5 s por defecto.
+  }, 30_000);
 
   it('usa sal aleatoria: la misma contraseña da hashes distintos', async () => {
     const a = await hashPassword('misma contraseña', FAST);

@@ -6,9 +6,10 @@ import { GraphQLError } from 'graphql';
 export const GQL_THROTTLE_TTL_MS = 60_000;
 
 /**
- * Límite de intentos por IP para mutaciones públicas de GraphQL
- * (`pairDevice`, `deviceToken`). En GraphQL la petición está en el contexto
- * (tercer argumento); responde `extensions.code = TOO_MANY_REQUESTS`.
+ * Límite de intentos por IP para mutaciones de GraphQL que prueban un
+ * secreto (`pairDevice`, `deviceToken`, `setMyPin`). En GraphQL la petición
+ * está en el contexto (tercer argumento); responde
+ * `extensions.code = TOO_MANY_REQUESTS`.
  */
 @Injectable()
 export class GqlThrottlerGuard extends ThrottlerGuard {

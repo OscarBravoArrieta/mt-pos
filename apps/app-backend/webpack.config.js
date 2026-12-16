@@ -26,6 +26,7 @@ module.exports = {
         { entryName: 'pair-device', entryPath: './src/pair-device.ts' },
         // Invitación de una persona a app-admin (enlace de activación).
         { entryName: 'invite-user', entryPath: './src/invite-user.ts' },
+        { entryName: 'set-pin', entryPath: './src/set-pin.ts' },
       ],
       tsConfig: './tsconfig.app.json',
       assets: ['./src/assets'],

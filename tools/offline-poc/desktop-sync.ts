@@ -23,10 +23,12 @@ import { registerLocalTenant } from '../../libs/backend/tenancy/src/testing/loca
 import {
   POC_BARCODES,
   POC_BARCODE_IDS,
+  POC_CASHIER_PIN,
   POC_IDS,
   POC_TAX_IDS,
   createTerminal,
   seedBarcodes,
+  seedCashier,
   seedReferenceData,
   seedTaxedProducts,
 } from '../../libs/backend/feature-sync/src/testing/poc-fixtures';
@@ -191,6 +193,7 @@ async function main(): Promise<void> {
     await seedReferenceData(prisma);
     await seedTaxedProducts(prisma);
     await seedBarcodes(prisma);
+    await seedCashier(prisma);
     const variant = await prisma.productVariant.findUniqueOrThrow({
       where: { id: POC_IDS.variantId },
     });
@@ -239,6 +242,7 @@ async function main(): Promise<void> {
             POC_BARCODES.aguaPack,
             POC_BARCODES.tomateLabel,
           ],
+          cashierPin: POC_CASHIER_PIN,
         };
         const issued = await issuePairingCodeFromEnv(process.env, {
           tenant: TENANT_SLUG,

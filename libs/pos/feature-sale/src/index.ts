@@ -16,3 +16,17 @@ export {
   type ScanErrorCode,
   type ScannedItem,
 } from './lib/resolve-scan';
+// Entrada del cajero con PIN, permisos y autorización del supervisor, sin red.
+export {
+  FIRST_LOCKOUT_MS,
+  MAX_PIN_FAILURES,
+  SignInError,
+  authorize,
+  listPosUsers,
+  loadAbility,
+  signIn,
+  type CashierSession,
+  type PosUserOption,
+  type SessionClock,
+  type SignInErrorCode,
+} from './lib/cashier-session';

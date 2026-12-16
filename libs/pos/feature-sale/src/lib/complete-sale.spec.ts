@@ -2,7 +2,11 @@
 // locales del disco. Sin red: nada de esto llama al servidor (regla 1).
 import type { DatabaseSync } from 'node:sqlite';
 import { Decimal } from 'decimal.js';
-import { openNodeLocalDatabase } from '@mt-pos/pos-local-db/testing';
+import {
+  openNodeLocalDatabase,
+  seedPosUser,
+} from '@mt-pos/pos-local-db/testing';
+import { SYSTEM_ROLES } from '@mt-pos/shared-authz';
 import { readOutboxEvent } from '@mt-pos/pos-sync';
 import type { SaleCompletedPayload } from '@mt-pos/shared-contracts';
 import { isUuidV7 } from '@mt-pos/shared-domain';
@@ -48,6 +52,11 @@ function enroll(
       'INSERT INTO catalog_variant (id, sku, name, price) VALUES (?, ?, ?, ?)',
     )
     .run(WATER, 'AGUA-600', 'Agua 600 ml', '2000.00');
+  seedPosUser(raw, {
+    id: CASHIER,
+    name: 'Ana Cajera',
+    rules: SYSTEM_ROLES.cajero,
+  });
   raw
     .prepare(
       'INSERT INTO payment_method (id, code, name, type, allows_change) VALUES (?, ?, ?, ?, ?)',
@@ -133,6 +142,18 @@ describe('completeSale', () => {
       unitPrice: '2000.00',
       total: '4000.00',
     });
+  });
+
+  it('una caja que aún no recibió usuarios por pull vende sin exigir permisos', async () => {
+    const { db, raw } = openNodeLocalDatabase();
+    enroll(raw);
+    // Base del cliente sin la migración de usuarios, o caja actualizada sin red.
+    raw.exec(
+      'DELETE FROM pos_user_role; DELETE FROM pos_role; DELETE FROM pos_user;',
+    );
+    const sale = await completeSale(db, ctx, buyWater('1', '2000'));
+    expect(sale.documentNumber).toBe('CJ11');
+    expect(count(raw, 'sale')).toBe(1);
   });
 
   it('regla 6: ventas en paralelo toman consecutivos distintos y en orden', async () => {

@@ -1,7 +1,13 @@
 // Una caja simulada: la base local real del escritorio (SQLite cifrado con
 // SQLCipher, apps/app-pos-desktop/src/local-db), la venta real
 // (pos-feature-sale) y el worker de sync real (pos-sync) con red simulada.
-import { completeSale, resolveScan } from '@mt-pos/pos-feature-sale';
+import {
+  completeSale,
+  resolveScan,
+  signIn,
+  SignInError,
+} from '@mt-pos/pos-feature-sale';
+import { SYSTEM_ROLES } from '@mt-pos/shared-authz';
 import {
   DeviceSession,
   SyncWorker,
@@ -46,6 +52,8 @@ export interface CajaSetup {
   readonly taxed?: { gaseosaVariantId: string; bolsaVariantId: string };
   /** Códigos a escanear en una venta (seedBarcodes); solo los usa desktop-sync. */
   readonly scanned?: readonly string[];
+  /** PIN del cajero (seedCashier); solo lo usa desktop-sync. */
+  readonly cashierPin?: string;
 }
 
 /**
@@ -144,7 +152,10 @@ export class Caja {
     });
   }
 
-  /** Enrolamiento: configuración, catálogo, medio de pago y rango DIAN. */
+  /**
+   * Enrolamiento sin pull (simulación): configuración, catálogo, medio de
+   * pago, rango DIAN y el cajero con el rol `cajero`.
+   */
   async enroll(): Promise<void> {
     const s = this.setup;
     await this.local.db.transaction(async (tx) => {
@@ -177,7 +188,38 @@ export class Caja {
           s.numbering.validTo,
         ],
       );
+      await tx.execute('INSERT INTO pos_user (id, name) VALUES (?, ?)', [
+        s.cashierId,
+        'Cajera de prueba',
+      ]);
+      await tx.execute(
+        'INSERT INTO pos_role (id, name, rules) VALUES (?, ?, ?)',
+        ['rol-cajero', 'cajero', JSON.stringify(SYSTEM_ROLES.cajero)],
+      );
+      await tx.execute(
+        'INSERT INTO pos_user_role (user_id, role_id) VALUES (?, ?)',
+        [s.cashierId, 'rol-cajero'],
+      );
     });
+  }
+
+  /**
+   * Entra con el PIN del cajero. Devuelve el código de error, o `null` si
+   * entró. `at` es la hora de la caja (para probar el bloqueo).
+   */
+  async signIn(pin: string, at = new Date()): Promise<string | null> {
+    try {
+      const session = await signIn(
+        this.local.db,
+        { now: () => at },
+        this.setup.cashierId,
+        pin,
+      );
+      return session.userId === this.setup.cashierId ? null : 'OTRO_USUARIO';
+    } catch (error) {
+      if (error instanceof SignInError) return error.code;
+      throw error;
+    }
   }
 
   /** Vende `quantity` unidades del producto de prueba, pagando con lo justo. */

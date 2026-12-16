@@ -2,7 +2,11 @@
 // disco. Sin red: nada de esto llama al servidor (regla 1). Los códigos son
 // reales o tienen su dígito de control GS1 correcto.
 import type { DatabaseSync } from 'node:sqlite';
-import { openNodeLocalDatabase } from '@mt-pos/pos-local-db/testing';
+import {
+  openNodeLocalDatabase,
+  seedPosUser,
+} from '@mt-pos/pos-local-db/testing';
+import { SYSTEM_ROLES } from '@mt-pos/shared-authz';
 import { completeSale } from './complete-sale';
 import { ScanError, resolveScan, type ScanErrorCode } from './resolve-scan';
 
@@ -230,6 +234,11 @@ describe('escanear y vender', () => {
         'INSERT INTO sync_state (id, terminal_id, online, clock_skew_ms) VALUES (1, ?, 1, 0)',
       )
       .run(TERMINAL);
+    seedPosUser(raw, {
+      id: CASHIER,
+      name: 'Ana Cajera',
+      rules: SYSTEM_ROLES.cajero,
+    });
     raw
       .prepare(
         'INSERT INTO payment_method (id, code, name, type, allows_change) VALUES (?, ?, ?, ?, ?)',

@@ -4,6 +4,7 @@ import {
   SALE_COMPLETED,
   type SaleCompletedPayload,
 } from '@mt-pos/shared-contracts';
+import { canOn } from '@mt-pos/shared-authz';
 import { isUuid, newId } from '@mt-pos/shared-domain';
 import {
   appendToOutbox,
@@ -21,6 +22,7 @@ import {
   type TaxLineInput,
   type TaxRateData,
 } from '@mt-pos/shared-tax';
+import { loadAbility } from './cashier-session';
 
 /** Decimal propio (no toca la configuración global de decimal.js). */
 const Money = Decimal.clone({ precision: 40, rounding: Decimal.ROUND_HALF_UP });
@@ -60,6 +62,7 @@ export interface CompletedSale {
 
 export type SaleErrorCode =
   | 'NOT_ENROLLED'
+  | 'CASHIER_NOT_ALLOWED'
   | 'EMPTY_SALE'
   | 'CLOCK_SKEW'
   | 'CLOCK_NOT_VERIFIED'
@@ -100,6 +103,8 @@ function colombiaDate(at: Date): string {
  * Cierra una venta en la caja, **sin red** (regla 1). En una sola transacción
  * (regla 4):
  *
+ * 0. Exige un cajero activo de la caja con permiso de vender como él mismo
+ *    (sus roles llegaron por syncPull; regla 1: sin red).
  * 1. Bloquea si el reloj no se ha medido nunca contra el servidor, si se
  *    desfasó más de 5 minutos en la última medición, o si retrocedió frente a
  *    la última venta o sincronización (la hora es parte del CUDE).
@@ -143,6 +148,27 @@ export async function completeSale(
       !isUuid(config.warehouse_id)
     ) {
       throw new SaleError('NOT_ENROLLED', 'La caja no está enrolada');
+    }
+
+    // Permisos del cajero (docs/arquitectura.md, «Usuarios con PIN en la caja»):
+    // el PIN lo verificó la entrada (`signIn`); aquí se comprueba que siga
+    // activo y pueda vender. Solo se exige cuando la caja ya recibió usuarios
+    // por pull: una caja recién actualizada sin red, o de un cliente cuya base
+    // aún no tiene la migración de usuarios, sigue vendiendo como antes. Los
+    // usuarios desactivados se quedan en pos_user, así que la exigencia no se
+    // pierde después.
+    const [known] = await tx.query<{ n: number }>(
+      'SELECT EXISTS (SELECT 1 FROM pos_user) AS n',
+      [],
+    );
+    if (known?.n) {
+      const cashier = await loadAbility(tx, input.cashierId);
+      if (!canOn(cashier, 'create', 'Sale', { cashierId: input.cashierId })) {
+        throw new SaleError(
+          'CASHIER_NOT_ALLOWED',
+          'El cajero no puede vender en esta caja',
+        );
+      }
     }
 
     const [sync] = await tx.query<{

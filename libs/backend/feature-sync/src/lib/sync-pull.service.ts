@@ -9,7 +9,9 @@ import {
   type BarcodeData,
   type NumberingRangeData,
   type PaymentMethodData,
+  type PosUserData,
   type ProductVariantData,
+  type RoleData,
   type ScaleLabelFormatData,
   type SyncChange,
   type SyncEntity,
@@ -35,9 +37,18 @@ const ENTITIES: ReadonlySet<string> = new Set<SyncEntity>([
   'TaxRate',
   'Barcode',
   'ScaleLabelFormat',
+  'User',
+  'Role',
 ]);
 
 type OwnedRange = NumberingRangeData & { readonly terminalId: string | null };
+/** Usuario con todos sus roles; `toChange` deja los de la sucursal. */
+type UserWithRoles = Omit<PosUserData, 'roleIds'> & {
+  readonly roles: readonly {
+    readonly roleId: string;
+    readonly branchId: string | null;
+  }[];
+};
 type BranchFormat = ScaleLabelFormatData & {
   readonly branchId: string;
   readonly deleted: boolean;
@@ -51,6 +62,8 @@ interface Loaded {
   readonly TaxRate: Map<string, TaxRateSyncData>;
   readonly Barcode: Map<string, BarcodeData>;
   readonly ScaleLabelFormat: Map<string, BranchFormat>;
+  readonly User: Map<string, UserWithRoles>;
+  readonly Role: Map<string, RoleData>;
 }
 
 /**
@@ -143,55 +156,86 @@ export class SyncPullService {
   ): Promise<Loaded> {
     const ids = (entity: SyncEntity) =>
       wanted.filter((w) => w.entity === entity).map((w) => w.id);
-    const [terminals, variants, methods, ranges, rates, barcodes, formats] =
-      await Promise.all([
-        prisma.terminal.findMany({ where: { id: { in: ids('Terminal') } } }),
-        prisma.productVariant.findMany({
-          where: { id: { in: ids('ProductVariant') } },
-          include: {
-            product: {
-              select: {
-                active: true,
-                deletedAt: true,
-                isSellable: true,
-                priceIncludesTax: true,
-                taxes: {
-                  select: { taxId: true, rateId: true },
-                  orderBy: { taxId: 'asc' },
-                },
+    const [
+      terminals,
+      variants,
+      methods,
+      ranges,
+      rates,
+      barcodes,
+      formats,
+      users,
+      roles,
+    ] = await Promise.all([
+      prisma.terminal.findMany({ where: { id: { in: ids('Terminal') } } }),
+      prisma.productVariant.findMany({
+        where: { id: { in: ids('ProductVariant') } },
+        include: {
+          product: {
+            select: {
+              active: true,
+              deletedAt: true,
+              isSellable: true,
+              priceIncludesTax: true,
+              taxes: {
+                select: { taxId: true, rateId: true },
+                orderBy: { taxId: 'asc' },
               },
             },
           },
-        }),
-        prisma.paymentMethod.findMany({
-          where: { id: { in: ids('PaymentMethod') } },
-        }),
-        prisma.numberingRange.findMany({
-          where: { id: { in: ids('NumberingRange') } },
-        }),
-        prisma.taxRate.findMany({
-          where: { id: { in: ids('TaxRate') } },
-          include: {
-            tax: {
-              select: {
-                code: true,
-                kind: true,
-                dianTaxCode: true,
-                deletedAt: true,
-              },
+        },
+      }),
+      prisma.paymentMethod.findMany({
+        where: { id: { in: ids('PaymentMethod') } },
+      }),
+      prisma.numberingRange.findMany({
+        where: { id: { in: ids('NumberingRange') } },
+      }),
+      prisma.taxRate.findMany({
+        where: { id: { in: ids('TaxRate') } },
+        include: {
+          tax: {
+            select: {
+              code: true,
+              kind: true,
+              dianTaxCode: true,
+              deletedAt: true,
+            },
+          },
+        },
+      }),
+      // Solo si la página los trae: una base que aún no recibe la migración
+      // de los formatos (las migraciones van en oleadas, regla 12) no tiene
+      // la tabla ni cambios de ella en la bitácora.
+      ifAny(ids('Barcode'), (idList) =>
+        prisma.barcode.findMany({ where: { id: { in: idList } } }),
+      ),
+      ifAny(ids('ScaleLabelFormat'), (idList) =>
+        prisma.scaleLabelFormat.findMany({ where: { id: { in: idList } } }),
+      ),
+      ifAny(ids('User'), (idList) =>
+        prisma.user.findMany({
+          where: { id: { in: idList } },
+          select: {
+            id: true,
+            name: true,
+            pinHash: true,
+            active: true,
+            deletedAt: true,
+            roles: {
+              select: { roleId: true, branchId: true },
+              orderBy: { roleId: 'asc' },
             },
           },
         }),
-        // Solo si la página los trae: una base que aún no recibe la migración
-        // de los formatos (las migraciones van en oleadas, regla 12) no tiene
-        // la tabla ni cambios de ella en la bitácora.
-        ifAny(ids('Barcode'), (idList) =>
-          prisma.barcode.findMany({ where: { id: { in: idList } } }),
-        ),
-        ifAny(ids('ScaleLabelFormat'), (idList) =>
-          prisma.scaleLabelFormat.findMany({ where: { id: { in: idList } } }),
-        ),
-      ]);
+      ),
+      ifAny(ids('Role'), (idList) =>
+        prisma.role.findMany({
+          where: { id: { in: idList } },
+          select: { id: true, name: true, rules: true, deletedAt: true },
+        }),
+      ),
+    ]);
 
     return {
       Terminal: new Map(
@@ -300,6 +344,23 @@ export class SyncPullService {
           },
         ]),
       ),
+      User: new Map(
+        users.map((u) => [
+          u.id,
+          {
+            name: u.name,
+            pinHash: u.pinHash,
+            active: u.active && !u.deletedAt,
+            roles: u.roles,
+          },
+        ]),
+      ),
+      Role: new Map(
+        roles.map((r) => [
+          r.id,
+          { name: r.name, rules: r.rules, active: !r.deletedAt },
+        ]),
+      ),
     };
   }
 }
@@ -344,6 +405,36 @@ function toChange(
         entity,
         entityId,
         data: loaded.TaxRate.get(entityId) ?? null,
+      };
+    case 'User': {
+      const user = loaded.User.get(entityId);
+      if (!user) return { version, entity, entityId, data: null };
+      // Solo los roles de la sucursal de la caja (o de todas).
+      const roleIds = [
+        ...new Set(
+          user.roles
+            .filter((r) => r.branchId === null || r.branchId === owner.branchId)
+            .map((r) => r.roleId),
+        ),
+      ];
+      return {
+        version,
+        entity,
+        entityId,
+        data: {
+          name: user.name,
+          pinHash: user.pinHash,
+          roleIds,
+          active: user.active,
+        },
+      };
+    }
+    case 'Role':
+      return {
+        version,
+        entity,
+        entityId,
+        data: loaded.Role.get(entityId) ?? null,
       };
     case 'Barcode':
       return {

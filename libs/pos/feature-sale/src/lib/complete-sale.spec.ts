@@ -148,7 +148,9 @@ describe('completeSale', () => {
     const { db, raw } = openNodeLocalDatabase();
     enroll(raw);
     // Base del cliente sin la migración de usuarios, o caja actualizada sin red.
-    raw.exec('DELETE FROM pos_user_role; DELETE FROM pos_role; DELETE FROM pos_user;');
+    raw.exec(
+      'DELETE FROM pos_user_role; DELETE FROM pos_role; DELETE FROM pos_user;',
+    );
     const sale = await completeSale(db, ctx, buyWater('1', '2000'));
     expect(sale.documentNumber).toBe('CJ11');
     expect(count(raw, 'sale')).toBe(1);

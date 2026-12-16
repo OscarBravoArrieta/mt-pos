@@ -4,7 +4,7 @@ Envoltorio Capacitor (Android) de `app-pos`. No contiene código Angular: empaqu
 
 ## Requisitos
 
-- JDK 21 (`JAVA_HOME`) y el SDK de Android en `%LOCALAPPDATA%\Android\Sdk` (o `ANDROID_HOME`): `platform-tools`, `platforms;android-37.0` y `build-tools;37.0.0`. Para el emulador, además `emulator` y `system-images;android-37.0;google_apis;x86_64`.
+- JDK 21 (`JAVA_HOME`) y el SDK de Android, con `ANDROID_HOME` apuntando a él (en Windows suele ser `%LOCALAPPDATA%\Android\Sdk`; sin la variable, Gradle no lo encuentra salvo que `android/local.properties` tenga `sdk.dir`): `platform-tools`, `platforms;android-37.0` y `build-tools;37.0.0`. Para el emulador, además `emulator` y `system-images;android-37.0;google_apis;x86_64`.
 - Gradle 9.8.2 (wrapper) y Android Gradle Plugin 9.4.1. `minSdk` 26, `compileSdk` y `targetSdk` 37.
 
 ## Comandos

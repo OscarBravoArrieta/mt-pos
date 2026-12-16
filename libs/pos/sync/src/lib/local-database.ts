@@ -23,6 +23,10 @@
  *    está abierta, espera su turno (cola o mutex en el adaptador). Nunca falla
  *    por «transacción dentro de otra» y nunca se anida en la transacción
  *    ajena: el worker de sync y el cobro pueden coincidir.
+ *    La cola es por instancia: hay **una sola instancia por archivo** de
+ *    base. Dos instancias sobre el mismo archivo no se coordinan, y una venta
+ *    reintentada con el mismo `saleId` fallaría con la llave primaria en vez
+ *    de devolverse como ya cerrada (ventas idempotentes, docs/arquitectura.md §5).
  *    **No se anidan:** `work` no llama a `transaction()`; quedaría esperando
  *    detrás de sí misma. El adaptador real debe detectarlo y lanzar un error
  *    (en Node y Electron, con `AsyncLocalStorage`; el WebView de Android no lo

@@ -6,6 +6,7 @@ import {
   seedPosUser,
 } from '@mt-pos/pos-local-db/testing';
 import { canOn, hashPin, SYSTEM_ROLES } from '@mt-pos/shared-authz';
+import { newId } from '@mt-pos/shared-domain';
 import {
   FIRST_LOCKOUT_MS,
   SignInError,
@@ -277,6 +278,7 @@ describe('completeSale exige un cajero con permiso', () => {
         now: () => new Date('2026-12-14T15:00:00Z'),
       },
       {
+        saleId: newId(),
         cashierId,
         lines: [{ variantId: ANA, quantity: '1' }],
         payment: { paymentMethodId: ANA },

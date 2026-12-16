@@ -361,10 +361,12 @@ async function main(): Promise<void> {
     });
     const revoked = cajas[0];
     const controlPlane = createControlPlanePrisma(process.env);
+    let revocations = 0;
     const onAsk = async (action: string): Promise<string> => {
       if (action === 'suspend') return suspend();
       if (action === 'reactivate') return reactivate();
       if (action === 'revoke') {
+        revocations++;
         const r = await revokeDeviceFromEnv(process.env, {
           tenant: TENANT_SLUG,
           terminalId: revoked.setup.terminalId,
@@ -376,7 +378,7 @@ async function main(): Promise<void> {
           select: { revokedAt: true, revokedBy: true, revokeReason: true },
         });
         serverChecks.push({
-          name: `${revoked.name}: revoke-device deja quién, cuándo y por qué`,
+          name: `${revoked.name}: revoke-device deja quién, cuándo y por qué (vez ${revocations})`,
           ok:
             r.result === 'REVOKED' &&
             row.revokedAt !== null &&
@@ -387,6 +389,20 @@ async function main(): Promise<void> {
         log(`${revoked.name} revocada; esperando el caché del sync…`);
         await sleep(DEVICE_ACCESS_TTL_MS + 1_000);
         return r.result;
+      }
+      if (action === 'unrevoke') {
+        // Simula un backend mal configurado que se corrige: el registro de la
+        // caja vuelve a servir con el mismo secreto. No hay comando para esto
+        // (rehabilitar es emparejar de nuevo); va directo a la base de prueba.
+        await controlPlane.deviceRegistration.update({
+          where: { id: revoked.setup.terminalId },
+          data: { revokedAt: null, revokedBy: null, revokeReason: null },
+        });
+        log(
+          `${revoked.name}: revocación deshecha en la base; esperando el caché del sync…`,
+        );
+        await sleep(DEVICE_ACCESS_TTL_MS + 1_000);
+        return 'OK';
       }
       if (action === 'repair') {
         const issued = await issuePairingCodeFromEnv(process.env, {
@@ -440,10 +456,11 @@ async function main(): Promise<void> {
     );
 
     // Servidor: cada terminal tiene todas sus ventas, sin huecos de local_seq.
-    // Más una vendida suspendida, y otra revocada en la caja revocada.
+    // Más una vendida suspendida, y dos revocada (una por cada revocación) en
+    // la caja revocada.
     const checks = [...results.flat(), ...serverChecks];
     for (const c of cajas) {
-      const expectedSales = SALES * 2 + 2 + 1 + (c === revoked ? 1 : 0);
+      const expectedSales = SALES * 2 + 2 + 1 + (c === revoked ? 2 : 0);
       const sales = await prisma.sale.findMany({
         where: { terminalId: c.setup.terminalId },
         select: {

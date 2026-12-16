@@ -1,5 +1,6 @@
 import {
   DEVICE_CREDENTIAL_KEY,
+  DEVICE_CREDENTIAL_REJECTED_KEY,
   DeviceCredentialUnreadableError,
   SecureStorageDeviceCredentialStore,
   type SecureStorage,
@@ -37,13 +38,15 @@ const credential = {
 };
 
 describe('SecureStorageDeviceCredentialStore', () => {
-  it('sin credencial devuelve null y clear no falla', async () => {
+  it('sin credencial devuelve null; reject y restoreRejected no fallan', async () => {
     const store = new SecureStorageDeviceCredentialStore(fakeStorage().storage);
     expect(await store.load()).toBeNull();
-    await expect(store.clear()).resolves.toBeUndefined();
+    await expect(store.reject('x')).resolves.toBeUndefined();
+    await expect(store.restoreRejected('x')).resolves.toBe(false);
+    expect(await store.loadRejected()).toBeNull();
   });
 
-  it('guarda, lee y borra solo los tres campos', async () => {
+  it('guarda y lee solo los tres campos', async () => {
     const { storage, items } = fakeStorage();
     const store = new SecureStorageDeviceCredentialStore(storage);
     await store.save({ ...credential, extra: 'no' } as typeof credential);
@@ -51,8 +54,62 @@ describe('SecureStorageDeviceCredentialStore', () => {
       credential,
     );
     expect(await store.load()).toEqual(credential);
-    await store.clear();
+  });
+
+  it('rechazada: pasa a su propia clave y se puede restaurar', async () => {
+    const { storage, items } = fakeStorage();
+    const store = new SecureStorageDeviceCredentialStore(storage);
+    await store.save(credential);
+    await store.reject('otro');
+    expect(await store.load()).toEqual(credential);
+    await store.reject(credential.deviceSecret);
     expect(await store.load()).toBeNull();
+    expect([...items.keys()]).toEqual([DEVICE_CREDENTIAL_REJECTED_KEY]);
+    expect(await store.loadRejected()).toEqual(credential);
+    expect(await store.restoreRejected('otro')).toBe(false);
+    expect(await store.restoreRejected(credential.deviceSecret)).toBe(true);
+    expect(await store.load()).toEqual(credential);
+    expect([...items.keys()]).toEqual([DEVICE_CREDENTIAL_KEY]);
+  });
+
+  it('emparejar de nuevo descarta la rechazada', async () => {
+    const { storage, items } = fakeStorage();
+    const store = new SecureStorageDeviceCredentialStore(storage);
+    await store.save(credential);
+    await store.reject(credential.deviceSecret);
+    const fresh = { ...credential, deviceSecret: 'nuevo' };
+    await store.save(fresh);
+    expect(items.has(DEVICE_CREDENTIAL_REJECTED_KEY)).toBe(false);
+    expect(await store.restoreRejected(credential.deviceSecret)).toBe(false);
+    expect(await store.load()).toEqual(fresh);
+  });
+
+  it('emparejar a la vez que se restaura o se aparta la vieja: gana la nueva', async () => {
+    const { storage } = fakeStorage();
+    const store = new SecureStorageDeviceCredentialStore(storage);
+    const fresh = { ...credential, deviceSecret: 'nuevo' };
+    await store.save(credential);
+    await store.reject(credential.deviceSecret);
+    const [, restored] = await Promise.all([
+      store.save(fresh),
+      store.restoreRejected(credential.deviceSecret),
+    ]);
+    expect(restored).toBe(false);
+    expect(await store.load()).toEqual(fresh);
+
+    await store.save(credential);
+    await Promise.all([
+      store.save(fresh),
+      store.reject(credential.deviceSecret),
+    ]);
+    expect(await store.load()).toEqual(fresh);
+  });
+
+  it('una rechazada ilegible se toma como ausente', async () => {
+    const { storage, items } = fakeStorage();
+    items.set(DEVICE_CREDENTIAL_REJECTED_KEY, '{"deviceSecret":"no-mostrar"');
+    const store = new SecureStorageDeviceCredentialStore(storage);
+    expect(await store.loadRejected()).toBeNull();
   });
 
   it('se niega a guardar fuera de Android (el navegador guarda sin cifrar)', async () => {

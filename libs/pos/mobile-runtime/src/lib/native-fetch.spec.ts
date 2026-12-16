@@ -10,11 +10,14 @@ describe('nativeFetch', () => {
       },
     };
     const body = JSON.stringify({ query: '{ ok }', variables: { n: 1.5 } });
-    const response = await nativeFetch(http, 30_000)('https://api.test/graphql', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body,
-    });
+    const response = await nativeFetch(http, 30_000)(
+      'https://api.test/graphql',
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body,
+      },
+    );
     expect(calls).toEqual([
       {
         url: 'https://api.test/graphql',

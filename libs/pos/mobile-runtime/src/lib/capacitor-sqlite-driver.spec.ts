@@ -51,7 +51,12 @@ async function openDatabase() {
   const driver = capacitorSqliteDriver(connection);
   await configureConnectionAsync(driver);
   const applied = await runLocalMigrationsAsync(driver, loadLocalMigrations());
-  return { native, connection, db: new AsyncSqliteLocalDatabase(driver), applied };
+  return {
+    native,
+    connection,
+    db: new AsyncSqliteLocalDatabase(driver),
+    applied,
+  };
 }
 
 describe('capacitorSqliteDriver', () => {
@@ -63,9 +68,9 @@ describe('capacitorSqliteDriver', () => {
       .all()
       .map((r) => r['name']);
     expect(triggers).toContain('sale_no_update');
-    expect(
-      native.prepare('PRAGMA foreign_keys').get()?.['foreign_keys'],
-    ).toBe(1);
+    expect(native.prepare('PRAGMA foreign_keys').get()?.['foreign_keys']).toBe(
+      1,
+    );
   });
 
   it('toma el consecutivo con UPDATE … RETURNING sin reescribir el SQL (regla 6)', async () => {
@@ -123,17 +128,17 @@ describe('capacitorSqliteDriver', () => {
         },
       ),
     );
-    expect(
-      native.prepare('SELECT local_seq FROM outbox').all(),
-    ).toEqual([{ local_seq: 1 }]);
+    expect(native.prepare('SELECT local_seq FROM outbox').all()).toEqual([
+      { local_seq: 1 },
+    ]);
   });
 
   it('las migraciones son idempotentes al reabrir', async () => {
     const native = new DatabaseSync(':memory:');
     const driver = capacitorSqliteDriver(fakeConnection(native));
     await runLocalMigrationsAsync(driver, loadLocalMigrations());
-    expect(await runLocalMigrationsAsync(driver, loadLocalMigrations())).toEqual(
-      [],
-    );
+    expect(
+      await runLocalMigrationsAsync(driver, loadLocalMigrations()),
+    ).toEqual([]);
   });
 });

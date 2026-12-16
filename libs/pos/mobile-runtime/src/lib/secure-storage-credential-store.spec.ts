@@ -11,7 +11,8 @@ function fakeStorage(platform = 'android') {
   const storage: SecureStorage = {
     get: async ({ key }) => {
       const value = items.get(key);
-      if (value === undefined) throw new Error('Item with given key does not exist');
+      if (value === undefined)
+        throw new Error('Item with given key does not exist');
       return { value };
     },
     set: async ({ key, value }) => {
@@ -19,7 +20,8 @@ function fakeStorage(platform = 'android') {
       return { value: true };
     },
     remove: async ({ key }) => {
-      if (!items.delete(key)) throw new Error('Item with given key does not exist');
+      if (!items.delete(key))
+        throw new Error('Item with given key does not exist');
       return { value: true };
     },
     keys: async () => ({ value: [...items.keys()] }),

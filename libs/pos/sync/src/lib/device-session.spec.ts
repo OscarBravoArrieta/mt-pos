@@ -32,6 +32,7 @@ class MemoryStore implements DeviceCredentialStore {
 
 interface Call {
   readonly operation: string;
+  readonly query: string;
   readonly variables: Record<string, unknown>;
   readonly authorization?: string;
 }
@@ -49,6 +50,7 @@ function fakeServer(handlers: Record<string, (call: Call) => Reply>) {
     const operation = /(?:mutation|query)\s+(\w+)/.exec(query)?.[1] ?? '';
     const call = {
       operation,
+      query,
       variables,
       authorization: init.headers['authorization'],
     };
@@ -72,6 +74,19 @@ function fakeServer(handlers: Record<string, (call: Call) => Reply>) {
 const gqlError = (code: string): Reply => ({
   body: { data: null, errors: [{ message: 'x', extensions: { code } }] },
 });
+
+/** `syncServerInfo` con las capacidades dadas. */
+const infoReply = (capabilities?: string[]): Reply => ({
+  body: {
+    data: {
+      syncServerInfo: { serverTime: 'x', serverProtocolMin: 1, capabilities },
+    },
+  },
+});
+
+/** Llamadas a `pairDevice`, sin el `syncServerInfo` previo. */
+const pairCalls = (server: { calls: Call[] }) =>
+  server.calls.filter((c) => c.operation === 'PairDevice');
 
 function tokenReply(token: string, expiresAt: string): Reply {
   return { body: { data: { deviceToken: { accessToken: token, expiresAt } } } };
@@ -131,7 +146,10 @@ describe('pairDevice', () => {
         },
       },
     });
-    const ok = fakeServer({ PairDevice: () => reply(DEVICE) });
+    const ok = fakeServer({
+      SyncServerInfo: () => infoReply(['pairingLastLocalSeq']),
+      PairDevice: () => reply(DEVICE),
+    });
     const store = new MemoryStore();
     await pairDevice({
       endpoint: { url: 'u', fetch: ok.fetch },
@@ -141,13 +159,14 @@ describe('pairDevice', () => {
       platform: 'windows',
       appVersion: '0.1.0',
     });
-    expect(ok.calls[0].variables).toMatchObject({
+    expect(pairCalls(ok)[0].variables).toMatchObject({
       input: { terminalId: DEVICE },
     });
     expect(store.value?.deviceId).toBe(DEVICE);
 
     // Un servidor que ignorara la terminal y devolviera otra: no se guarda.
     const other = fakeServer({
+      SyncServerInfo: () => infoReply(['pairingLastLocalSeq']),
       PairDevice: () => reply('0193a5c2-0000-7000-8000-000000000000'),
     });
     const empty = new MemoryStore();
@@ -177,6 +196,8 @@ describe('pairDevice', () => {
     );
     for (const i of [1, 2, 3]) insert.run(`e${i}`, `s${i}`);
     const server = fakeServer({
+      SyncServerInfo: () =>
+        infoReply(['lastReceivedSeq', 'pairingLastLocalSeq']),
       PairDevice: () => gqlError('LOCAL_DATA_STALE'),
     });
     const store = new MemoryStore();
@@ -190,7 +211,7 @@ describe('pairDevice', () => {
         appVersion: '0.1.0',
       }),
     ).rejects.toMatchObject({ kind: 'auth', code: 'LOCAL_DATA_STALE' });
-    expect(server.calls[0].variables).toMatchObject({
+    expect(pairCalls(server)[0].variables).toMatchObject({
       input: { terminalId: DEVICE, lastLocalSeq: 3 },
     });
     expect(store.value).toBeNull();
@@ -210,6 +231,56 @@ describe('pairDevice', () => {
     }).catch(() => undefined);
     const input = (server.calls[0].variables as { input: object }).input;
     expect(input).not.toHaveProperty('lastLocalSeq');
+    // Una caja nueva no necesita las capacidades: no consulta syncServerInfo.
+    expect(server.count('SyncServerInfo')).toBe(0);
+  });
+
+  it('con un backend que no anuncia pairingLastLocalSeq no manda local_seq', async () => {
+    const reply: Reply = {
+      body: {
+        data: {
+          pairDevice: { deviceId: DEVICE, tenantId: TENANT, deviceSecret: 's' },
+        },
+      },
+    };
+    for (const capabilities of [[], ['otraCapacidadFutura'], undefined]) {
+      const server = fakeServer({
+        SyncServerInfo: () => infoReply(capabilities),
+        PairDevice: () => reply,
+      });
+      const store = new MemoryStore();
+      await pairDevice({
+        endpoint: { url: 'u', fetch: server.fetch },
+        store,
+        db: enrolledDb(DEVICE),
+        code: 'K7QM-3XPD',
+        platform: 'windows',
+        appVersion: '0.1.0',
+      });
+      const input = (pairCalls(server)[0].variables as { input: object }).input;
+      expect(input).toMatchObject({ terminalId: DEVICE });
+      expect(input).not.toHaveProperty('lastLocalSeq');
+      expect(store.value?.deviceId).toBe(DEVICE);
+    }
+  });
+
+  it('sin red para consultar las capacidades no canjea el código', async () => {
+    const server = fakeServer({
+      SyncServerInfo: () => new TypeError('fetch failed'),
+    });
+    const store = new MemoryStore();
+    await expect(
+      pairDevice({
+        endpoint: { url: 'u', fetch: server.fetch },
+        store,
+        db: enrolledDb(DEVICE),
+        code: 'K7QM-3XPD',
+        platform: 'windows',
+        appVersion: '0.1.0',
+      }),
+    ).rejects.toMatchObject({ kind: 'network' });
+    expect(server.count('PairDevice')).toBe(0);
+    expect(store.value).toBeNull();
   });
 
   it('un código inválido no guarda nada', async () => {
@@ -421,6 +492,69 @@ describe('createGraphqlSyncTransport con token', () => {
     expect(error).toBeInstanceOf(SyncTransportError);
     expect(error).toMatchObject({ kind: 'auth', code: 'FORBIDDEN' });
     expect(server.count('SyncPush')).toBe(1);
+  });
+
+  it('pide lastReceivedSeq en push y pull solo si el servidor lo anunció', async () => {
+    let capabilities: string[] | undefined;
+    const server = fakeServer({
+      SyncServerInfo: () => infoReply(capabilities),
+      SyncPush: () => pushOk,
+      SyncPull: () => ({
+        body: {
+          data: {
+            syncPull: {
+              serverTime: 'x',
+              toVersion: '0',
+              hasMore: false,
+              changes: [],
+            },
+          },
+        },
+      }),
+    });
+    const transport = createGraphqlSyncTransport({
+      url: 'u',
+      fetch: server.fetch,
+      auth: auth(['t1']),
+    });
+    const asksSeq = async () => {
+      await transport.push(request);
+      await transport.pull({ terminalId: DEVICE, sinceVersion: '0' });
+      const [push, pull] = server.calls.slice(-2);
+      return [push.query, pull.query].map((q) => q.includes('lastReceivedSeq'));
+    };
+
+    // Antes del primer latido no sabe qué acepta el servidor: no lo pide.
+    expect(await asksSeq()).toEqual([false, false]);
+
+    capabilities = ['lastReceivedSeq', 'pairingLastLocalSeq'];
+    await transport.serverInfo();
+    expect(server.calls.at(-1)?.query).toContain('capabilities');
+    expect(await asksSeq()).toEqual([true, true]);
+
+    // Un backend anterior (sin la capacidad): deja de pedirlo.
+    capabilities = undefined;
+    await transport.serverInfo();
+    expect(await asksSeq()).toEqual([false, false]);
+  });
+
+  it('si falla el latido conserva las capacidades conocidas', async () => {
+    let online = true;
+    const server = fakeServer({
+      SyncServerInfo: () =>
+        online ? infoReply(['lastReceivedSeq']) : new TypeError('fetch failed'),
+      SyncPush: () => pushOk,
+    });
+    const transport = createGraphqlSyncTransport({
+      url: 'u',
+      fetch: server.fetch,
+      auth: auth(['t1']),
+    });
+    await transport.serverInfo();
+    online = false;
+    await expect(transport.serverInfo()).rejects.toBeDefined();
+    await transport.push(request);
+    expect(server.calls.at(-1)?.query).toContain('lastReceivedSeq');
   });
 
   it('syncServerInfo no lleva token: el reloj se mide aunque no esté emparejada', async () => {

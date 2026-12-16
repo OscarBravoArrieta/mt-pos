@@ -4,7 +4,7 @@ Sincronización de la caja con la nube: outbox, worker de sync e identidad del d
 
 - `appendToOutbox`: escribe el evento en la misma transacción que el cambio local (regla 4).
 - `SyncWorker`: envía el outbox en lotes y aplica la respuesta. Corre aparte de la venta (regla 1).
-- `createGraphqlSyncTransport`: `syncPush` con `Authorization: Bearer` y `syncServerInfo`, que es pública.
+- `createGraphqlSyncTransport`: `syncPush` y `syncPull` con `Authorization: Bearer`, y `syncServerInfo`, que es pública. Guarda las capacidades del último `syncServerInfo` y solo pide `lastReceivedSeq` si el servidor lo anunció (docs/arquitectura.md §2, «Capacidades del servidor»).
 - `pairDevice`: canjea el código de `pair-device` y guarda la credencial.
 - `DeviceSession`: cambia el secreto por un token de 15 minutos y lo renueva. El token vive solo en memoria.
 - `DeviceCredentialStore`: puerto del almacén cifrado de la credencial. Lo implementa cada envoltorio: Electron `safeStorage` en `apps/app-pos-desktop/src/sync`; el Keystore de Android está pendiente.

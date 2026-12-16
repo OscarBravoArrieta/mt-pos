@@ -19,7 +19,12 @@ import {
 } from './graphql-client';
 import type { LocalDatabase } from './local-database';
 import { lastLocalSeqIn } from './stale-base';
-import type { AccessTokenProvider } from './sync-transport';
+import {
+  type AccessTokenProvider,
+  hasCapability,
+  SERVER_INFO_QUERY,
+  type SyncServerInfo,
+} from './sync-transport';
 
 /** Lo que la caja guarda al emparejarse. El secreto nunca va en claro a disco. */
 export interface DeviceCredential {
@@ -66,7 +71,9 @@ const DEVICE_TOKEN_MUTATION = `mutation DeviceToken($input: DeviceTokenInput!) {
  * - Con base enrolada viaja también su último `local_seq`. Si va atrás de lo
  *   que el servidor ya recibió de esa terminal (copia vieja de la base, disco
  *   clonado), el servidor rechaza el código, sin gastarlo, con
- *   `code = 'LOCAL_DATA_STALE'`.
+ *   `code = 'LOCAL_DATA_STALE'`. Solo se envía si el servidor anuncia
+ *   `pairingLastLocalSeq` en `syncServerInfo`: un backend anterior rechazaría
+ *   el campo y la caja no podría emparejarse.
  */
 export async function pairDevice(options: {
   readonly endpoint: GraphqlEndpoint;
@@ -80,7 +87,10 @@ export async function pairDevice(options: {
   const { endpoint, store, db, code, platform, appVersion } = options;
   const terminalId = await readLocalTerminalId(db);
   const lastLocalSeq =
-    terminalId === undefined ? undefined : await readLastLocalSeq(db);
+    terminalId !== undefined &&
+    (await serverAccepts(endpoint, 'pairingLastLocalSeq'))
+      ? await readLastLocalSeq(db)
+      : undefined;
   const paired = await graphqlRequest<DevicePairingResponse>(
     endpoint,
     PAIR_DEVICE_MUTATION,
@@ -116,6 +126,20 @@ async function readLocalTerminalId(
     ),
   );
   return row?.terminal_id ?? undefined;
+}
+
+/** ¿El servidor anuncia esa capacidad? `syncServerInfo` es pública. */
+async function serverAccepts(
+  endpoint: GraphqlEndpoint,
+  capability: 'pairingLastLocalSeq',
+): Promise<boolean> {
+  const info = await graphqlRequest<SyncServerInfo>(
+    endpoint,
+    SERVER_INFO_QUERY,
+    {},
+    'syncServerInfo',
+  );
+  return hasCapability(info, capability);
 }
 
 /** Último `local_seq` que asignó la caja (ver `lastLocalSeqIn`). */

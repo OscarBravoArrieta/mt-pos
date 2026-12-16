@@ -11,9 +11,10 @@ import {
   TENANT_ID_KEY,
   TerminalProgress,
 } from '@mt-pos/backend-tenancy';
-import type {
-  SyncPullResponse,
-  SyncPushResponse,
+import {
+  SYNC_CAPABILITIES,
+  type SyncPullResponse,
+  type SyncPushResponse,
 } from '@mt-pos/shared-contracts';
 import { GraphQLError } from 'graphql';
 import { ClsService } from 'nestjs-cls';
@@ -39,8 +40,9 @@ export class SyncResolver {
   ) {}
 
   /**
-   * Hora del servidor y protocolo mínimo: la caja compara su reloj antes de
-   * vender. Pública: no toca datos de ningún tenant.
+   * Hora del servidor, protocolo mínimo y capacidades: la caja compara su
+   * reloj antes de vender y solo pide los campos que el servidor anuncia.
+   * Pública: no toca datos de ningún tenant.
    */
   @Public()
   @Query(() => SyncServerInfo)
@@ -48,6 +50,7 @@ export class SyncResolver {
     return {
       serverTime: new Date().toISOString(),
       serverProtocolMin: SERVER_PROTOCOL_MIN,
+      capabilities: [...SYNC_CAPABILITIES],
     };
   }
 

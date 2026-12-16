@@ -15,8 +15,8 @@ import {
 } from '@mt-pos/pos-sync';
 
 /**
- * Puente de sync que expone el preload de Electron. En el navegador (o en
- * Android, mientras no tenga su envoltorio) no existe y vale `null`.
+ * Puente de sync que dejan en `window` el preload de Electron o, en Android,
+ * `libs/pos/mobile-runtime`. En el navegador no existe y vale `null`.
  */
 export const SYNC_BRIDGE = new InjectionToken<SyncBridge | null>(
   'SYNC_BRIDGE',

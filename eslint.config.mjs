@@ -59,7 +59,8 @@ export default [
       // Tags (ver docs/arquitectura.md §1):
       // - scope:*    a qué app pertenece el código (shared lo usan todas).
       // - type:*     capa: app > feature > ui | data-access > domain > util.
-      // - platform:* runtime: agnostic (TS puro, corre en caja y backend), angular, node.
+      // - platform:* runtime: agnostic (TS puro, corre en caja y backend), angular, node,
+      //   capacitor (WebView de la caja Android).
       // - domain:fiscal marca el código fiscal de Colombia (libs/shared/fiscal-co).
       '@nx/enforce-module-boundaries': [
         'error',
@@ -154,7 +155,24 @@ export default [
             },
             {
               sourceTag: 'platform:node',
-              notDependOnLibsWithTags: ['platform:angular'],
+              notDependOnLibsWithTags: [
+                'platform:angular',
+                'platform:capacitor',
+              ],
+            },
+            // Capacitor (caja Android): corre en el WebView, junto a Angular,
+            // pero no depende de él; Node y Electron no lo cargan.
+            {
+              sourceTag: 'platform:capacitor',
+              notDependOnLibsWithTags: ['platform:node', 'platform:angular'],
+              bannedExternalImports: [
+                '@angular/*',
+                '@nestjs/*',
+                '@prisma/*',
+                'electron',
+                'better-sqlite3',
+                'better-sqlite3-multiple-ciphers',
+              ],
             },
           ],
         },

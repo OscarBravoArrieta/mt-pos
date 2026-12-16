@@ -134,6 +134,8 @@ function runCaja(
         POS_BACKEND_URL: GRAPHQL_URL,
         SALES: String(SALES),
         REVOKE: revoke ? '1' : '0',
+        // La caja que no se revoca prueba la base restaurada.
+        RESTORE: revoke ? '0' : '1',
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });

@@ -272,6 +272,24 @@ describe('completeSale', () => {
     ).rejects.toBeInstanceOf(SaleError);
   });
 
+  it('base restaurada de una copia vieja: no vende ni consume consecutivo', async () => {
+    const { db, raw } = openNodeLocalDatabase();
+    enroll(raw);
+    raw
+      .prepare(
+        "UPDATE sync_state SET stale_since = '2026-12-14T15:00:00Z', stale_local_seq = 3, stale_server_seq = '40' WHERE id = 1",
+      )
+      .run();
+    await expect(completeSale(db, ctx, buyWater())).rejects.toMatchObject({
+      code: 'STALE_LOCAL_DATA',
+    });
+    expect(count(raw, 'sale')).toBe(0);
+    expect(count(raw, 'outbox')).toBe(0);
+    expect(
+      raw.prepare('SELECT next_number FROM numbering_cursor').get(),
+    ).toEqual({ next_number: 1 });
+  });
+
   it('reloj: sin ninguna medición contra el servidor, no vende', async () => {
     const { db, raw } = openNodeLocalDatabase();
     enroll(raw, { skewMs: null });

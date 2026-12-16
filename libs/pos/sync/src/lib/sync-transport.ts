@@ -44,6 +44,7 @@ const SYNC_PUSH_MUTATION = `mutation SyncPush($input: SyncPushInput!) {
     serverTime
     serverProtocolMin
     results { eventId status error }
+    lastReceivedSeq
   }
 }`;
 
@@ -53,6 +54,7 @@ const SYNC_PULL_QUERY = `query SyncPull($input: SyncPullInput!) {
     toVersion
     hasMore
     changes { version entity entityId data }
+    lastReceivedSeq
   }
 }`;
 

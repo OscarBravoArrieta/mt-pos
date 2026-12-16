@@ -37,6 +37,7 @@ import type {
   TerminalData,
 } from '@mt-pos/shared-contracts';
 import type { LocalDatabase, LocalTransaction } from './local-database';
+import { recordServerProgress } from './stale-base';
 
 /** Quien consulta `syncPull` (el transporte GraphQL, o un doble). */
 export interface SyncPuller {
@@ -66,9 +67,12 @@ export async function pullChanges(
   let since = await lastPulledVersion(db);
   for (; pages < maxPages;) {
     const page = await puller.pull({ terminalId, sinceVersion: since });
-    const saved = await db.transaction((tx) =>
-      applyPullPage(tx, terminalId, page),
-    );
+    const saved = await db.transaction(async (tx) => {
+      const version = await applyPullPage(tx, terminalId, page);
+      // ¿La base local va atrás de lo que el servidor ya recibió? (regla 6)
+      await recordServerProgress(tx, page.lastReceivedSeq, page.serverTime);
+      return version;
+    });
     pages++;
     changes += page.changes.length;
     // La terminal cambió de sucursal: se vuelve a pedir desde 0.

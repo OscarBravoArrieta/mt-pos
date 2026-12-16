@@ -35,10 +35,10 @@ describe('migraciones locales', () => {
     const driver = raw as unknown as SqliteDriver;
     configureConnection(driver);
     expect(runLocalMigrations(driver, loadLocalMigrations())).toEqual([
-      1, 2, 3, 4, 5, 6, 7,
+      1, 2, 3, 4, 5, 6, 7, 8,
     ]);
     expect(raw.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 7,
+      user_version: 8,
     });
     expect(tables(raw)).toEqual(
       expect.arrayContaining([
@@ -74,7 +74,7 @@ describe('migraciones locales', () => {
       )
       .run('0193a3e0-0000-7000-8000-000000000001', 500);
 
-    expect(runLocalMigrations(driver, all)).toEqual([5, 6, 7]);
+    expect(runLocalMigrations(driver, all)).toEqual([5, 6, 7, 8]);
     expect(
       raw.prepare('SELECT last_pulled_version AS v FROM sync_state').get(),
     ).toEqual({ v: 0 });
@@ -95,7 +95,7 @@ describe('migraciones locales', () => {
       )
       .run('0193a3e0-0000-7000-8000-000000000001', 700);
 
-    expect(runLocalMigrations(driver, all)).toEqual([6, 7]);
+    expect(runLocalMigrations(driver, all)).toEqual([6, 7, 8]);
     expect(
       raw.prepare('SELECT last_pulled_version AS v FROM sync_state').get(),
     ).toEqual({ v: 0 });
@@ -116,10 +116,40 @@ describe('migraciones locales', () => {
       )
       .run('0193a3e0-0000-7000-8000-000000000001', 900);
 
-    expect(runLocalMigrations(driver, all)).toEqual([7]);
+    expect(runLocalMigrations(driver, all)).toEqual([7, 8]);
     expect(
       raw.prepare('SELECT last_pulled_version AS v FROM sync_state').get(),
     ).toEqual({ v: 0 });
+  });
+
+  it('la 8 solo agrega la marca de base vieja: conserva sync_state y no la marca', () => {
+    const raw = new DatabaseSync(':memory:');
+    const driver = raw as unknown as SqliteDriver;
+    configureConnection(driver);
+    const all = loadLocalMigrations();
+    runLocalMigrations(
+      driver,
+      all.filter((m) => m.version <= 7),
+    );
+    raw
+      .prepare(
+        'INSERT INTO sync_state (id, terminal_id, last_pulled_version) VALUES (1, ?, ?)',
+      )
+      .run('0193a3e0-0000-7000-8000-000000000001', 900);
+
+    expect(runLocalMigrations(driver, all)).toEqual([8]);
+    expect(
+      raw
+        .prepare(
+          'SELECT last_pulled_version AS v, stale_since, stale_local_seq, stale_server_seq FROM sync_state',
+        )
+        .get(),
+    ).toEqual({
+      v: 900,
+      stale_since: null,
+      stale_local_seq: null,
+      stale_server_seq: null,
+    });
   });
 
   it('una migración que falla no deja nada a medias ni sube la versión', () => {

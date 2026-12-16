@@ -399,6 +399,19 @@ export class SyncPushService {
         skipDuplicates: true,
       });
     } catch (error) {
+      if (code === 'TERMINAL_MISMATCH') {
+        // `event.terminalId` lo declaró otra caja: nunca se registra un
+        // ProcessedEvent a su nombre. Contaría como progreso de esa terminal
+        // y la marcaría como base vieja (docs/arquitectura.md §5).
+        this.logger.error(
+          `No se pudo registrar el conflicto de ${event.eventId} (se reintentará): ${errorLabel(error)}`,
+        );
+        return {
+          eventId: event.eventId,
+          status: 'FAILED',
+          error: 'TECHNICAL_ERROR',
+        };
+      }
       return this.fail(prisma, event, error);
     }
     return { eventId: event.eventId, status: 'CONFLICT', error: code };

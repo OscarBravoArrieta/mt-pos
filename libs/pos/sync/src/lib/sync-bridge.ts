@@ -8,7 +8,11 @@
  */
 
 /**
- * Lo que impide sincronizar, de más a menos grave:
+ * Lo que impide sincronizar o vender, de más a menos grave:
+ * - `stale-local-data`: la base es una copia vieja (restaurada o clonada): el
+ *   servidor ya recibió de esta terminal un `local_seq` mayor. La caja no
+ *   vende (repetiría consecutivos DIAN); el sync sigue enviando. Soporte la
+ *   enrola como terminal nueva.
  * - `local-db`: la base local no abrió (ver docs/pruebas-de-concepto/offline.md §6).
  * - `not-configured`: la caja no sabe a qué servidor hablar.
  * - `not-paired`: nunca se emparejó.
@@ -20,9 +24,11 @@
  * - `offline`: sin red.
  * - `server`: el servidor respondió con error.
  *
- * Ninguno impide vender (regla 1): los eventos esperan en el outbox.
+ * Salvo `stale-local-data`, ninguno impide vender (regla 1): los eventos
+ * esperan en el outbox.
  */
 export type SyncProblem =
+  | 'stale-local-data'
   | 'local-db'
   | 'not-configured'
   | 'not-paired'

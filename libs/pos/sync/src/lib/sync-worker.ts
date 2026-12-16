@@ -5,6 +5,11 @@ import {
 } from '@mt-pos/shared-contracts';
 import type { LocalDatabase, LocalTransaction } from './local-database';
 import { readOutboxEvent } from './outbox';
+import {
+  lastLocalSeqIn,
+  markStaleBase,
+  recordServerProgress,
+} from './stale-base';
 import { SyncTransportError, type SyncTransport } from './sync-transport';
 
 export interface SyncWorkerContext {
@@ -164,7 +169,7 @@ export class SyncWorker {
     const counts = { applied: 0, rejected: 0, failed: 0, conflicts: 0 };
     await this.db.transaction(async (tx) => {
       for (const result of response.results) {
-        await this.applyResult(tx, result, receivedAt);
+        await this.applyResult(tx, result, receivedAt, response.serverTime);
         if (result.status === 'APPLIED') counts.applied++;
         else if (result.status === 'REJECTED') counts.rejected++;
         else if (result.status === 'FAILED') counts.failed++;
@@ -179,6 +184,12 @@ export class SyncWorker {
       await tx.execute('UPDATE sync_state SET last_sync_at = ? WHERE id = 1', [
         receivedAt.toISOString(),
       ]);
+      // ¿La base local va atrás de lo que el servidor ya recibió? (regla 6)
+      await recordServerProgress(
+        tx,
+        response.lastReceivedSeq,
+        response.serverTime,
+      );
     });
     return { ...EMPTY, sent: events.length, ...counts };
   }
@@ -246,6 +257,7 @@ export class SyncWorker {
     tx: LocalTransaction,
     result: SyncEventResult,
     receivedAt: Date,
+    serverTime: string,
   ): Promise<void> {
     // Solo se tocan filas aún pendientes: una respuesta tardía de otro envío
     // nunca devuelve a PENDING un evento ya APPLIED.
@@ -292,6 +304,10 @@ export class SyncWorker {
             WHERE event_id = ? AND status IN ('PENDING', 'SENT')`,
           [`CONFLICT: ${result.error ?? ''}`, result.eventId],
         );
+        if (result.error === 'LOCAL_SEQ_REUSED') {
+          // Otro evento ya usó este local_seq: la base es una copia (regla 6).
+          await markStaleBase(tx, serverTime, await lastLocalSeqIn(tx), null);
+        }
         return;
     }
   }

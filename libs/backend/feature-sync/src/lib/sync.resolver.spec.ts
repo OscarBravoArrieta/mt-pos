@@ -4,6 +4,7 @@ import {
   type DeviceAccess,
   type DeviceAccessGate,
   TENANT_ID_KEY,
+  type TerminalProgress,
 } from '@mt-pos/backend-tenancy';
 import { GraphQLError } from 'graphql';
 import type { ClsService } from 'nestjs-cls';
@@ -17,7 +18,7 @@ const DEVICE = '0193a5c2-8c2f-7d4b-8e3a-5f6b7c8d9e0f';
 const TENANT = '0193a5c2-7b1e-7c3a-9d2f-4e5a6b7c8d9e';
 const OTHER = '0193a5c2-0000-7000-8000-000000000000';
 
-function setup(access: DeviceAccess = 'OK') {
+function setup(access: DeviceAccess = 'OK', received: bigint | null = 41n) {
   const pushed: SyncPushInput[] = [];
   const sync = {
     push: async (input: SyncPushInput) => {
@@ -47,8 +48,12 @@ function setup(access: DeviceAccess = 'OK') {
       return access;
     },
   } as unknown as DeviceAccessGate;
+  const progress = {
+    lastConfirmedSeq: async (tenantId: string, deviceId: string) =>
+      tenantId === TENANT && deviceId === DEVICE ? received : null,
+  } as unknown as TerminalProgress;
   return {
-    resolver: new SyncResolver(sync, cls, pull, gate),
+    resolver: new SyncResolver(sync, cls, pull, gate, progress),
     pushed,
     pulled,
     checked,
@@ -130,5 +135,39 @@ describe('SyncResolver.syncPull', () => {
     const error = await resolver.syncPull(pullInput(DEVICE)).catch((e) => e);
     expect((error as GraphQLError).extensions['code']).toBe('TENANT_SUSPENDED');
     expect(pulled).toHaveLength(0);
+  });
+});
+
+describe('SyncResolver: lastReceivedSeq', () => {
+  it('push y pull devuelven el mayor localSeq recibido de la terminal del token', async () => {
+    const { resolver } = setup();
+    await expect(resolver.syncPush(batch(DEVICE))).resolves.toMatchObject({
+      lastReceivedSeq: '41',
+    });
+    await expect(resolver.syncPull(pullInput(DEVICE))).resolves.toMatchObject({
+      lastReceivedSeq: '41',
+    });
+  });
+
+  it('null si el servidor no ha recibido nada de la terminal', async () => {
+    const { resolver } = setup('OK', null);
+    await expect(resolver.syncPull(pullInput(DEVICE))).resolves.toMatchObject({
+      lastReceivedSeq: null,
+    });
+  });
+
+  it('si falla el cálculo, responde null y no tumba el lote ya aplicado', async () => {
+    const { resolver, pushed } = setup();
+    (
+      resolver as unknown as {
+        progress: { lastConfirmedSeq: () => Promise<bigint> };
+      }
+    ).progress.lastConfirmedSeq = async () => {
+      throw new Error('base del tenant caída');
+    };
+    await expect(resolver.syncPush(batch(DEVICE))).resolves.toMatchObject({
+      lastReceivedSeq: null,
+    });
+    expect(pushed).toHaveLength(1);
   });
 });

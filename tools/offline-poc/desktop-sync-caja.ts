@@ -10,12 +10,20 @@
 // vende con él → con el comercio suspendido vende, avisa y no envía; al
 // reactivarlo envía → (solo con REVOKE=1) revocada pide emparejar, sigue
 // vendiendo; una copia vieja de su base no puede rehabilitarla; emparejada
-// de nuevo con su base al día, envía lo pendiente.
+// de nuevo con su base al día, envía lo pendiente → (solo con RESTORE=1)
+// restaurada sobre su carpeta una copia vieja de su base, con la credencial
+// vigente, el sync la detecta y la caja deja de vender.
 //
 // Entrada por variables: CAJA_DIR, CAJA_SETUP (JSON de CajaSetup sin llave),
 // PAIRING_CODE, POS_BACKEND_URL, SALES, REVOKE. El código no se imprime.
 // Salida: una línea `RESULT {…}` con las comprobaciones.
-import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { app, safeStorage } from 'electron';
 import type { SyncStatus } from '@mt-pos/pos-sync';
@@ -223,6 +231,19 @@ function snapshotDatabase(to: string): void {
   }
 }
 
+/**
+ * Restaura sobre la carpeta de la caja una copia de su base (sin tocar la
+ * credencial): lo que haría un técnico con un respaldo. Solo con el sync
+ * detenido.
+ */
+function restoreDatabase(from: string): void {
+  for (const file of ['caja.db', 'caja.db-wal', 'caja.db-shm', 'caja.key']) {
+    rmSync(join(DIR, file), { force: true });
+    if (existsSync(join(from, file)))
+      copyFileSync(join(from, file), join(DIR, file));
+  }
+}
+
 async function run(): Promise<Check[]> {
   const checks: Check[] = [];
   const begun = Date.now();
@@ -303,7 +324,9 @@ async function run(): Promise<Check[]> {
   await sync.stop();
   // Copia de la base recién enrolada, antes de vender: luego quedará vieja.
   const staleDir = join(DIR, 'copia-vieja');
-  if (env['REVOKE'] === '1') snapshotDatabase(staleDir);
+  if (env['REVOKE'] === '1' || env['RESTORE'] === '1') {
+    snapshotDatabase(staleDir);
+  }
   const firstPrice = await localPrice(setup);
   add(
     'Recibió el catálogo del servidor',
@@ -454,6 +477,34 @@ async function run(): Promise<Check[]> {
       repaired.ok
         ? `pendientes ${status.pending}, problema ${status.problem}`
         : repaired.failure,
+    );
+  }
+
+  // 9. Restaurar una copia vieja sobre la caja, que conserva su credencial:
+  //    no se empareja de nuevo, así que lo detecta el sync. La caja deja de
+  //    vender (repetiría consecutivos DIAN) y lo avisa.
+  if (env['RESTORE'] === '1') {
+    restoreDatabase(staleDir);
+    status = await restartUntil(start, (s) => s.problem === 'stale-local-data');
+    add(
+      'Base restaurada con la credencial vigente: el sync la detecta («stale-local-data»)',
+      status.problem === 'stale-local-data' && status.paired,
+      `problema ${status.problem}, emparejada ${status.paired}`,
+    );
+    const restoredSale = await sell(setup, 1);
+    add(
+      'Base restaurada: no vende',
+      restoredSale !== null && restoredSale.includes('copia vieja'),
+      restoredSale ?? 'vendió',
+    );
+    // La marca sobrevive a un reinicio.
+    sync = await start();
+    status = await sync.service.status();
+    await sync.stop();
+    add(
+      'La marca de base vieja sobrevive al reinicio',
+      status.problem === 'stale-local-data',
+      `problema ${status.problem}`,
     );
   }
   return checks;

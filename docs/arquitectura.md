@@ -363,6 +363,7 @@ El backend en ejecución usa `ControlPlaneTenantResolver` con el tenant del JWT 
      - El sync sigue enviando: lo vendido después de restaurar son ventas reales y cobradas. El servidor manda los `local_seq` repetidos a revisión (`SyncConflict`, `LOCAL_SEQ_REUSED`).
      - Salida: soporte enrola la caja como terminal nueva, con base nueva y su propio rango. Antes de borrar la base marcada, su outbox debe quedar vacío (las ventas hechas tras restaurar llegan al servidor y lo repetido queda en `SyncConflict` para revisión).
      - Si falla el cálculo de `lastReceivedSeq`, el servidor responde `null` y la caja no marca nada: el lote ya aplicado no se tumba.
+     - El máximo se consulta en cada sync de cada caja: `ProcessedEvent` lo resuelve con su único `(terminalId, localSeq)` y `SyncConflict` con el índice `SyncConflict_terminalId_localSeq_idx` (migración `20261214210000_sync_conflict_terminal_index`).
      - Un evento que declara otra terminal que el lote (`TERMINAL_MISMATCH`) nunca deja un `ProcessedEvent` a nombre de esa terminal, aunque falle guardar el conflicto: contaría como su progreso y bloquearía su venta.
      - Límite: solo se detecta con red. Lo vendido sin red antes de detectarlo ya salió con números repetidos.
      - Orden de despliegue: el backend antes que las cajas. Una caja nueva pide `lastReceivedSeq`, y un backend anterior rechazaría la consulta.

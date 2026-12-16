@@ -404,6 +404,14 @@ describe('SyncRunner', () => {
       ok: false,
       failure: 'INVALID_CODE',
     });
+    const stale = setup(
+      { PairDevice: () => gqlError('LOCAL_DATA_STALE') },
+      null,
+    );
+    await expect(stale.runner.pair('K7QM-3XPD')).resolves.toEqual({
+      ok: false,
+      failure: 'STALE_LOCAL_DATA',
+    });
     const offline = setup(
       { PairDevice: () => new TypeError('fetch failed') },
       null,

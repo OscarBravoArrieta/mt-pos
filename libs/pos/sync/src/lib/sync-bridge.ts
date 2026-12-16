@@ -56,6 +56,12 @@ export type PairingFailure =
   | 'INVALID_FORMAT'
   /** Vencido, usado, de otra terminal o mal escrito. */
   | 'INVALID_CODE'
+  /**
+   * La base local va atrás de lo que el servidor ya recibió de esta terminal
+   * (copia vieja, disco clonado): no puede volver como esa terminal. Soporte
+   * la enrola como terminal nueva.
+   */
+  | 'STALE_LOCAL_DATA'
   | 'OFFLINE'
   | 'SERVER'
   /** La caja no puede emparejarse ahora (sin base local o sin servidor). */

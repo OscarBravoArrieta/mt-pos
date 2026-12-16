@@ -85,6 +85,12 @@ export interface DeviceRevocation {
  */
 export type RevocationResult = 'REVOKED' | 'ALREADY_REVOKED';
 
+/** Código sin usar ni vencer: para qué tenant y terminal fue emitido. */
+export interface PendingPairingCode {
+  readonly tenantId: string;
+  readonly terminalId: string;
+}
+
 export abstract class DeviceRegistry {
   /** Por id (UUID) o por slug. */
   abstract findTenant(idOrSlug: string): Promise<TenantRecord | null>;
@@ -98,6 +104,11 @@ export abstract class DeviceRegistry {
   ): Promise<string | null>;
   abstract findDevice(deviceId: string): Promise<DeviceRecord | null>;
   abstract createPairingCode(code: NewPairingCode): Promise<void>;
+  /** Lee un código sin gastarlo; `null` si no existe, venció o ya se usó. */
+  abstract findPairingCode(
+    codeHash: string,
+    now: Date,
+  ): Promise<PendingPairingCode | null>;
   /** Canjea el código y registra el dispositivo, todo o nada. */
   abstract redeemPairingCode(
     redemption: PairingRedemption,
@@ -184,6 +195,16 @@ export class PrismaDeviceRegistry extends DeviceRegistry {
 
   async createPairingCode(code: NewPairingCode): Promise<void> {
     await this.controlPlane.devicePairingCode.create({ data: code });
+  }
+
+  findPairingCode(
+    codeHash: string,
+    now: Date,
+  ): Promise<PendingPairingCode | null> {
+    return this.controlPlane.devicePairingCode.findFirst({
+      where: { codeHash, usedAt: null, expiresAt: { gt: now } },
+      select: { tenantId: true, terminalId: true },
+    });
   }
 
   async redeemPairingCode(r: PairingRedemption): Promise<RedemptionResult> {

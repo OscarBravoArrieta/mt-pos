@@ -36,6 +36,7 @@ import {
   isUuid,
   type RevocationResult,
 } from './device-registry';
+import type { TerminalProgress } from './terminal-progress';
 import {
   type DeviceTokenClaims,
   type AccessTokenSigner,
@@ -259,6 +260,7 @@ export class DeviceAuthService {
   constructor(
     private readonly registry: DeviceRegistry,
     private readonly signer: AccessTokenSigner,
+    private readonly progress: TerminalProgress,
     private readonly clock: () => Date = () => new Date(),
   ) {}
 
@@ -273,15 +275,18 @@ export class DeviceAuthService {
         'Plataforma desconocida',
       );
     }
+    const now = this.clock();
+    const codeHash = hashSecret(code);
+    await this.assertLocalDataCurrent(request, codeHash, now);
     const deviceSecret = generateDeviceSecret();
     const result = await this.registry.redeemPairingCode({
-      codeHash: hashSecret(code),
+      codeHash,
       credentialHash: hashSecret(deviceSecret),
       platform: request.platform,
       appVersion: appVersion(request.appVersion),
       // GraphQL entrega `null` si la caja no lo mandó.
       expectedTerminalId: request.terminalId ?? undefined,
-      now: this.clock(),
+      now,
     });
     if (result.outcome !== 'PAIRED') {
       throw new DeviceAuthError(
@@ -294,6 +299,50 @@ export class DeviceAuthService {
       tenantId: result.tenantId,
       deviceSecret,
     };
+  }
+
+  /**
+   * Una caja que vuelve con su base (`terminalId`) no puede ir atrás de lo
+   * que el servidor ya recibió de esa terminal: sería una copia vieja o un
+   * disco clonado, y reusaría `local_seq` y consecutivos DIAN ya gastados
+   * (regla 6). Se rechaza sin gastar el código; esa caja se enrola como
+   * terminal nueva.
+   *
+   * Comparar `local_seq` basta: cada venta toma su consecutivo y escribe su
+   * evento en la misma transacción (regla 4). No detecta lo que la caja
+   * original nunca envió, ni un cliente modificado que declare otro número:
+   * protege contra errores de operación.
+   *
+   * Sin `lastLocalSeq` (caja de una versión anterior) no se verifica (regla
+   * 12); el resolver lo deja en el log.
+   */
+  private async assertLocalDataCurrent(
+    request: DevicePairingRequest,
+    codeHash: string,
+    now: Date,
+  ): Promise<void> {
+    const terminalId = request.terminalId ?? undefined;
+    const lastLocalSeq = request.lastLocalSeq ?? undefined;
+    if (terminalId === undefined || lastLocalSeq === undefined) return;
+    if (!Number.isSafeInteger(lastLocalSeq) || lastLocalSeq < 0) {
+      throw new DeviceAuthError(
+        'PAIRING_CODE_INVALID',
+        'lastLocalSeq mal formado',
+      );
+    }
+    const pending = await this.registry.findPairingCode(codeHash, now);
+    // Código inválido o de otra terminal: lo resuelve el canje.
+    if (!pending || pending.terminalId !== terminalId) return;
+    const confirmed = await this.progress.lastConfirmedSeq(
+      pending.tenantId,
+      terminalId,
+    );
+    if (confirmed !== null && BigInt(lastLocalSeq) < confirmed) {
+      throw new DeviceAuthError(
+        'LOCAL_DATA_STALE',
+        `Base local desactualizada (${terminalId}): local_seq ${lastLocalSeq}, el servidor ya recibió ${confirmed}`,
+      );
+    }
   }
 
   async issueToken(request: DeviceTokenRequest): Promise<DeviceTokenResponse> {

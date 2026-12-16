@@ -20,6 +20,7 @@ import {
   type TenantRecord,
 } from './device-registry';
 import { hashSecret } from './device-secrets';
+import { TerminalProgress } from './terminal-progress';
 import { AccessTokenSigner } from '../access-token';
 
 const TENANT = '0193a5c2-7b1e-7c3a-9d2f-4e5a6b7c8d9e';
@@ -69,6 +70,12 @@ class InMemoryRegistry extends DeviceRegistry {
   }
   async createPairingCode(code: NewPairingCode) {
     this.codes.push({ ...code, usedAt: null });
+  }
+  async findPairingCode(codeHash: string, now: Date) {
+    const c = this.codes.find(
+      (x) => x.codeHash === codeHash && !x.usedAt && x.expiresAt > now,
+    );
+    return c ? { tenantId: c.tenantId, terminalId: c.terminalId } : null;
   }
   async redeemPairingCode(r: PairingRedemption): Promise<RedemptionResult> {
     const code = this.codes.find(
@@ -126,6 +133,14 @@ class InMemoryRegistry extends DeviceRegistry {
   }
 }
 
+/** Mayor localSeq que el servidor recibió por terminal (ProcessedEvent). */
+class InMemoryProgress extends TerminalProgress {
+  confirmed = new Map<string, bigint>();
+  async lastConfirmedSeq(_tenantId: string, terminalId: string) {
+    return this.confirmed.get(terminalId) ?? null;
+  }
+}
+
 function setup() {
   let now = new Date('2026-12-09T15:00:00Z');
   const clock = () => now;
@@ -134,7 +149,8 @@ function setup() {
     new Map([['k1', generateKeyPairSync('ed25519').privateKey]]),
     'k1',
   );
-  const service = new DeviceAuthService(registry, signer, clock);
+  const progress = new InMemoryProgress();
+  const service = new DeviceAuthService(registry, signer, progress, clock);
   const input = (
     overrides: Partial<IssuePairingCodeInput> = {},
   ): IssuePairingCodeInput => ({
@@ -148,6 +164,7 @@ function setup() {
   });
   return {
     registry,
+    progress,
     service,
     issue: (overrides?: Partial<IssuePairingCodeInput>) =>
       issuePairingCode(registry, input(overrides), clock),
@@ -494,5 +511,107 @@ describe('revokeDevice', () => {
     await expect(
       service.issueToken({ ...again, appVersion: '0.1.0' }),
     ).resolves.toBeDefined();
+  });
+});
+
+describe('DeviceAuthService.pair con una base local desactualizada', () => {
+  async function revokedWithHistory(confirmed: bigint) {
+    const ctx = setup();
+    await ctx.service.pair(pairing((await ctx.issue()).code));
+    await ctx.revoke();
+    ctx.progress.confirmed.set(TERMINAL, confirmed);
+    const { code } = await ctx.issue();
+    return { ...ctx, code };
+  }
+
+  it('rechaza una base que va atrás de lo recibido, sin gastar el código', async () => {
+    const { service, code, registry } = await revokedWithHistory(40n);
+    const promise = service.pair({
+      ...pairing(code),
+      terminalId: TERMINAL,
+      lastLocalSeq: 39,
+    });
+    await expectAuthError(promise, 'LOCAL_DATA_STALE');
+    await promise.catch((error: DeviceAuthError) =>
+      expect(error.reason).toContain('local_seq 39, el servidor ya recibió 40'),
+    );
+    expect(registry.codes.at(-1)?.usedAt).toBeNull();
+    // Con la base al día, el mismo código sirve.
+    await expect(
+      service.pair({
+        ...pairing(code),
+        terminalId: TERMINAL,
+        lastLocalSeq: 40,
+      }),
+    ).resolves.toMatchObject({ deviceId: TERMINAL });
+  });
+
+  it('acepta una base adelante de lo recibido (vendió sin red después)', async () => {
+    const { service, code } = await revokedWithHistory(40n);
+    await expect(
+      service.pair({
+        ...pairing(code),
+        terminalId: TERMINAL,
+        lastLocalSeq: 55,
+      }),
+    ).resolves.toMatchObject({ deviceId: TERMINAL });
+  });
+
+  it('aplica igual a un código de --replace', async () => {
+    const ctx = setup();
+    await ctx.service.pair(pairing((await ctx.issue()).code));
+    ctx.progress.confirmed.set(TERMINAL, 10n);
+    const { code } = await ctx.issue({ replace: true });
+    await expectAuthError(
+      ctx.service.pair({
+        ...pairing(code),
+        terminalId: TERMINAL,
+        lastLocalSeq: 3,
+      }),
+      'LOCAL_DATA_STALE',
+    );
+  });
+
+  it('sin historial en el servidor no hay con qué comparar', async () => {
+    const { service, code, progress } = await revokedWithHistory(0n);
+    progress.confirmed.clear();
+    await expect(
+      service.pair({ ...pairing(code), terminalId: TERMINAL, lastLocalSeq: 0 }),
+    ).resolves.toMatchObject({ deviceId: TERMINAL });
+  });
+
+  it('una caja de una versión anterior (sin lastLocalSeq) pasa sin verificar', async () => {
+    const { service, code } = await revokedWithHistory(40n);
+    await expect(
+      service.pair({ ...pairing(code), terminalId: TERMINAL }),
+    ).resolves.toMatchObject({ deviceId: TERMINAL });
+  });
+
+  it('rechaza un lastLocalSeq mal formado', async () => {
+    const { service, code } = await revokedWithHistory(40n);
+    for (const lastLocalSeq of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      await expectAuthError(
+        service.pair({ ...pairing(code), terminalId: TERMINAL, lastLocalSeq }),
+        'PAIRING_CODE_INVALID',
+      );
+    }
+  });
+
+  it('un código de otra terminal sigue siendo TERMINAL_MISMATCH, no se consulta el avance', async () => {
+    const { service, code, progress } = await revokedWithHistory(40n);
+    let consulted = false;
+    progress.lastConfirmedSeq = async () => {
+      consulted = true;
+      return 40n;
+    };
+    await expectAuthError(
+      service.pair({
+        ...pairing(code),
+        terminalId: '0193a5c2-0000-7000-8000-000000000000',
+        lastLocalSeq: 1,
+      }),
+      'PAIRING_CODE_INVALID',
+    );
+    expect(consulted).toBe(false);
   });
 });

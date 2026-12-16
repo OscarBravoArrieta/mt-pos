@@ -215,10 +215,23 @@ async function run(): Promise<Check[]> {
       .toString('latin1')
       .includes(credential.deviceSecret),
   );
-  await credentials.clear();
+  await credentials.reject(credential.deviceSecret);
   add(
-    'Al olvidarla, la caja queda sin emparejar',
-    (await credentials.load()) === null && !existsSync(credentialFile),
+    'Al rechazarla, la caja queda sin emparejar y la credencial queda aparte como respaldo, cifrada',
+    (await credentials.load()) === null &&
+      !existsSync(credentialFile) &&
+      JSON.stringify(await credentials.loadRejected()) ===
+        JSON.stringify(credential) &&
+      !readFileSync(`${credentialFile}.rejected`)
+        .toString('latin1')
+        .includes(credential.deviceSecret),
+  );
+  const restored = await credentials.restoreRejected(credential.deviceSecret);
+  add(
+    'Al restaurar el respaldo vuelve a ser la credencial activa',
+    restored &&
+      JSON.stringify(await credentials.load()) === JSON.stringify(credential) &&
+      (await credentials.loadRejected()) === null,
   );
 
   add('Base de prueba en disco', existsSync(dbPath), dbPath);

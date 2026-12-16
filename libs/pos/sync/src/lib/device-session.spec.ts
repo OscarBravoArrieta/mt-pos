@@ -1,12 +1,12 @@
 import type { SyncPushRequest } from '@mt-pos/shared-contracts';
 import {
   type DeviceCredential,
-  type DeviceCredentialStore,
   DeviceSession,
   pairDevice,
 } from './device-session';
 import { type FetchLike, SyncTransportError } from './graphql-client';
 import { createGraphqlSyncTransport } from './sync-transport';
+import { MemoryCredentialStore as MemoryStore } from '../testing/memory-credential-store';
 import { openTestDatabase } from '../testing/test-database';
 
 const DEVICE = '0193a5c2-8c2f-7d4b-8e3a-5f6b7c8d9e0f';
@@ -16,19 +16,6 @@ const CREDENTIAL: DeviceCredential = {
   tenantId: TENANT,
   deviceSecret: 'secreto',
 };
-
-class MemoryStore implements DeviceCredentialStore {
-  constructor(public value: DeviceCredential | null = null) {}
-  async load() {
-    return this.value;
-  }
-  async save(credential: DeviceCredential) {
-    this.value = credential;
-  }
-  async clear() {
-    this.value = null;
-  }
-}
 
 interface Call {
   readonly operation: string;
@@ -369,7 +356,7 @@ describe('DeviceSession', () => {
     expect(server.calls).toHaveLength(0);
   });
 
-  it('secreto rechazado: borra la credencial (hay que emparejar de nuevo)', async () => {
+  it('secreto rechazado: aparta la credencial como rechazada (hay que emparejar de nuevo)', async () => {
     const server = fakeServer({
       DeviceToken: () => gqlError('DEVICE_AUTH_FAILED'),
     });
@@ -379,6 +366,7 @@ describe('DeviceSession', () => {
       code: 'DEVICE_AUTH_FAILED',
     });
     expect(store.value).toBeNull();
+    expect(store.rejectedValue).toEqual(CREDENTIAL);
   });
 
   it('si la caja se emparejó de nuevo mientras se rechazaba el secreto viejo, conserva la nueva', async () => {
@@ -396,6 +384,7 @@ describe('DeviceSession', () => {
       code: 'DEVICE_AUTH_FAILED',
     });
     expect(store.value).toEqual(fresh);
+    expect(store.rejectedValue).toBeNull();
   });
 
   it('sin red: falla de red y la credencial se conserva', async () => {
@@ -403,6 +392,109 @@ describe('DeviceSession', () => {
     const { session: s, store } = session(server);
     await expect(s.accessToken()).rejects.toMatchObject({ kind: 'network' });
     expect(store.value).toEqual(CREDENTIAL);
+  });
+
+  describe('recoverRejected', () => {
+    it('si el servidor acepta de nuevo la rechazada, la activa y deja su token listo', async () => {
+      const server = fakeServer({
+        DeviceToken: () => tokenReply('t1', '2026-12-09T15:15:00Z'),
+      });
+      const store = new MemoryStore(null, CREDENTIAL);
+      const { session: s } = session(server, store);
+      await expect(s.recoverRejected(DEVICE)).resolves.toBe(true);
+      expect(store.value).toEqual(CREDENTIAL);
+      expect(store.rejectedValue).toBeNull();
+      expect(server.calls[0].variables).toEqual({
+        input: {
+          deviceId: DEVICE,
+          deviceSecret: 'secreto',
+          appVersion: '0.1.0',
+        },
+      });
+      // El token de la recuperación sirve: no pide otro.
+      await expect(s.accessToken()).resolves.toBe('t1');
+      expect(server.count('DeviceToken')).toBe(1);
+    });
+
+    it('si el servidor la sigue negando, la conserva para otro intento', async () => {
+      const server = fakeServer({
+        DeviceToken: () => gqlError('DEVICE_AUTH_FAILED'),
+      });
+      const store = new MemoryStore(null, CREDENTIAL);
+      const { session: s } = session(server, store);
+      await expect(s.recoverRejected(DEVICE)).resolves.toBe(false);
+      expect(store.value).toBeNull();
+      expect(store.rejectedValue).toEqual(CREDENTIAL);
+    });
+
+    it('sin rechazada, o de otra terminal que la base local, no va a la red', async () => {
+      const server = fakeServer({});
+      const { session: none } = session(server, new MemoryStore(null));
+      await expect(none.recoverRejected(DEVICE)).resolves.toBe(false);
+      const other = new MemoryStore(null, CREDENTIAL);
+      const { session: s } = session(server, other);
+      await expect(
+        s.recoverRejected('0193a5c2-0000-7000-8000-000000000099'),
+      ).resolves.toBe(false);
+      expect(server.calls).toHaveLength(0);
+      expect(other.rejectedValue).toEqual(CREDENTIAL);
+    });
+
+    it('sin base enrolada no la prueba: una caja sin su base se enrola como terminal nueva', async () => {
+      const server = fakeServer({});
+      const store = new MemoryStore(null, CREDENTIAL);
+      const { session: s } = session(server, store);
+      await expect(s.recoverRejected(null)).resolves.toBe(false);
+      expect(server.calls).toHaveLength(0);
+      expect(store.value).toBeNull();
+    });
+
+    it('si la caja se empareja mientras se pide el token de la rechazada, ese token no queda en caché', async () => {
+      let n = 0;
+      const store = new MemoryStore(null, CREDENTIAL);
+      const server = fakeServer({
+        DeviceToken: () => tokenReply(`t${++n}`, '2026-12-09T15:15:00Z'),
+      });
+      const { session: s } = session(server, store);
+      const recovering = s.recoverRejected(DEVICE);
+      // pair(): guarda la nueva e invalida el token mientras tanto.
+      await store.save({ ...CREDENTIAL, deviceSecret: 'nuevo' });
+      s.invalidate();
+      await expect(recovering).resolves.toBe(false);
+      await expect(s.accessToken()).resolves.toBe('t2');
+      expect(server.calls[1].variables).toMatchObject({
+        input: { deviceSecret: 'nuevo' },
+      });
+    });
+
+    it('si la caja se emparejó de nuevo mientras tanto, gana la credencial nueva', async () => {
+      const store = new MemoryStore(null, CREDENTIAL);
+      const fresh = { ...CREDENTIAL, deviceSecret: 'nuevo' };
+      const server = fakeServer({
+        DeviceToken: () => {
+          // pairDevice guarda la nueva (y descarta la rechazada) en medio.
+          void store.save(fresh);
+          return tokenReply('t1', '2026-12-09T15:15:00Z');
+        },
+      });
+      const { session: s } = session(server, store);
+      await expect(s.recoverRejected(DEVICE)).resolves.toBe(false);
+      expect(store.value).toEqual(fresh);
+      expect(store.rejectedValue).toBeNull();
+    });
+
+    it('sin red: lanza error de red y conserva la rechazada', async () => {
+      const server = fakeServer({
+        DeviceToken: () => new Error('ECONNREFUSED'),
+      });
+      const store = new MemoryStore(null, CREDENTIAL);
+      const { session: s } = session(server, store);
+      await expect(s.recoverRejected(DEVICE)).rejects.toMatchObject({
+        kind: 'network',
+      });
+      expect(store.rejectedValue).toEqual(CREDENTIAL);
+      expect(store.value).toBeNull();
+    });
   });
 });
 

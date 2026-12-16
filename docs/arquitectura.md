@@ -406,7 +406,13 @@ El backend en ejecución usa `ControlPlaneTenantResolver` con el tenant del JWT 
    - `syncPush` rechaza con `FORBIDDEN` un lote cuyo `terminalId` no sea el `deviceId` del token.
 5. **Venta.** La venta nunca pide token ni red (regla 1). El cajero entra con su PIN local (`User.pinHash`; ver «Usuarios con PIN en la caja»).
    - Si el token falta o el servidor lo rechaza, los eventos quedan en el outbox y se reenvían. Es un error de tipo `auth`: no marca la caja offline.
-   - Si el servidor rechaza el secreto (`DEVICE_AUTH_FAILED`), la caja borra la credencial y hay que emparejarla de nuevo, sin perder nada del outbox.
+   - Si el servidor rechaza el secreto (`DEVICE_AUTH_FAILED`), hay que emparejar la caja de nuevo, sin perder nada del outbox. La credencial no se borra: queda como respaldo (decidido el 16 dic 2026).
+     - **Por qué.** Un backend mal configurado (otro plano de control, una copia vieja de `DeviceRegistration`, un `revokedAt` puesto por error) rechazaría a todas las cajas a la vez. Si cada una borrara su secreto, al corregir el servidor habría que emparejar a mano cientos de cajas.
+     - `DeviceCredentialStore` tiene dos espacios: la activa y la rechazada. `reject()` aparta la activa; `save()` (emparejar de nuevo) guarda la nueva y luego descarta la rechazada. Cada almacén corre sus operaciones de a una, y apartar y restaurar solo actúan si el secreto sigue siendo el esperado: un emparejamiento simultáneo nunca pierde su credencial ni queda pisado por la vieja. Las dos van con el mismo cifrado (regla 13): en escritorio, `device.cred` y `device.cred.rejected` con `safeStorage`; en Android, dos claves del Keystore.
+     - Sin credencial activa, `SyncRunner` prueba `deviceToken` con la rechazada cada 5 minutos durante la primera hora y luego cada 30 minutos, sin límite; al arrancar, enseguida. Solo si hay red y si es de la terminal de la base local (`terminal_config`). Sin base enrolada no se prueba: una caja que perdió su base se enrola como terminal nueva (§2). Si el servidor la acepta, vuelve a ser la activa y el outbox sale solo.
+     - El servidor no cambia: sigue respondiendo un solo `DEVICE_AUTH_FAILED`. Distinguir revocada de desconocida revelaría si el dispositivo existe, y un backend mal configurado tampoco sabría cuál dar.
+     - Una caja revocada de verdad sigue preguntando cada 30 minutos y siempre recibe un no. Rehabilitarla o un `--replace` cambian el hash en el servidor, así que el secreto viejo ya no vuelve a servir.
+     - Límite: si el servidor se corrige con el estado de la caja aún en el caché del sync (30 s, punto 7), el primer envío recibe `UNAUTHENTICATED` y la caja espera 5 minutos antes de reintentar.
    - **Ventas idempotentes (decidido el 16 dic 2026).** Si la pantalla pierde la respuesta después del COMMIT (WebView recargado, ventana reiniciada, app cerrada por Android), un reintento no puede crear otra venta con otro consecutivo DIAN: las ventas no se borran (regla 2).
      - Quien cobra genera el `saleId` (UUIDv7, regla 3) **antes** de cobrar y lo pasa a `completeSale` (`libs/pos/feature-sale`). Un id que no sea UUIDv7 se rechaza con `INVALID_INPUT`.
      - `completeSale` busca primero ese `saleId`, antes de los chequeos de reloj, base vieja y permisos: una venta que ya existe es un hecho.
@@ -427,7 +433,7 @@ El backend en ejecución usa `ControlPlaneTenantResolver` con el tenant del JWT 
    - La dirección del servidor sale de `POS_BACKEND_URL` en desarrollo. La caja instalada solo lee `backend.json` (`{ "graphqlUrl": "…" }`) en su carpeta de datos, así que una variable de entorno no puede redirigirla. Solo HTTPS, salvo `localhost`.
    - Sin emparejar, la caja igual mide el reloj, porque la venta lo exige. Si está enrolada, puede vender, y sus eventos esperan en el outbox.
    - La interfaz ve el estado por el puente IPC `mtPosSync`: `status()` y `pair(código)`, con el mismo control de remitente que el hardware. El estado trae emparejada o no, terminal, pendientes, última sync y un problema: `not-paired`, `pairing-required`, `auth`, `offline`, `server`, `not-configured` o `local-db`. No cruzan secretos, tokens ni la dirección del servidor.
-   - Un rechazo de identidad espera 5 minutos antes de reintentar. Con `DEVICE_AUTH_FAILED` el estado pide emparejar de nuevo, y la caja sigue vendiendo.
+   - Un rechazo de identidad espera 5 minutos antes de reintentar. Con `DEVICE_AUTH_FAILED` el estado pide emparejar de nuevo, la caja sigue vendiendo y el ciclo sigue al ritmo normal: sin credencial solo mide el reloj y prueba la rechazada con su propio calendario (punto 5).
    - app-pos muestra un aviso con el problema, o «descargando sus datos» mientras la caja emparejada aún no está enrolada. Una caja que nunca se emparejó abre la pantalla `/emparejar`, que pide el código `XXXX-XXXX`.
    - Al cerrar la app se espera el ciclo en curso antes de cerrar la base local.
    - **Caja Android (decidido el 15 dic 2026).** Mismo `SyncRunner` y mismo puente `mtPosSync`. En Android no hay proceso principal: `libs/pos/mobile-runtime` arranca en el WebView antes de Angular, abre la base y deja el puente en `window`. Angular sigue viendo solo el puente.
@@ -453,7 +459,7 @@ El backend en ejecución usa `ControlPlaneTenantResolver` con el tenant del JWT 
      - Solo pasa entre `ACTIVE` y `SUSPENDED`; si ya está en ese estado, no hace nada.
      - Cada cambio queda en `TenantStatusChange` con su motivo y quién lo hizo. El cambio no pisa otro hecho al mismo tiempo.
    - `syncPush` y `syncPull` consultan `DeviceAccessGate` (`libs/backend/tenancy`). Guarda el estado de la caja y de su tenant 30 s por caja, para no ir al plano de control en cada ciclo.
-     - **Caja revocada**, sin registro, de otro tenant o de un tenant sin acceso: responde `UNAUTHENTICATED`, como a un token vencido. La caja pide otro, el servidor le niega el secreto (`DEVICE_AUTH_FAILED`) y la caja pide emparejarse de nuevo. Conserva el outbox. Si se reinicia antes de emparejarla, sigue pidiendo «emparejar de nuevo» y no «emparejar»: una caja enrolada sin credencial la perdió, y debe volver con su base, no como terminal nueva.
+     - **Caja revocada**, sin registro, de otro tenant o de un tenant sin acceso: responde `UNAUTHENTICATED`, como a un token vencido. La caja pide otro, el servidor le niega el secreto (`DEVICE_AUTH_FAILED`) y la caja pide emparejarse de nuevo. Conserva el outbox y aparta la credencial como respaldo (punto 5). Si se reinicia antes de emparejarla, sigue pidiendo «emparejar de nuevo» y no «emparejar»: una caja enrolada sin credencial la perdió, y debe volver con su base, no como terminal nueva.
      - **Comercio suspendido:** responde `TENANT_SUSPENDED`. La caja conserva su credencial y su token, sigue vendiendo y muestra el aviso «El comercio está suspendido. La caja sigue vendiendo…» (problema `suspended`). Reintenta cada 5 minutos: al reactivarlo, vacía el outbox sola.
      - En ambos casos el servidor no recibe ni entrega nada.
    - **Riesgo anotado (pendiente con el asesor tributario):** con el comercio suspendido, el push se bloquea completo. Cuando exista el módulo fiscal, los documentos electrónicos de un comercio suspendido no llegarían a la DIAN dentro del plazo, y la sanción sería del comercio. Hay que decidir si los documentos fiscales pasan aunque el comercio esté suspendido.
@@ -465,7 +471,6 @@ Pendientes de esta entrega:
 - Un token emitido a una caja antes de reemplazarla con `--replace` sigue sirviendo hasta que vence (15 min). En la práctica no pasa: esa caja perdió su credencial.
 - Ya llega por `syncPull` lo que hacía falta para vender de verdad: impuestos (12 dic 2026, salvo los saludables), códigos de barras, y usuarios con PIN y roles (14 dic 2026).
 - Podar la bitácora y la recarga completa cuando la caja quedó por debajo de lo podado.
-- Guardar la credencial rechazada como respaldo en vez de borrarla, para el caso de un backend mal configurado.
 
 **Login de app-admin (decidido el 11 dic 2026).** Segunda entrega del paso 1: las personas entran a app-admin con correo y contraseña. Los permisos por rol son la tercera (abajo).
 

@@ -34,6 +34,7 @@ export {
   type DeviceCredentialStore,
   type DeviceSessionOptions,
 } from './lib/device-session';
+export { createSerialQueue, type SerialQueue } from './lib/serial-queue';
 export {
   SyncWorker,
   type PushRoundResult,

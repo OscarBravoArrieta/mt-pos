@@ -29,6 +29,11 @@ export interface DesktopSyncOptions {
   readonly isPackaged: boolean;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly appVersion: string;
+  /**
+   * Entre intentos con la credencial rechazada (5 min por defecto). Solo las
+   * pruebas lo acortan.
+   */
+  readonly rejectedRetryMs?: number;
 }
 
 export interface DesktopSync {
@@ -93,6 +98,7 @@ export async function startDesktopSync(
     },
     platform: 'windows',
     appVersion: options.appVersion,
+    rejectedRetryMs: options.rejectedRetryMs,
     schedule: (run, ms) => {
       const handle = setTimeout(run, ms);
       // El ciclo de sync no mantiene viva la app al cerrarse.

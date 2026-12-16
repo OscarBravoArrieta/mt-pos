@@ -63,14 +63,29 @@ export interface CajaSetup {
  */
 class MemoryCredentialStore implements DeviceCredentialStore {
   private value: DeviceCredential | null = null;
+  private rejected: DeviceCredential | null = null;
   async load() {
     return this.value;
   }
   async save(credential: DeviceCredential) {
     this.value = credential;
+    this.rejected = null;
   }
-  async clear() {
+  async reject(expectedSecret: string) {
+    if (this.value?.deviceSecret !== expectedSecret) return;
+    this.rejected = this.value;
     this.value = null;
+  }
+  async loadRejected() {
+    return this.rejected;
+  }
+  async restoreRejected(expectedSecret: string) {
+    if (this.value || this.rejected?.deviceSecret !== expectedSecret) {
+      return false;
+    }
+    this.value = this.rejected;
+    this.rejected = null;
+    return true;
   }
 }
 

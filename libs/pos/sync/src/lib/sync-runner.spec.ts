@@ -1,27 +1,23 @@
 import { newId } from '@mt-pos/shared-domain';
-import type { DeviceCredential, DeviceCredentialStore } from './device-session';
+import type { DeviceCredential } from './device-session';
 import type { FetchLike } from './graphql-client';
 import { appendToOutbox } from './outbox';
 import { normalizePairingInput } from './sync-bridge';
 import { SyncRunner } from './sync-runner';
+import { MemoryCredentialStore as MemoryStore } from '../testing/memory-credential-store';
 import { openTestDatabase } from '../testing/test-database';
 
 const DEVICE = '0193a5c2-8c2f-7d4b-8e3a-5f6b7c8d9e0f';
 const TENANT = '0193a5c2-7b1e-7c3a-9d2f-4e5a6b7c8d9e';
 const NOW = new Date('2026-12-11T15:00:00Z');
-
-class MemoryStore implements DeviceCredentialStore {
-  constructor(public value: DeviceCredential | null = null) {}
-  async load() {
-    return this.value;
-  }
-  async save(credential: DeviceCredential) {
-    this.value = credential;
-  }
-  async clear() {
-    this.value = null;
-  }
-}
+/** Reloj de la caja y del servidor simulado; las pruebas pueden avanzarlo. */
+let clockNow = NOW;
+const advance = (ms: number) => {
+  clockNow = new Date(clockNow.getTime() + ms);
+};
+beforeEach(() => {
+  clockNow = NOW;
+});
 
 type Reply = { status?: number; body: unknown } | Error;
 
@@ -68,7 +64,7 @@ const ONLINE = {
     body: {
       data: {
         syncServerInfo: {
-          serverTime: NOW.toISOString(),
+          serverTime: clockNow.toISOString(),
           serverProtocolMin: 1,
           capabilities: ['lastReceivedSeq', 'pairingLastLocalSeq'],
         },
@@ -89,7 +85,7 @@ const ONLINE = {
     body: {
       data: {
         syncPull: {
-          serverTime: NOW.toISOString(),
+          serverTime: clockNow.toISOString(),
           toVersion: '1',
           hasMore: false,
           changes:
@@ -117,7 +113,7 @@ const ONLINE = {
     body: {
       data: {
         syncPush: {
-          serverTime: NOW.toISOString(),
+          serverTime: clockNow.toISOString(),
           serverProtocolMin: 1,
           results: variables.input.events.map((e) => ({
             eventId: e.eventId,
@@ -188,7 +184,7 @@ function setup(
     endpoint: { url: 'http://servidor/api/graphql', fetch: server.fetch },
     platform: 'windows',
     appVersion: '0.1.0',
-    now: () => NOW,
+    now: () => clockNow,
     schedule: timer.schedule,
   });
   return { db, store, server, timer, runner };
@@ -271,7 +267,7 @@ describe('SyncRunner', () => {
     });
   });
 
-  it('si el servidor rechaza el secreto, borra la credencial, pide emparejar de nuevo y espera 5 min', async () => {
+  it('si el servidor rechaza el secreto, aparta la credencial, pide emparejar de nuevo y sigue midiendo el reloj', async () => {
     const { db, runner, store, timer } = setup({
       ...ONLINE,
       DeviceToken: () => gqlError('DEVICE_AUTH_FAILED'),
@@ -280,13 +276,137 @@ describe('SyncRunner', () => {
     runner.start();
     await runner.runNow();
     expect(store.value).toBeNull();
+    expect(store.rejectedValue?.deviceSecret).toBe('secreto');
     expect(await runner.status()).toMatchObject({
       paired: false,
       pending: 2,
       problem: 'pairing-required',
     });
-    expect(timer.last().ms).toBe(5 * 60_000);
+    // Sin credencial el ciclo solo mide el reloj: va al ritmo normal.
+    expect(timer.last().ms).toBe(15_000);
     runner.stop();
+  });
+
+  /** Servidor que se puede «revocar» y «corregir»; la caja ya enrolada. */
+  async function enrolledThenRevoked() {
+    let revoked = false;
+    const ctx = setup({
+      ...ONLINE,
+      DeviceToken: () =>
+        revoked ? gqlError('DEVICE_AUTH_FAILED') : ONLINE.DeviceToken(),
+      SyncPush: (variables: never) =>
+        revoked ? gqlError('UNAUTHENTICATED') : ONLINE.SyncPush(variables),
+    });
+    await ctx.runner.runNow();
+    expect((await ctx.runner.status()).enrolled).toBe(true);
+    revoked = true;
+    await sell(ctx.db, 2);
+    await ctx.runner.runNow();
+    expect(ctx.store.rejectedValue).not.toBeNull();
+    const tokenCalls = () =>
+      ctx.server.calls.filter((c) => c === 'DeviceToken').length;
+    return {
+      ...ctx,
+      tokenCalls,
+      fix: () => {
+        revoked = false;
+      },
+    };
+  }
+
+  it('prueba la credencial rechazada a los 5 min; si el servidor la acepta, vuelve sola y vacía el outbox', async () => {
+    const { runner, store, tokenCalls, fix } = await enrolledThenRevoked();
+    const afterReject = tokenCalls();
+
+    // El backend se corrige; antes de 5 min la caja no vuelve a probar.
+    fix();
+    advance(4 * 60_000);
+    await runner.runNow();
+    expect(tokenCalls()).toBe(afterReject);
+    expect((await runner.status()).problem).toBe('pairing-required');
+
+    advance(60_000);
+    await runner.runNow();
+    expect(tokenCalls()).toBe(afterReject + 1);
+    expect(store.value?.deviceSecret).toBe('secreto');
+    expect(store.rejectedValue).toBeNull();
+    expect(await runner.status()).toMatchObject({
+      paired: true,
+      pending: 0,
+      problem: null,
+    });
+  });
+
+  it('cada 5 min durante la primera hora y luego cada 30 min, sin límite', async () => {
+    const { runner, tokenCalls } = await enrolledThenRevoked();
+    const base = tokenCalls();
+    // Minutos 5, 10, …, 60: doce intentos.
+    for (let i = 0; i < 12; i++) {
+      advance(5 * 60_000);
+      await runner.runNow();
+    }
+    expect(tokenCalls()).toBe(base + 12);
+    // Desde la hora, cada 30 min: el siguiente al minuto 90.
+    advance(29 * 60_000);
+    await runner.runNow();
+    expect(tokenCalls()).toBe(base + 12);
+    advance(60_000);
+    await runner.runNow();
+    expect(tokenCalls()).toBe(base + 13);
+    advance(30 * 60_000);
+    await runner.runNow();
+    expect(tokenCalls()).toBe(base + 14);
+  });
+
+  it('sin red no prueba la rechazada; al volver la red (o al arrancar) la prueba enseguida', async () => {
+    let online = true;
+    const handlers = {
+      ...ONLINE,
+      SyncServerInfo: () =>
+        online ? ONLINE.SyncServerInfo() : new Error('ECONNREFUSED'),
+    };
+    const { runner, store, server } = setup(handlers);
+    await runner.runNow();
+    expect((await runner.status()).enrolled).toBe(true);
+    // Apartada en una ejecución anterior; esta arranca sin credencial activa.
+    await store.reject('secreto');
+    online = false;
+    const before = server.calls.length;
+    await runner.runNow();
+    expect(server.calls.slice(before)).toEqual(['SyncServerInfo']);
+    online = true;
+    await runner.runNow();
+    expect(store.value?.deviceSecret).toBe('secreto');
+    expect((await runner.status()).problem).toBeNull();
+  });
+
+  it('sin base enrolada no prueba la rechazada', async () => {
+    const { runner, store, server } = setup(ONLINE, null);
+    store.rejectedValue = {
+      deviceId: DEVICE,
+      tenantId: TENANT,
+      deviceSecret: 'v',
+    };
+    await runner.runNow();
+    expect(server.calls).toEqual(['SyncServerInfo']);
+    expect(store.value).toBeNull();
+  });
+
+  it('una rechazada de otra terminal que la base local no se prueba', async () => {
+    const { runner, store, server } = setup(ONLINE);
+    await runner.runNow();
+    expect((await runner.status()).enrolled).toBe(true);
+    await store.reject('secreto');
+    store.rejectedValue = {
+      deviceId: '0193a5c2-0000-7000-8000-000000000099',
+      tenantId: TENANT,
+      deviceSecret: 'otra',
+    };
+    const before = server.calls.length;
+    advance(5 * 60_000);
+    await runner.runNow();
+    expect(server.calls.slice(before)).toEqual(['SyncServerInfo']);
+    expect(store.value).toBeNull();
   });
 
   it('otro rechazo de identidad: reintenta en 5 min sin borrar la credencial', async () => {
@@ -320,6 +440,7 @@ describe('SyncRunner', () => {
       'DeviceToken',
     ]);
     expect(store.value).toBeNull();
+    expect(store.rejectedValue).not.toBeNull();
     // Las ventas no se pierden: esperan a que la emparejen de nuevo.
     expect(await runner.status()).toMatchObject({
       pending: 2,
@@ -331,8 +452,8 @@ describe('SyncRunner', () => {
     const { db, runner, store, timer } = setup(ONLINE);
     await runner.runNow();
     expect((await runner.status()).enrolled).toBe(true);
-    // Revocada: DeviceSession borró la credencial; luego la caja se reinicia.
-    await store.clear();
+    // Revocada: DeviceSession apartó la credencial; luego la caja se reinicia.
+    await store.reject('secreto');
     const restarted = new SyncRunner({
       db,
       store,
@@ -433,7 +554,7 @@ describe('SyncRunner', () => {
         body: {
           data: {
             syncServerInfo: {
-              serverTime: NOW.toISOString(),
+              serverTime: clockNow.toISOString(),
               serverProtocolMin: 1,
             },
           },
@@ -464,7 +585,7 @@ describe('SyncRunner', () => {
         body: {
           data: {
             syncPush: {
-              serverTime: NOW.toISOString(),
+              serverTime: clockNow.toISOString(),
               serverProtocolMin: 1,
               results: variables.input.events.map((e) => ({
                 eventId: e.eventId,
@@ -490,7 +611,7 @@ describe('SyncRunner', () => {
         body: {
           data: {
             syncPush: {
-              serverTime: NOW.toISOString(),
+              serverTime: clockNow.toISOString(),
               serverProtocolMin: 1,
               results: variables.input.events.map((e) => ({
                 eventId: e.eventId,
@@ -550,6 +671,12 @@ describe('SyncRunner', () => {
       },
       null,
     );
+    // Una rechazada anterior se descarta al emparejar de nuevo.
+    store.rejectedValue = {
+      deviceId: DEVICE,
+      tenantId: TENANT,
+      deviceSecret: 'v',
+    };
     runner.start();
     await expect(runner.pair('no')).resolves.toEqual({
       ok: false,
@@ -560,6 +687,7 @@ describe('SyncRunner', () => {
       terminalId: DEVICE,
     });
     expect(store.value?.deviceId).toBe(DEVICE);
+    expect(store.rejectedValue).toBeNull();
     expect(timer.last().ms).toBe(0);
     runner.stop();
   });

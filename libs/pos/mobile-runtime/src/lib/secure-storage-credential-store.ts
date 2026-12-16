@@ -10,8 +10,18 @@
  * Si se pierde la credencial y la base sigue intacta, la caja sigue vendiendo
  * offline; se emite otro código con `pair-device --replace` para la misma
  * terminal. Sin la base, se enrola como terminal nueva (docs/arquitectura.md §2).
+ *
+ * Una credencial que el servidor rechaza no se borra: pasa a la clave
+ * `DEVICE_CREDENTIAL_REJECTED_KEY`, con el mismo cifrado, por si el rechazo
+ * vino de un backend mal configurado (docs/arquitectura.md §5). Cada
+ * operación son varias llamadas al plugin: van de a una (`serial`) para que
+ * emparejar y el ciclo de sync no se mezclen.
  */
-import type { DeviceCredential, DeviceCredentialStore } from '@mt-pos/pos-sync';
+import {
+  createSerialQueue,
+  type DeviceCredential,
+  type DeviceCredentialStore,
+} from '@mt-pos/pos-sync';
 
 /** Lo que el almacén usa de `SecureStoragePlugin`. */
 export interface SecureStorage {
@@ -23,20 +33,95 @@ export interface SecureStorage {
 }
 
 export const DEVICE_CREDENTIAL_KEY = 'mtpos.device-credential';
+export const DEVICE_CREDENTIAL_REJECTED_KEY =
+  'mtpos.device-credential.rejected';
 
 export class DeviceCredentialUnreadableError extends Error {
   override readonly name = 'DeviceCredentialUnreadableError';
 }
 
 export class SecureStorageDeviceCredentialStore implements DeviceCredentialStore {
+  private readonly serial = createSerialQueue();
+
   constructor(private readonly storage: SecureStorage) {}
 
-  async load(): Promise<DeviceCredential | null> {
+  load(): Promise<DeviceCredential | null> {
+    return this.serial(() => this.read(DEVICE_CREDENTIAL_KEY));
+  }
+
+  save(credential: DeviceCredential): Promise<void> {
+    return this.serial(async () => {
+      const { value: platform } = await this.storage.getPlatform();
+      if (platform !== 'android') {
+        throw new Error(
+          `Sin almacén cifrado del sistema para la credencial (${platform})`,
+        );
+      }
+      // Primero la nueva y luego se descarta la rechazada: un corte en medio
+      // deja las dos, y la activa manda.
+      await this.storage.set({
+        key: DEVICE_CREDENTIAL_KEY,
+        value: JSON.stringify({
+          deviceId: credential.deviceId,
+          tenantId: credential.tenantId,
+          deviceSecret: credential.deviceSecret,
+        }),
+      });
+      await this.remove(DEVICE_CREDENTIAL_REJECTED_KEY);
+    });
+  }
+
+  reject(expectedSecret: string): Promise<void> {
+    return this.serial(async () => {
+      const current = await this.read(DEVICE_CREDENTIAL_KEY).catch(() => null);
+      if (current?.deviceSecret !== expectedSecret) return;
+      await this.move(DEVICE_CREDENTIAL_KEY, DEVICE_CREDENTIAL_REJECTED_KEY);
+    });
+  }
+
+  loadRejected(): Promise<DeviceCredential | null> {
+    // Un respaldo ilegible no sirve; no detiene el sync.
+    return this.serial(() =>
+      this.read(DEVICE_CREDENTIAL_REJECTED_KEY).catch(() => null),
+    );
+  }
+
+  restoreRejected(expectedSecret: string): Promise<boolean> {
+    return this.serial(async () => {
+      const { value: keys } = await this.storage.keys();
+      if (keys.includes(DEVICE_CREDENTIAL_KEY)) return false;
+      const rejected = await this.read(DEVICE_CREDENTIAL_REJECTED_KEY).catch(
+        () => null,
+      );
+      if (rejected?.deviceSecret !== expectedSecret) return false;
+      await this.move(DEVICE_CREDENTIAL_REJECTED_KEY, DEVICE_CREDENTIAL_KEY);
+      return true;
+    });
+  }
+
+  /**
+   * Copia y luego borra el origen. Si se interrumpe en medio, quedan las dos
+   * copias de la misma credencial: la activa manda.
+   */
+  private async move(from: string, to: string): Promise<void> {
     const { value: keys } = await this.storage.keys();
-    if (!keys.includes(DEVICE_CREDENTIAL_KEY)) return null;
+    if (!keys.includes(from)) return;
+    const { value } = await this.storage.get({ key: from });
+    await this.storage.set({ key: to, value });
+    await this.storage.remove({ key: from });
+  }
+
+  private async remove(key: string): Promise<void> {
+    const { value: keys } = await this.storage.keys();
+    if (keys.includes(key)) await this.storage.remove({ key });
+  }
+
+  private async read(key: string): Promise<DeviceCredential | null> {
+    const { value: keys } = await this.storage.keys();
+    if (!keys.includes(key)) return null;
     let parsed: Partial<DeviceCredential>;
     try {
-      const { value } = await this.storage.get({ key: DEVICE_CREDENTIAL_KEY });
+      const { value } = await this.storage.get({ key });
       parsed = JSON.parse(value) as Partial<DeviceCredential>;
     } catch {
       // Sin detalles: el mensaje del sistema podría incluir el contenido.
@@ -58,29 +143,5 @@ export class SecureStorageDeviceCredentialStore implements DeviceCredentialStore
       tenantId: parsed.tenantId,
       deviceSecret: parsed.deviceSecret,
     };
-  }
-
-  async save(credential: DeviceCredential): Promise<void> {
-    const { value: platform } = await this.storage.getPlatform();
-    if (platform !== 'android') {
-      throw new Error(
-        `Sin almacén cifrado del sistema para la credencial (${platform})`,
-      );
-    }
-    await this.storage.set({
-      key: DEVICE_CREDENTIAL_KEY,
-      value: JSON.stringify({
-        deviceId: credential.deviceId,
-        tenantId: credential.tenantId,
-        deviceSecret: credential.deviceSecret,
-      }),
-    });
-  }
-
-  async clear(): Promise<void> {
-    const { value: keys } = await this.storage.keys();
-    if (keys.includes(DEVICE_CREDENTIAL_KEY)) {
-      await this.storage.remove({ key: DEVICE_CREDENTIAL_KEY });
-    }
   }
 }

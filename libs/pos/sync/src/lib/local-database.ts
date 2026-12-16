@@ -14,22 +14,27 @@
  *    fuera de su transacción (regla 4).
  *    Quien escribe `work` hace `await` de **cada** operación. Un
  *    `appendToOutbox` sin `await` que falle deja la venta guardada sin su
- *    evento. Pendiente: activar `@typescript-eslint/no-floating-promises` en
- *    `libs/pos/*`, y que el adaptador real espere las operaciones en vuelo de
- *    cada `tx` antes del commit y haga rollback si alguna falló.
+ *    evento. Por eso el adaptador (`AsyncSqliteLocalDatabase`) ejecuta las
+ *    operaciones de un `tx` en el orden en que se pidieron, espera las que
+ *    estén en vuelo antes del commit y hace rollback si alguna falló.
+ *    Pendiente: activar `@typescript-eslint/no-floating-promises` en
+ *    `libs/pos/*`.
  * 2. **Transacciones en serie.** Si llega una `transaction()` mientras otra
  *    está abierta, espera su turno (cola o mutex en el adaptador). Nunca falla
  *    por «transacción dentro de otra» y nunca se anida en la transacción
  *    ajena: el worker de sync y el cobro pueden coincidir.
  *    **No se anidan:** `work` no llama a `transaction()`; quedaría esperando
- *    detrás de sí misma. El adaptador real debe detectarlo y lanzar un error,
- *    y aplicar un tiempo máximo por transacción (unos segundos) con rollback,
- *    para que un `work` que nunca termina no congele la caja.
+ *    detrás de sí misma. El adaptador real debe detectarlo y lanzar un error
+ *    (en Node y Electron, con `AsyncLocalStorage`; el WebView de Android no lo
+ *    tiene y ahí lo corta el tiempo máximo), y aplicar un tiempo máximo por
+ *    transacción (unos segundos) con rollback, para que un `work` que nunca
+ *    termina no congele la caja.
  * 3. **El adaptador controla la transacción.** `execute` y `query` reciben una
  *    sola sentencia y rechazan `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`,
  *    `RELEASE` y `END`, aunque vengan tras un comentario o un `;`. El driver se
- *    llama sin su transacción propia (en `@capacitor-community/sqlite`,
- *    `transaction: false`).
+ *    llama sin su transacción propia (en `@capacitor-community/sqlite`, todo
+ *    pasa por `query` dentro de `beginTransaction`/`commitTransaction`; ver
+ *    `libs/pos/mobile-runtime`).
  * 4. **Decimales como `TEXT`.** Dinero, cantidades y tarifas se guardan y se
  *    leen como `string`, nunca como `REAL` (ver docs/specs/motor-impuestos.md §3).
  * 5. **Nada de red ni hardware dentro de `work`.** La impresión se encola en

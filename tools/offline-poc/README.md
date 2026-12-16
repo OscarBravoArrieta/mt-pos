@@ -69,9 +69,36 @@ Usa las mismas variables que la simulación. Empaqueta `desktop-sync-caja.ts` co
 
 Al final se verifica en el servidor que cada terminal tenga todas sus ventas, unas con el precio viejo y otras con el nuevo, y que el plano de control registró la revocación (quién y por qué) y los dos cambios de estado en `TenantStatusChange`. También se verifica que la venta con impuestos tenga el mismo `taxTotal` y cada `SaleLineTax` que calculó la caja, con la clase y el código DIAN del tributo, y que la venta escaneada llegue con las mismas cantidades. Y que `StockBalance` siguió a los movimientos (ver «Saldo de inventario»). La base de prueba necesita las migraciones `20261211150000_change_log_triggers`, `20261212150000_change_log_taxes`, `20261212160000_sale_line_tax_dian_code`, `20261214150000_scale_label_format` y `20261214150100_change_log_barcodes` `20261214170000_change_log_users` y `20261214210000_sync_conflict_terminal_index`. El plano de control necesita `20261214200000_device_revocation`. El backend usa el puerto `PORT` (3402 por defecto).
 
+## Una caja Android en el emulador
+
+```bash
+npx nx build app-backend
+npx nx run app-pos-mobile:apk
+npx tsx --tsconfig tsconfig.base.json tools/offline-poc/android-sync.ts
+```
+
+Necesita el SDK de Android (ver `apps/app-pos-mobile/README.md`). Usa el emulador o teléfono conectado; si no hay ninguno, arranca el AVD `AVD` (`mtpos-api37` por defecto), que se crea una vez con:
+
+```bash
+avdmanager create avd --name mtpos-api37 --package "system-images;android-37.0;google_apis;x86_64" --device pixel_6
+```
+
+En un equipo de 8 GB, baje el AVD a `hw.ramSize=1536M` y `hw.cpu.ncore=2` en `~/.android/avd/mtpos-api37.avd/config.ini`; la prueba lo arranca sin ventana.
+
+El APK de depuración habla con `localhost:3000`; la prueba lleva ese puerto a su backend (`PORT`, 3402 por defecto) con `adb reverse`, así que el backend de desarrollo puede seguir corriendo. Sin red es modo avión y sin `adb reverse`, que va por adb y no por la red del teléfono. La prueba maneja la caja por el depurador remoto del WebView (DevTools sobre `adb forward`), con los ganchos que solo trae el build `mobile-development` (`apps/app-pos/src/platform/e2e-hooks.ts`). La caja:
+
+1. Se instala limpia (sin base, sin frase de paso, sin credencial) y arranca sin emparejar.
+2. Se empareja con el código de `pair-device`, se enrola por `syncPull` y queda registrada como `android`. Su base no empieza con el encabezado de SQLite: está cifrada.
+3. Una venta que falla después de tomar el consecutivo no deja número ni evento: el rollback del plugin real deshace los dos.
+4. Sin red vende `SALES` veces (5 por defecto). Los eventos esperan en el outbox.
+5. Se cierra a la fuerza y se abre sin red: conserva las ventas pendientes.
+6. Vuelve la red y envía todo.
+
+Al final se verifica que el outbox local quedó `APPLIED` con `local_seq` 1..N, que el servidor tiene las mismas ventas con el número, el prefijo y el total de la caja, que `local_seq` y los consecutivos son contiguos, y que `StockBalance` siguió a los movimientos.
+
 ## Saldo de inventario
 
-La simulación y la e2e de escritorio comprueban que `StockBalance` es la suma de los movimientos. La base de prueba tiene movimientos de corridas de antes de materializar el saldo, así que no se exige brecha cero. Al empezar se toma la brecha por llave (`stockGaps` en `verify.ts`) y al final se exige la misma. Si cada venta movió el saldo exactamente lo que sumaron sus movimientos, la brecha no cambia. También se exige que las dos cajas hayan vendido al menos una misma variante, para que haya habido contención.
+La simulación y las e2e de escritorio y de Android comprueban que `StockBalance` es la suma de los movimientos. La base de prueba tiene movimientos de corridas de antes de materializar el saldo, así que no se exige brecha cero. Al empezar se toma la brecha por llave (`stockGaps` en `verify.ts`) y al final se exige la misma. Si cada venta movió el saldo exactamente lo que sumaron sus movimientos, la brecha no cambia. También se exige que las dos cajas hayan vendido al menos una misma variante, para que haya habido contención.
 
 Para ver o corregir esa brecha:
 

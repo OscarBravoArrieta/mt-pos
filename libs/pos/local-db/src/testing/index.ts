@@ -12,8 +12,13 @@ import {
   runLocalMigrations,
   type LocalMigration,
 } from '../lib/migrations';
+import {
+  syncDriverAsAsync,
+  type AsyncSqliteDriver,
+} from '../lib/async-sqlite-driver';
 import type { SqliteDriver } from '../lib/sqlite-driver';
 import {
+  AsyncSqliteLocalDatabase,
   SqliteLocalDatabase,
   type SqliteLocalDatabaseOptions,
   type TransactionContextTracker,
@@ -41,8 +46,55 @@ export function loadLocalMigrations(dir = MIGRATIONS_DIR): LocalMigration[] {
   }));
 }
 
+/**
+ * Driver asíncrono «como Android»: cada operación cede el bucle de eventos
+ * antes de ejecutarse, como el puente nativo de `@capacitor-community/sqlite`.
+ * Así, el código que olvida un `await` o intercala trabajo entre sentencias
+ * se comporta como en el teléfono. `delayMs` simula un puente lento.
+ */
+export function bridgedAsyncDriver(
+  driver: SqliteDriver,
+  delayMs = 0,
+): AsyncSqliteDriver {
+  const inner = syncDriverAsAsync(driver);
+  const hop = () => new Promise<void>((r) => setTimeout(r, delayMs));
+  return {
+    exec: async (sql) => {
+      await hop();
+      await inner.exec(sql);
+    },
+    run: async (sql, params) => {
+      await hop();
+      await inner.run(sql, params);
+    },
+    all: async (sql, params) => {
+      await hop();
+      return inner.all(sql, params);
+    },
+    begin: async () => {
+      await hop();
+      await inner.begin();
+    },
+    commit: async () => {
+      await hop();
+      await inner.commit();
+    },
+    rollback: async () => {
+      await hop();
+      await inner.rollback();
+    },
+  };
+}
+
+/**
+ * ¿Las pruebas usan el adaptador asíncrono de Android? Con
+ * `POS_LOCAL_DB_ASYNC=1`, `openNodeLocalDatabase` lo devuelve en lugar del
+ * síncrono, para correr cualquier suite de la caja contra él.
+ */
+const ASYNC_BY_DEFAULT = process.env['POS_LOCAL_DB_ASYNC'] === '1';
+
 export interface NodeLocalDatabase {
-  readonly db: SqliteLocalDatabase;
+  readonly db: AsyncSqliteLocalDatabase;
   /** Acceso directo al driver, para preparar y verificar datos en pruebas. */
   readonly raw: DatabaseSync;
 }
@@ -53,16 +105,31 @@ export interface NodeLocalDatabase {
  */
 export function openNodeLocalDatabase(
   path = ':memory:',
-  options: Partial<SqliteLocalDatabaseOptions> = {},
+  options: Partial<SqliteLocalDatabaseOptions> & {
+    /** Adaptador asíncrono como en Android (sin rastreador de contexto). */
+    readonly asyncDriver?: boolean;
+    readonly bridgeDelayMs?: number;
+  } = {},
 ): NodeLocalDatabase {
   const raw = new DatabaseSync(path);
   const driver = raw as unknown as SqliteDriver;
   configureConnection(driver);
   runLocalMigrations(driver, loadLocalMigrations());
+  const { asyncDriver = ASYNC_BY_DEFAULT, bridgeDelayMs, ...rest } = options;
+  if (asyncDriver) {
+    // En el WebView no hay AsyncLocalStorage: sin rastreador, como Android.
+    return {
+      db: new AsyncSqliteLocalDatabase(
+        bridgedAsyncDriver(driver, bridgeDelayMs),
+        { ...rest, contextTracker: undefined },
+      ),
+      raw,
+    };
+  }
   return {
     db: new SqliteLocalDatabase(driver, {
       contextTracker: createAsyncContextTracker(),
-      ...options,
+      ...rest,
     }),
     raw,
   };

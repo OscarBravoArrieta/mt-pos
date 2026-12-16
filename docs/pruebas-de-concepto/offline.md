@@ -87,7 +87,15 @@ El paquete trae binarios precompilados con N-API: no hubo que compilar nada para
 - **`StockBalance` no se materializa:** el servidor solo registraba movimientos, así que no se probó la contención de dos cajas actualizando el mismo saldo. Se probó que el stock, como suma de movimientos, cuadra. **Cerrada el 15 dic 2026:** el servidor materializa el saldo en la misma transacción de cada movimiento (docs/arquitectura.md §2, «Saldo de inventario»).
   - Una prueba de integración contra Neon envía a la vez ventas de dos cajas sobre las mismas dos variantes, con las líneas en orden contrario. Todas quedan `APPLIED`, sin interbloqueos, y el saldo baja exactamente lo que suman los movimientos. Un evento repetido descuenta una sola vez.
   - La simulación con fallas de red y la e2e de escritorio verifican al final que el saldo siguió a los movimientos de la corrida (`checkStockBalance` en `tools/offline-poc/verify.ts`).
-- **Android:** el adaptador de `@capacitor-community/sqlite`, que es asíncrono, no se probó.
+- **Android:** el adaptador de `@capacitor-community/sqlite`, que es asíncrono, no se probó. **Cerrada el 16 dic 2026:** `tools/offline-poc/android-sync.ts` corre la caja en un emulador Android (API 37) contra el backend real, a través de `adb reverse`, y la controla por DevTools del WebView. Con la app instalada desde cero, la caja:
+  - se empareja con `pair-device`, se enrola por `syncPull` y queda registrada como `android`; su base está cifrada con SQLCipher;
+  - en una venta que falla después de tomar el consecutivo, deja el cursor y el outbox sin cambios;
+  - vende 5 veces en modo avión, reinicia la app sin red sin perder lo pendiente y, al volver la red, envía todo;
+  - termina con `local_seq` 1…5 `APPLIED`, consecutivos contiguos, las mismas 5 ventas en el servidor y el saldo de `StockBalance` siguiendo a los movimientos.
+
+  Siguen abiertos:
+  - el emulador necesita mucha memoria (ver `tools/offline-poc/README.md`);
+  - las fallas de red inyectadas y la recarga del WebView a mitad de una transacción no se prueban en Android.
 - **Otros:** el CUDE real y el registro de contingencias (`fiscal_incident`) quedan fuera. `syncPull` (terminal, catálogo, medios de pago y rangos) se probó el 11 dic 2026 con las dos cajas Electron: se enrolan por pull y reciben un cambio de precio. El 12 dic 2026 se agregaron las tarifas de impuestos: cada caja vende con IVA 19 % e INC de bolsas, y el servidor guarda el mismo impuesto. El 14 dic 2026 se agregaron los códigos de barras: cada caja vende escaneando un EAN-13, su paca x6 y una etiqueta de báscula de 1.250 g, y el servidor recibe las mismas cantidades (1, 6 y 1,25). Ese mismo día se agregaron los usuarios con PIN: cada caja recibe al cajero y su rol por pull, entra con su PIN sin red, queda bloqueada al quinto PIN errado y vuelve a entrar cinco minutos después; sus ventas ya pasan por el chequeo de `create Sale` (40/40). La interfaz y el IPC tienen pruebas unitarias.
 
 ## 6. Si una caja pierde la llave de su base

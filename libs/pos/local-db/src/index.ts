@@ -2,6 +2,11 @@
 // Sin driver concreto (platform:agnostic): cada envoltorio pasa el suyo.
 export type { SqliteDriver, SqliteStatement } from './lib/sqlite-driver';
 export {
+  syncDriverAsAsync,
+  type AsyncSqliteDriver,
+} from './lib/async-sqlite-driver';
+export {
+  AsyncSqliteLocalDatabase,
   NestedTransactionError,
   SqliteLocalDatabase,
   TransactionAbortedError,
@@ -12,6 +17,9 @@ export {
 export {
   LOCAL_MIGRATION_FILES,
   configureConnection,
+  configureConnectionAsync,
   runLocalMigrations,
+  runLocalMigrationsAsync,
   type LocalMigration,
 } from './lib/migrations';
+export { splitSqlStatements } from './lib/split-sql';

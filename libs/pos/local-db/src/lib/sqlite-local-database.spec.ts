@@ -8,10 +8,21 @@ import {
   type SyncTransport,
 } from '@mt-pos/pos-sync';
 import { newId } from '@mt-pos/shared-domain';
-import { loadLocalMigrations, openNodeLocalDatabase } from '../testing';
-import { configureConnection, runLocalMigrations } from './migrations';
-import type { SqliteDriver } from './sqlite-driver';
 import {
+  bridgedAsyncDriver,
+  loadLocalMigrations,
+  openNodeLocalDatabase,
+} from '../testing';
+import {
+  configureConnection,
+  configureConnectionAsync,
+  runLocalMigrations,
+  runLocalMigrationsAsync,
+} from './migrations';
+import type { SqliteDriver } from './sqlite-driver';
+import { syncDriverAsAsync } from './async-sqlite-driver';
+import {
+  AsyncSqliteLocalDatabase,
   NestedTransactionError,
   TransactionAbortedError,
   TransactionTimeoutError,
@@ -152,6 +163,32 @@ describe('migraciones locales', () => {
     });
   });
 
+  it('la variante asíncrona (Android) aplica lo mismo y es idempotente', async () => {
+    const raw = new DatabaseSync(':memory:');
+    const driver = bridgedAsyncDriver(raw as unknown as SqliteDriver);
+    await configureConnectionAsync(driver);
+    expect(
+      await runLocalMigrationsAsync(driver, loadLocalMigrations()),
+    ).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(raw.prepare('PRAGMA user_version').get()).toEqual({
+      user_version: 8,
+    });
+    expect(
+      await runLocalMigrationsAsync(driver, loadLocalMigrations()),
+    ).toEqual([]);
+    // Una que falla no deja nada a medias.
+    await expect(
+      runLocalMigrationsAsync(driver, [
+        ...loadLocalMigrations(),
+        { version: 9, sql: 'CREATE TABLE x (a); INSERT INTO nada VALUES (1);' },
+      ]),
+    ).rejects.toThrow('nada');
+    expect(raw.prepare('PRAGMA user_version').get()).toEqual({
+      user_version: 8,
+    });
+    expect(tables(raw)).not.toContain('x');
+  });
+
   it('una migración que falla no deja nada a medias ni sube la versión', () => {
     const raw = new DatabaseSync(':memory:');
     const driver = raw as unknown as SqliteDriver;
@@ -192,7 +229,12 @@ describe('migraciones locales', () => {
   });
 });
 
-describe('SqliteLocalDatabase: contrato de LocalDatabase', () => {
+describe.each([
+  ['síncrono (escritorio)', false],
+  ['asíncrono (Android)', true],
+] as const)('%s: contrato de LocalDatabase', (_mode, asyncDriver) => {
+  const open = (options: Parameters<typeof openNodeLocalDatabase>[1] = {}) =>
+    openNodeLocalDatabase(':memory:', { asyncDriver, ...options });
   const insertProbe = (tx: LocalTransaction, id: string) =>
     tx.execute(
       'INSERT INTO fiscal_incident (id, started_at, reason) VALUES (?, ?, ?)',
@@ -206,7 +248,7 @@ describe('SqliteLocalDatabase: contrato de LocalDatabase', () => {
     ).map((r) => r.id);
 
   it('1. un tx guardado no sirve después del commit ni del rollback', async () => {
-    const { db } = openNodeLocalDatabase();
+    const { db } = open();
     let afterCommit: LocalTransaction | undefined;
     await db.transaction(async (tx) => {
       afterCommit = tx;
@@ -227,7 +269,7 @@ describe('SqliteLocalDatabase: contrato de LocalDatabase', () => {
   });
 
   it('2. transacciones en serie: el rollback de una no se lleva la otra', async () => {
-    const { db, raw } = openNodeLocalDatabase();
+    const { db, raw } = open();
     const order: string[] = [];
     const a = db.transaction(async (tx) => {
       order.push('A:inicio');
@@ -248,7 +290,7 @@ describe('SqliteLocalDatabase: contrato de LocalDatabase', () => {
   });
 
   it('3. el código de negocio no puede abrir ni cerrar transacciones', async () => {
-    const { db } = openNodeLocalDatabase();
+    const { db } = open();
     for (const sql of ['COMMIT', '/* x */ ROLLBACK', 'SELECT 1; BEGIN']) {
       await expect(db.transaction((tx) => tx.query(sql, []))).rejects.toThrow(
         'adaptador',
@@ -257,7 +299,7 @@ describe('SqliteLocalDatabase: contrato de LocalDatabase', () => {
   });
 
   it('una transacción que no termina vence, hace rollback y no congela la cola', async () => {
-    const { db, raw } = openNodeLocalDatabase(':memory:', {
+    const { db, raw } = open({
       transactionTimeoutMs: 50,
     });
     const stuck = db.transaction(async (tx) => {
@@ -269,19 +311,23 @@ describe('SqliteLocalDatabase: contrato de LocalDatabase', () => {
     expect(probeIds(raw)).toEqual(['siguiente']);
   });
 
-  it('con rastreador de contexto, una transacción anidada falla de inmediato', async () => {
-    const { db, raw } = openNodeLocalDatabase();
-    await expect(
-      db.transaction(async (tx) => {
-        await insertProbe(tx, 'externa');
-        await db.transaction((tx2) => insertProbe(tx2, 'anidada'));
-      }),
-    ).rejects.toBeInstanceOf(NestedTransactionError);
-    expect(probeIds(raw)).toEqual([]);
-  });
+  // En el WebView de Android no hay AsyncLocalStorage: no hay rastreador.
+  it.skipIf(asyncDriver)(
+    'con rastreador de contexto, una transacción anidada falla de inmediato',
+    async () => {
+      const { db, raw } = open();
+      await expect(
+        db.transaction(async (tx) => {
+          await insertProbe(tx, 'externa');
+          await db.transaction((tx2) => insertProbe(tx2, 'anidada'));
+        }),
+      ).rejects.toBeInstanceOf(NestedTransactionError);
+      expect(probeIds(raw)).toEqual([]);
+    },
+  );
 
   it('sin rastreador, una anidada que escribe nunca confirma su parte tras el rollback de la externa', async () => {
-    const { db, raw } = openNodeLocalDatabase(':memory:', {
+    const { db, raw } = open({
       transactionTimeoutMs: 50,
       contextTracker: undefined,
     });
@@ -301,7 +347,7 @@ describe('SqliteLocalDatabase: contrato de LocalDatabase', () => {
   });
 
   it('regla 2: ventas, líneas y pagos no se pueden modificar ni borrar', async () => {
-    const { db } = openNodeLocalDatabase();
+    const { db } = open();
     await db.transaction((tx) =>
       tx.execute(
         `INSERT INTO sale (id, cashier_id, subtotal, tax_total, total, document_type,
@@ -324,7 +370,7 @@ describe('SqliteLocalDatabase: contrato de LocalDatabase', () => {
   });
 
   it('los decimales se guardan y se leen como texto, sin pasar por number', async () => {
-    const { db } = openNodeLocalDatabase();
+    const { db } = open();
     const rows = await db.transaction(async (tx) => {
       await tx.execute(
         'INSERT INTO catalog_variant (id, sku, name, price) VALUES (?, ?, ?, ?)',
@@ -336,6 +382,112 @@ describe('SqliteLocalDatabase: contrato de LocalDatabase', () => {
       );
     });
     expect(rows).toEqual([{ price: '2380.10' }]);
+  });
+  it('una sentencia sin await que falla hace rollback de todo: la venta no queda sin su evento', async () => {
+    const { db, raw } = open();
+    await expect(
+      db.transaction(async (tx) => {
+        await insertProbe(tx, 'venta');
+        // Sin await (error de programación): igual se espera antes del commit.
+        void tx
+          .execute('INSERT INTO tabla_que_no_existe VALUES (1)', [])
+          .catch(() => undefined);
+      }),
+    ).rejects.toThrow('tabla_que_no_existe');
+    expect(probeIds(raw)).toEqual([]);
+  });
+
+  it('una sentencia encadenada sin await tras otra también se revisa antes del commit', async () => {
+    const { db, raw } = open();
+    await expect(
+      db.transaction(async (tx) => {
+        await insertProbe(tx, 'venta');
+        // `work` termina antes de que la segunda sentencia se pida: el
+        // adaptador espera a que la cadena deje de crecer.
+        void tx
+          .query('SELECT 1', [])
+          .then(() =>
+            tx.execute('INSERT INTO tabla_que_no_existe VALUES (1)', []),
+          )
+          .catch(() => undefined);
+      }),
+    ).rejects.toThrow('tabla_que_no_existe');
+    expect(probeIds(raw)).toEqual([]);
+  });
+
+  it('las sentencias de un tx corren en el orden en que se piden', async () => {
+    const { db, raw } = open();
+    await db.transaction(async (tx) => {
+      // Las dos sin esperar entre sí: el orden debe ser el pedido.
+      const a = insertProbe(tx, 'primera');
+      const b = tx.execute(
+        "UPDATE fiscal_incident SET reason = 'actualizada' WHERE id = 'primera'",
+        [],
+      );
+      await Promise.all([a, b]);
+    });
+    expect(raw.prepare('SELECT reason FROM fiscal_incident').all()).toEqual([
+      { reason: 'actualizada' },
+    ]);
+  });
+});
+
+describe('adaptador asíncrono: puente lento como en Android', () => {
+  it('si vence el tiempo con una sentencia en vuelo, espera que termine y deshace todo', async () => {
+    // Cada sentencia tarda 80 ms en el puente; la transacción tiene 120 ms:
+    // vence con la segunda en vuelo.
+    const { db, raw } = openNodeLocalDatabase(':memory:', {
+      asyncDriver: true,
+      bridgeDelayMs: 80,
+      transactionTimeoutMs: 120,
+    });
+    const insert = (id: string) => (tx: LocalTransaction) =>
+      tx.execute(
+        'INSERT INTO fiscal_incident (id, started_at, reason) VALUES (?, ?, ?)',
+        [id, '2026-12-01T00:00:00Z', 'prueba'],
+      );
+    await expect(
+      db.transaction(async (tx) => {
+        await insert('venta')(tx);
+        await insert('evento')(tx);
+      }),
+    ).rejects.toBeInstanceOf(TransactionTimeoutError);
+    // La segunda terminó después del vencimiento y quedó deshecha con todo.
+    await sleep(200);
+    expect(raw.prepare('SELECT id FROM fiscal_incident').all()).toEqual([]);
+    // La cola sigue: una transacción que cabe en el tiempo confirma.
+    await db.transaction(insert('siguiente'));
+    expect(raw.prepare('SELECT id FROM fiscal_incident').all()).toEqual([
+      { id: 'siguiente' },
+    ]);
+  });
+});
+
+describe('adaptador asíncrono: fallas del driver', () => {
+  it('si el BEGIN falla, la transacción se rechaza y la siguiente funciona', async () => {
+    const raw = new DatabaseSync(':memory:');
+    const inner = syncDriverAsAsync(raw as unknown as SqliteDriver);
+    let failBegin = true;
+    const db = new AsyncSqliteLocalDatabase({
+      ...inner,
+      begin: async () => {
+        if (failBegin) {
+          failBegin = false;
+          throw new Error('el puente no respondió');
+        }
+        await inner.begin();
+      },
+      // El rollback tras un BEGIN fallido no tiene qué deshacer.
+      rollback: () => inner.rollback().catch(() => undefined),
+    });
+    raw.exec('CREATE TABLE t (a INTEGER)');
+    const work = vi.fn((tx: LocalTransaction) =>
+      tx.execute('INSERT INTO t (a) VALUES (1)', []),
+    );
+    await expect(db.transaction(work)).rejects.toThrow('el puente no respondió');
+    expect(work).not.toHaveBeenCalled();
+    await db.transaction(work);
+    expect(raw.prepare('SELECT a FROM t').all()).toEqual([{ a: 1 }]);
   });
 });
 

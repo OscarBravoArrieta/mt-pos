@@ -3,15 +3,40 @@
   "$schema": "../../node_modules/nx/schemas/project-schema.json",
   "projectType": "application",
   "sourceRoot": "apps/app-pos-mobile",
-  "tags": ["scope:pos", "type:app"],
+  "tags": ["scope:pos", "type:app", "platform:capacitor"],
   "implicitDependencies": ["app-pos"],
   "targets": {
     "cap-sync": {
       "executor": "nx:run-commands",
-      "dependsOn": [{ "projects": ["app-pos"], "target": "build" }],
+      "defaultConfiguration": "production",
       "options": {
-        "command": "cap sync android",
-        "cwd": "apps/app-pos-mobile"
+        "parallel": false,
+        "cwd": "{workspaceRoot}"
+      },
+      "configurations": {
+        "production": {
+          "commands": [
+            "npx nx run app-pos:build:mobile",
+            "cd apps/app-pos-mobile && npx cap sync android"
+          ]
+        },
+        "development": {
+          "commands": [
+            "npx nx run app-pos:build:mobile-development",
+            "cd apps/app-pos-mobile && npx cap sync android"
+          ]
+        }
+      }
+    },
+    "apk": {
+      "executor": "nx:run-commands",
+      "options": {
+        "parallel": false,
+        "cwd": "{workspaceRoot}",
+        "commands": [
+          "npx nx run app-pos-mobile:cap-sync:development",
+          "cd apps/app-pos-mobile/android && gradlew assembleDebug"
+        ]
       }
     },
     "cap-open": {

@@ -30,7 +30,9 @@ Verificadas en npm el 20 de noviembre de 2026. Todas van exactas en `package.jso
 | `nestjs-cls`                                                       | 7.0.2           | Última estable                                                                                                                                  |
 | Express                                                            | 5.3.0           | Lo exige `@nestjs/platform-express` 12                                                                                                          |
 | Electron                                                           | 45.4.1          | Última estable                                                                                                                                  |
-| Capacitor (`core`, `cli`, `android`)                               | 8.6.2           | Última estable                                                                                                                                  |
+| Capacitor (`core`, `cli`, `android`)                               | 9.2.0           | Última estable. Migrado de 8.6.2 el 15 dic 2026 a mano (guía oficial): `cap migrate` no corre en el monorrepo                                   |
+| `@capacitor-community/sqlite`                                      | 9.0.0           | Base local cifrada (SQLCipher) de la caja Android                                                                                               |
+| `capacitor-secure-storage-plugin`                                  | 0.15.0          | Credencial de la caja en el Android Keystore                                                                                                    |
 | Ionic (`@ionic/angular`) / `ionicons`                              | 9.0.13 / 8.1.1  | Última estable                                                                                                                                  |
 | Tailwind (`tailwindcss`, `@tailwindcss/postcss`)                   | 4.3.5           | Última estable                                                                                                                                  |
 | Vitest / Vite                                                      | 4.1.12 / 8.3.5  | Vite alineado con la versión que fija `@angular/build` para no duplicarlo. Se probó Vitest 5.1.1, pero el runner de Analog solo admite Vitest 4 |
@@ -73,8 +75,9 @@ Las páginas de bienvenida de Nx se reemplazaron por shells mínimos con su prue
 
 **`app-pos-mobile` (Capacitor).**
 
-- No tiene código Angular propio. `webDir` apunta a `dist/apps/app-pos/browser`.
-- Targets: `cap-sync` (compila `app-pos` y ejecuta `cap sync android`) y `cap-open` (abre Android Studio). No se llaman `sync` y `open` porque `nx sync` es un comando propio de Nx.
+- No tiene código Angular propio. `webDir` apunta a `dist/apps/app-pos-mobile-web/browser`, la salida de `nx build app-pos -c mobile` (o `mobile-development`). Esas configuraciones reemplazan `apps/app-pos/src/platform/platform-init.ts` por el arranque de Android (`libs/pos/mobile-runtime`) y copian las migraciones locales a `local-db-migrations/`.
+- Targets: `cap-sync` (compila `app-pos` para móvil y ejecuta `cap sync android`; `:development` para el build de desarrollo), `apk` (APK de depuración con Gradle) y `cap-open` (abre Android Studio). No se llaman `sync` y `open` porque `nx sync` es un comando propio de Nx.
+- Requisitos, builds y pendientes en `apps/app-pos-mobile/README.md`.
 - La carpeta `android/` ya está creada. Su `.gitignore` excluye los assets web copiados.
 
 ## Esquemas de datos
@@ -192,7 +195,7 @@ Estas decisiones no estaban en `arquitectura.md`. Conviene confirmarlas.
   - Ya existen `shared-domain`, `shared-contracts`, `shared-tax`, `shared-fiscal-co` y `pos-sync` (ver `docs/configuracion-librerias.md`).
   - `shared-tax` tiene el motor de impuestos (ver `docs/specs/motor-impuestos.md`).
 - **Generador de las tablas locales de la caja.** `local-sync.sql` dice que la copia local de las tablas del tenant se genera desde `schema.prisma`. Para la prueba offline se escribieron a mano tablas mínimas (`002-pos-sales.sql`: terminal, catálogo, medio de pago, venta, líneas y pagos; decidido el 1 dic 2026). El generador queda pendiente y las reemplazará cuando el modelo local crezca.
-- **SQLCipher en la caja:** resuelto en Electron el 1 dic 2026. `better-sqlite3-multiple-ciphers` 13.2.0, binarios N-API precompilados, sin compilar nada; formato SQLCipher 4 y llave en `safeStorage` (`apps/app-pos-desktop/src/local-db`). Falta el adaptador de Android (`@capacitor-community/sqlite`).
+- **SQLCipher en la caja:** resuelto en Electron el 1 dic 2026. `better-sqlite3-multiple-ciphers` 13.2.0, binarios N-API precompilados, sin compilar nada; formato SQLCipher 4 y llave en `safeStorage` (`apps/app-pos-desktop/src/local-db`). Android resuelto el 15 dic 2026: `@capacitor-community/sqlite` 9.0.0 con SQLCipher, frase de paso aleatoria guardada por el plugin con el Keystore (`libs/pos/mobile-runtime`).
 - **Verificación de tipos de las librerías en CI.** Las librerías no tienen target `build` ni `typecheck`, y Vitest no verifica tipos: un error de tipos en una librería o en sus pruebas pasa el CI. Hoy se detecta solo con `npx tsc -p <lib>/tsconfig.lib.json --noEmit` (y `tsconfig.spec.json`). Conviene agregar un target `typecheck` y correrlo en el CI.
 - **Generador de UUIDv7:** resuelto el 30 nov 2026. `uuid` 14.0.3, envuelto en `newId()` de `shared-domain` (la única puerta a la librería).
 - **Librería decimal:** resuelto. Se eligió `decimal.js` 10.6.0 (versión exacta), la misma que usa Prisma por dentro. La usa `shared-tax` con una configuración propia (`ROUND_HALF_UP`) y valores como `string`, nunca `number`.
@@ -210,6 +213,7 @@ npx nx serve app-admin                   # panel de administración en http://lo
 npx nx serve app-pos                     # caja en el navegador
 npx nx serve app-pos-desktop             # caja en Electron
 npx nx run app-pos-mobile:cap-sync       # compilar y sincronizar Android
+npx nx run app-pos-mobile:apk            # APK de depuración (backend por adb reverse tcp:3000)
 npx nx run app-pos-mobile:cap-open       # abrir Android Studio
 npx prisma validate --schema libs/backend/tenancy/prisma/tenant/schema.prisma
 npx prisma validate --schema libs/backend/tenancy/prisma/control-plane/schema.prisma

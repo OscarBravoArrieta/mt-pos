@@ -28,9 +28,7 @@ export class DeviceCredentialUnreadableError extends Error {
   override readonly name = 'DeviceCredentialUnreadableError';
 }
 
-export class SecureStorageDeviceCredentialStore
-  implements DeviceCredentialStore
-{
+export class SecureStorageDeviceCredentialStore implements DeviceCredentialStore {
   constructor(private readonly storage: SecureStorage) {}
 
   async load(): Promise<DeviceCredential | null> {

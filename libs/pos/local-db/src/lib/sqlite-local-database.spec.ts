@@ -484,7 +484,9 @@ describe('adaptador asíncrono: fallas del driver', () => {
     const work = vi.fn((tx: LocalTransaction) =>
       tx.execute('INSERT INTO t (a) VALUES (1)', []),
     );
-    await expect(db.transaction(work)).rejects.toThrow('el puente no respondió');
+    await expect(db.transaction(work)).rejects.toThrow(
+      'el puente no respondió',
+    );
     expect(work).not.toHaveBeenCalled();
     await db.transaction(work);
     expect(raw.prepare('SELECT a FROM t').all()).toEqual([{ a: 1 }]);

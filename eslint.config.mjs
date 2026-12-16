@@ -155,7 +155,10 @@ export default [
             },
             {
               sourceTag: 'platform:node',
-              notDependOnLibsWithTags: ['platform:angular', 'platform:capacitor'],
+              notDependOnLibsWithTags: [
+                'platform:angular',
+                'platform:capacitor',
+              ],
             },
             // Capacitor (caja Android): corre en el WebView, junto a Angular,
             // pero no depende de él; Node y Electron no lo cargan.

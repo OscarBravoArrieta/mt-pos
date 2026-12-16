@@ -30,12 +30,12 @@ describe('splitSqlStatements', () => {
     const sql = [
       "INSERT INTO t (a) VALUES ('uno; -- no es comentario');",
       '-- comentario con ; adentro',
-      'INSERT INTO "t;x" (a) VALUES (\'it\'\'s; dos\');',
+      "INSERT INTO \"t;x\" (a) VALUES ('it''s; dos');",
       '/* bloque ; con punto y coma */ SELECT [col;umna] FROM `t;y`;',
     ].join('\n');
     expect(splitSqlStatements(sql)).toEqual([
       "INSERT INTO t (a) VALUES ('uno; -- no es comentario')",
-      '-- comentario con ; adentro\nINSERT INTO "t;x" (a) VALUES (\'it\'\'s; dos\')',
+      "-- comentario con ; adentro\nINSERT INTO \"t;x\" (a) VALUES ('it''s; dos')",
       '/* bloque ; con punto y coma */ SELECT [col;umna] FROM `t;y`',
     ]);
   });

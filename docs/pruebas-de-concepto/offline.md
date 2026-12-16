@@ -96,6 +96,7 @@ El paquete trae binarios precompilados con N-API: no hubo que compilar nada para
   Siguen abiertos:
   - el emulador necesita mucha memoria (ver `tools/offline-poc/README.md`);
   - las fallas de red inyectadas y la recarga del WebView a mitad de una transacción no se prueban en Android.
+
 - **Otros:** el CUDE real y el registro de contingencias (`fiscal_incident`) quedan fuera. `syncPull` (terminal, catálogo, medios de pago y rangos) se probó el 11 dic 2026 con las dos cajas Electron: se enrolan por pull y reciben un cambio de precio. El 12 dic 2026 se agregaron las tarifas de impuestos: cada caja vende con IVA 19 % e INC de bolsas, y el servidor guarda el mismo impuesto. El 14 dic 2026 se agregaron los códigos de barras: cada caja vende escaneando un EAN-13, su paca x6 y una etiqueta de báscula de 1.250 g, y el servidor recibe las mismas cantidades (1, 6 y 1,25). Ese mismo día se agregaron los usuarios con PIN: cada caja recibe al cajero y su rol por pull, entra con su PIN sin red, queda bloqueada al quinto PIN errado y vuelve a entrar cinco minutos después; sus ventas ya pasan por el chequeo de `create Sale` (40/40). La interfaz y el IPC tienen pruebas unitarias.
 
 ## 6. Si una caja pierde la llave de su base

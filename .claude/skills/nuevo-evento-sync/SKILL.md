@@ -106,7 +106,7 @@ Prohibido:
 - leer `next_number` por fuera del `tx`: dos cobros seguidos sacarían el mismo consecutivo;
 - llamar a la red o al hardware dentro de la transacción o en el camino de la venta (reglas 1 y 11). Si la impresora no tiene papel, la venta no se deshace: el trabajo queda en `print_job` y se reintenta;
 - hacer `UPDATE` o `DELETE` sobre ventas, líneas, pagos, kardex, movimientos de caja o documentos fiscales (regla 2). Una corrección es un evento nuevo (`SaleReturned`, `CashAdjustmentRecorded`);
-- escribir el saldo de stock: se registra un movimiento (`InventoryMovement`) y el servidor materializa el saldo (regla 5).
+- escribir el saldo de stock: se registra un movimiento (`InventoryMovement`) y, en la misma transacción del handler, se llama `applyStockMovements` de `libs/backend/feature-sync` con esos movimientos. Ningún handler escribe `StockBalance` por su cuenta (regla 5; docs/arquitectura.md §2, «Saldo de inventario»).
 
 Si el caso de uso necesita la hora, recíbela de `ctx.now()`; no uses `new Date()` suelto.
 

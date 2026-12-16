@@ -78,6 +78,73 @@ async function localMovements(caja: Caja): Promise<Map<string, string>> {
   return movements;
 }
 
+/**
+ * Brecha entre `StockBalance` y la suma de `InventoryMovement` por llave
+ * (bodega, variante, lote), en texto decimal y leída en una sola sentencia.
+ * Las llaves sin brecha no aparecen.
+ *
+ * La base de pruebas tiene movimientos de corridas de antes de materializar
+ * el saldo: se toma una línea base al empezar y al final se exige la misma
+ * brecha. Si las ventas de la corrida movieron el saldo exactamente lo que
+ * sumaron sus movimientos, la brecha no cambia (docs/arquitectura.md §2).
+ */
+export async function stockGaps(
+  prisma: TenantPrismaClient,
+): Promise<Map<string, string>> {
+  const rows = await prisma.$queryRaw<{ key: string; gap: string }[]>`
+    WITH sums AS (
+      SELECT "warehouseId", "variantId", "lotId", SUM("quantity") AS quantity
+      FROM "InventoryMovement"
+      GROUP BY "warehouseId", "variantId", "lotId"
+    )
+    SELECT concat_ws('/', COALESCE(s."warehouseId", b."warehouseId"),
+                     COALESCE(s."variantId", b."variantId"),
+                     COALESCE(s."lotId", b."lotId")) AS key,
+           (COALESCE(b."quantity", 0) - COALESCE(s.quantity, 0))::text AS gap
+    FROM sums s
+    FULL OUTER JOIN "StockBalance" b
+      ON b."warehouseId" = s."warehouseId"
+     AND b."variantId" = s."variantId"
+     AND b."lotId" IS NOT DISTINCT FROM s."lotId"
+    WHERE COALESCE(b."quantity", 0) <> COALESCE(s.quantity, 0)`;
+  return new Map(rows.map((r) => [r.key, r.gap]));
+}
+
+/**
+ * `StockBalance` siguió a los movimientos de la corrida: cada llave conserva
+ * la brecha de la línea base (ver `stockGaps`).
+ */
+export async function checkStockBalance(
+  prisma: TenantPrismaClient,
+  baseline: ReadonlyMap<string, string>,
+  terminalIds: readonly string[],
+): Promise<Check> {
+  const now = await stockGaps(prisma);
+  // Que haya habido contención: las cajas de la corrida movieron al menos
+  // una misma llave.
+  const [shared] = await prisma.$queryRaw<{ n: bigint }[]>`
+    SELECT count(*) AS n FROM (
+      SELECT 1 FROM "InventoryMovement"
+      WHERE "terminalId" = ANY(${[...terminalIds]}::uuid[])
+      GROUP BY "warehouseId", "variantId", "lotId"
+      HAVING count(DISTINCT "terminalId") = ${terminalIds.length}
+    ) k`;
+  const sharedKeys = Number(shared?.n ?? 0);
+  const keys = new Set([...baseline.keys(), ...now.keys()]);
+  const changed = [...keys].filter(
+    (k) => Number(baseline.get(k) ?? 0) !== Number(now.get(k) ?? 0),
+  );
+  return check(
+    'StockBalance = suma de movimientos: el saldo bajó exactamente lo vendido, con las dos cajas sobre las mismas variantes',
+    changed.length === 0 && sharedKeys > 0,
+    changed.length > 0
+      ? `cambió la brecha en ${changed.slice(0, 3).join(', ')}`
+      : sharedKeys === 0
+        ? 'las cajas no vendieron ninguna variante en común: no hubo contención'
+        : `${sharedKeys} llaves vendidas por las ${terminalIds.length} cajas; brecha previa sin cambios en ${baseline.size} llaves (movimientos de antes del saldo)`,
+  );
+}
+
 export async function verify(
   prisma: TenantPrismaClient,
   cajas: readonly Caja[],

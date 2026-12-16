@@ -28,7 +28,7 @@ import {
 } from '../../libs/backend/feature-sync/src/testing/poc-fixtures';
 import { Caja } from './caja';
 import { seededRandom } from './flaky-transport';
-import { verify } from './verify';
+import { checkStockBalance, stockGaps, verify } from './verify';
 
 const ROOT = join(import.meta.dirname, '../..');
 if (existsSync(join(ROOT, '.env'))) process.loadEnvFile(join(ROOT, '.env'));
@@ -268,6 +268,7 @@ async function main(): Promise<void> {
   try {
     // 1. Servidor: datos de referencia y dos terminales, cada una con su rango DIAN.
     await seedReferenceData(prisma);
+    const stockBaseline = await stockGaps(prisma);
     const variant = await prisma.productVariant.findUniqueOrThrow({
       where: { id: POC_IDS.variantId },
     });
@@ -390,7 +391,15 @@ async function main(): Promise<void> {
     );
 
     // 5. Verificación contra Neon.
-    const checks = [...authResults, ...(await verify(prisma, cajas))];
+    const checks = [
+      ...authResults,
+      ...(await verify(prisma, cajas)),
+      await checkStockBalance(
+        prisma,
+        stockBaseline,
+        cajas.map((c) => c.setup.terminalId),
+      ),
+    ];
     console.log('\nResultado:');
     for (const c of checks)
       console.log(`  ${c.ok ? 'OK   ' : 'FALLA'} ${c.name} — ${c.detail}`);

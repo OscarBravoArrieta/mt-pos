@@ -33,6 +33,8 @@ Variables opcionales:
 | `SEED`            | aleatoria   | Semilla de las fallas de red (se imprime al final)                 |
 | `PORT`            | 3401        | Puerto del backend que levanta el arnés                            |
 
+Al final también verifica que `StockBalance` bajó exactamente lo que sumaron los movimientos de la corrida, con las dos cajas vendiendo la misma variante (ver «Saldo de inventario» abajo).
+
 Termina con `PRUEBA SUPERADA` (código 0) o `PRUEBA FALLIDA` (código 1). Imprime la semilla: con `SEED=<semilla>` se repite la misma secuencia de fallas. Las bases locales cifradas de las cajas quedan en la carpeta temporal del sistema.
 
 ## Prueba dentro de Electron
@@ -65,7 +67,18 @@ Usa las mismas variables que la simulación. Empaqueta `desktop-sync-caja.ts` co
 8. Solo la Caja A: el orquestador la revoca con `revoke-device`. La caja pide emparejarse, sigue vendiendo y conserva el outbox. Un código nuevo se rechaza sin gastarse si llega sin la base local, y también desde una copia de la base tomada al enrolarse, que va atrás de lo que el servidor ya recibió (`STALE_LOCAL_DATA`). La caja, con su base al día, se empareja con ese código y envía lo pendiente.
 9. Solo la Caja B: se restaura sobre su carpeta la copia de su base tomada al enrolarse, con la credencial vigente. El sync detecta que el servidor ya recibió más (`stale-local-data`), la caja no vende y la marca sobrevive al reinicio.
 
-Al final se verifica en el servidor que cada terminal tenga todas sus ventas, unas con el precio viejo y otras con el nuevo, y que el plano de control registró la revocación (quién y por qué) y los dos cambios de estado en `TenantStatusChange`. También se verifica que la venta con impuestos tenga el mismo `taxTotal` y cada `SaleLineTax` que calculó la caja, con la clase y el código DIAN del tributo, y que la venta escaneada llegue con las mismas cantidades. La base de prueba necesita las migraciones `20261211150000_change_log_triggers`, `20261212150000_change_log_taxes`, `20261212160000_sale_line_tax_dian_code`, `20261214150000_scale_label_format` y `20261214150100_change_log_barcodes` `20261214170000_change_log_users` y `20261214210000_sync_conflict_terminal_index`. El plano de control necesita `20261214200000_device_revocation`. El backend usa el puerto `PORT` (3402 por defecto).
+Al final se verifica en el servidor que cada terminal tenga todas sus ventas, unas con el precio viejo y otras con el nuevo, y que el plano de control registró la revocación (quién y por qué) y los dos cambios de estado en `TenantStatusChange`. También se verifica que la venta con impuestos tenga el mismo `taxTotal` y cada `SaleLineTax` que calculó la caja, con la clase y el código DIAN del tributo, y que la venta escaneada llegue con las mismas cantidades. Y que `StockBalance` siguió a los movimientos (ver «Saldo de inventario»). La base de prueba necesita las migraciones `20261211150000_change_log_triggers`, `20261212150000_change_log_taxes`, `20261212160000_sale_line_tax_dian_code`, `20261214150000_scale_label_format` y `20261214150100_change_log_barcodes` `20261214170000_change_log_users` y `20261214210000_sync_conflict_terminal_index`. El plano de control necesita `20261214200000_device_revocation`. El backend usa el puerto `PORT` (3402 por defecto).
+
+## Saldo de inventario
+
+La simulación y la e2e de escritorio comprueban que `StockBalance` es la suma de los movimientos. La base de prueba tiene movimientos de corridas de antes de materializar el saldo, así que no se exige brecha cero. Al empezar se toma la brecha por llave (`stockGaps` en `verify.ts`) y al final se exige la misma. Si cada venta movió el saldo exactamente lo que sumaron sus movimientos, la brecha no cambia. También se exige que las dos cajas hayan vendido al menos una misma variante, para que haya habido contención.
+
+Para ver o corregir esa brecha:
+
+```bash
+npx nx run app-backend:reconcile-stock -- --tenant offline-poc          # solo lista
+npx nx run app-backend:reconcile-stock -- --tenant offline-poc --fix    # reconstruye
+```
 
 ## Verificar tipos
 

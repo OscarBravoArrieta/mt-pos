@@ -14,6 +14,8 @@
  * - `not-paired`: nunca se emparejó.
  * - `pairing-required`: el servidor rechazó su credencial (revocada o
  *   reemplazada); hay que emparejarla de nuevo.
+ * - `suspended`: el comercio está suspendido; el sync espera a que se
+ *   reactive. La credencial se conserva.
  * - `auth`: el servidor rechazó el token por otra razón; se reintenta.
  * - `offline`: sin red.
  * - `server`: el servidor respondió con error.
@@ -25,6 +27,7 @@ export type SyncProblem =
   | 'not-configured'
   | 'not-paired'
   | 'pairing-required'
+  | 'suspended'
   | 'auth'
   | 'offline'
   | 'server';

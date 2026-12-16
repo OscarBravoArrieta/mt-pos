@@ -17,6 +17,7 @@ import { ControlPlaneTenantResolver } from './control-plane-tenant.resolver';
 import { AccessTokenSigner, accessTokenSignerFromEnv } from './access-token';
 import { ACCESS_TOKEN_SIGNER, AccessTokenGuard } from './access-token.guard';
 import { DeviceAuthService } from './device-auth/device-auth.service';
+import { DeviceAccessGate } from './device-auth/device-access';
 import { PrismaDeviceRegistry } from './device-auth/device-registry';
 import { TenantConnectionResolver } from './tenant-connection';
 import { PrismaTenantDirectory } from './tenant-directory';
@@ -49,7 +50,8 @@ class ControlPlaneShutdown implements OnModuleDestroy {
  * 1. `AccessTokenGuard` (global) valida el JWT de la caja o de la persona y
  *    pone el tenant, y el dispositivo o el usuario, en el contexto de
  *    nestjs-cls (regla 8). Lo marcado con `@Public()` no exige token.
- * 2. `DeviceAuthService` empareja cajas y les da token; `UserAuthService`
+ * 2. `DeviceAuthService` empareja cajas y les da token; `DeviceAccessGate`
+ *    le dice al sync si la caja sigue habilitada; `UserAuthService`
  *    hace el login de app-admin. Ambos firman con el mismo `AccessTokenSigner`.
  * 3. `TenantPrismaService` entrega el cliente de la base de ese tenant; la
  *    cadena sale del plano de control (`ControlPlaneTenantResolver`).
@@ -98,6 +100,13 @@ class ControlPlaneShutdown implements OnModuleDestroy {
         new DeviceAuthService(new PrismaDeviceRegistry(controlPlane), signer),
     },
     {
+      // Revocación y suspensión en el sync, sin esperar a que venza el token.
+      provide: DeviceAccessGate,
+      inject: [CONTROL_PLANE_PRISMA],
+      useFactory: (controlPlane: ControlPlanePrismaClient) =>
+        new DeviceAccessGate(new PrismaDeviceRegistry(controlPlane)),
+    },
+    {
       provide: UserAuthService,
       inject: [CONTROL_PLANE_PRISMA, ACCESS_TOKEN_SIGNER],
       useFactory: (
@@ -107,6 +116,11 @@ class ControlPlaneShutdown implements OnModuleDestroy {
     },
     { provide: APP_GUARD, useClass: AccessTokenGuard },
   ],
-  exports: [TenantPrismaService, DeviceAuthService, UserAuthService],
+  exports: [
+    TenantPrismaService,
+    DeviceAuthService,
+    DeviceAccessGate,
+    UserAuthService,
+  ],
 })
 export class TenancyModule {}

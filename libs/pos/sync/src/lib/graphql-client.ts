@@ -24,12 +24,17 @@ export class SyncTransportError extends Error {
   }
 }
 
-/** Códigos de GraphQL que significan «la identidad de la caja no sirve». */
+/**
+ * Códigos de GraphQL que significan «el servidor no acepta a esta caja
+ * ahora»: su identidad no sirve o su comercio está suspendido
+ * (`TENANT_SUSPENDED`). Hay red: no se marca offline.
+ */
 const AUTH_CODES: ReadonlySet<string> = new Set([
   'UNAUTHENTICATED',
   'DEVICE_AUTH_FAILED',
   'PAIRING_CODE_INVALID',
   'FORBIDDEN',
+  'TENANT_SUSPENDED',
 ]);
 
 /**

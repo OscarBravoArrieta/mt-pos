@@ -27,6 +27,12 @@ module.exports = {
         // Invitación de una persona a app-admin (enlace de activación).
         { entryName: 'invite-user', entryPath: './src/invite-user.ts' },
         { entryName: 'set-pin', entryPath: './src/set-pin.ts' },
+        // Revocar una caja y suspender o reactivar un comercio.
+        { entryName: 'revoke-device', entryPath: './src/revoke-device.ts' },
+        {
+          entryName: 'set-tenant-status',
+          entryPath: './src/set-tenant-status.ts',
+        },
       ],
       tsConfig: './tsconfig.app.json',
       assets: ['./src/assets'],

@@ -7,6 +7,7 @@ import {
   seedPosUser,
 } from '@mt-pos/pos-local-db/testing';
 import { SYSTEM_ROLES } from '@mt-pos/shared-authz';
+import { newId } from '@mt-pos/shared-domain';
 import { completeSale } from './complete-sale';
 import { ScanError, resolveScan, type ScanErrorCode } from './resolve-scan';
 
@@ -265,6 +266,7 @@ describe('escanear y vender', () => {
       db,
       { terminalId: TERMINAL, now: () => new Date('2026-12-14T15:00:00Z') },
       {
+        saleId: newId(),
         cashierId: CASHIER,
         lines: scans.map((s) => ({
           variantId: s.variantId,

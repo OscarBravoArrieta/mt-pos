@@ -5,7 +5,7 @@ import {
   type SaleCompletedPayload,
 } from '@mt-pos/shared-contracts';
 import { canOn } from '@mt-pos/shared-authz';
-import { isUuid, newId } from '@mt-pos/shared-domain';
+import { isUuid, isUuidV7, newId } from '@mt-pos/shared-domain';
 import {
   appendToOutbox,
   type LocalDatabase,
@@ -40,6 +40,13 @@ export interface SaleLineInput {
 }
 
 export interface CompleteSaleInput {
+  /**
+   * UUIDv7 de la venta, generado por quien cobra **antes** de cobrar
+   * (regla 3). Un reintento con el mismo `saleId` devuelve la venta ya
+   * cerrada en vez de crear otra (docs/arquitectura.md §5, «Ventas
+   * idempotentes»).
+   */
+  readonly saleId: string;
   readonly cashierId: string;
   readonly lines: readonly SaleLineInput[];
   readonly payment: {
@@ -58,7 +65,16 @@ export interface CompletedSale {
   readonly change: string;
   /** Se emitió sin red: el documento se transmite en contingencia. */
   readonly isContingency: boolean;
+  /**
+   * La venta ya existía con este `saleId` y esta llamada no escribió nada:
+   * no consumió consecutivo ni escribió evento. Puede que el tiquete no se
+   * haya impreso; reimprimir es decisión de la pantalla.
+   */
+  readonly replayed: boolean;
 }
+
+/** Venta ya cerrada en esta caja, tal como la guarda la base local. */
+export type ConfirmedSale = Omit<CompletedSale, 'replayed'>;
 
 export type SaleErrorCode =
   | 'NOT_ENROLLED'
@@ -68,6 +84,7 @@ export type SaleErrorCode =
   | 'CLOCK_NOT_VERIFIED'
   | 'STALE_LOCAL_DATA'
   | 'INVALID_INPUT'
+  | 'SALE_ID_CONFLICT'
   | 'UNKNOWN_VARIANT'
   | 'UNKNOWN_PAYMENT_METHOD'
   | 'INSUFFICIENT_PAYMENT'
@@ -115,6 +132,11 @@ function colombiaDate(at: Date): string {
  * 4. Guarda la venta local y escribe `SaleCompleted` en el outbox.
  *
  * Si algo falla, nada queda escrito y el consecutivo no se consume.
+ *
+ * Es idempotente por `input.saleId`: si esa venta ya existe y el pedido es el
+ * mismo, la devuelve con `replayed: true` sin escribir nada; si el pedido es
+ * otro, falla con `SALE_ID_CONFLICT`. Así, un reintento tras perder la
+ * respuesta (WebView recargado, app reiniciada) nunca cobra dos veces.
  */
 export async function completeSale(
   db: LocalDatabase,
@@ -124,6 +146,10 @@ export async function completeSale(
   if (input.lines.length === 0) {
     throw new SaleError('EMPTY_SALE', 'La venta no tiene productos');
   }
+  // Regla 3: el id de la venta nace en la caja, como UUIDv7.
+  if (!isUuidV7(input.saleId)) {
+    throw new SaleError('INVALID_INPUT', 'Identificador de venta inválido');
+  }
   // Datos que el servidor exige; se validan antes de consumir el consecutivo.
   if (!isUuid(input.cashierId)) {
     throw new SaleError('INVALID_INPUT', 'Cajero inválido');
@@ -132,6 +158,19 @@ export async function completeSale(
     throw new SaleError('INVALID_INPUT', 'Valor recibido inválido');
   }
   return db.transaction(async (tx) => {
+    // Primero, antes de los chequeos de reloj, base y permisos: una venta que
+    // ya existe es un hecho y se informa aunque esos chequeos hoy fallen.
+    const existing = await loadSale(tx, input.saleId);
+    if (existing) {
+      if (!sameRequest(existing, input)) {
+        throw new SaleError(
+          'SALE_ID_CONFLICT',
+          'Ya existe otra venta con este identificador',
+        );
+      }
+      return { ...existing.sale, replayed: true };
+    }
+
     const now = ctx.now();
 
     const [config] = await tx.query<{
@@ -323,7 +362,7 @@ export async function completeSale(
       );
     }
 
-    const saleId = newId();
+    const saleId = input.saleId;
     const lines = input.lines.map((l, i) => {
       const v = byId.get(l.variantId) as { name: string; price: string };
       const r = doc.lines[i];
@@ -488,8 +527,123 @@ export async function completeSale(
       total: doc.total,
       change,
       isContingency,
+      replayed: false,
     };
   });
+}
+
+/**
+ * Busca una venta cerrada en esta caja por su `saleId`, sin escribir nada.
+ * La pantalla de venta la consulta al arrancar si quedó un cobro en el aire:
+ * si existe, el cobro se confirmó; si no, se puede reintentar con el mismo id.
+ */
+export async function findCompletedSale(
+  db: LocalDatabase,
+  saleId: string,
+): Promise<ConfirmedSale | null> {
+  if (!isUuid(saleId)) return null;
+  const found = await db.transaction((tx) => loadSale(tx, saleId));
+  return found?.sale ?? null;
+}
+
+/** Venta guardada y lo que se pidió al cerrarla, para comparar un reintento. */
+interface StoredSale {
+  readonly sale: ConfirmedSale;
+  readonly cashierId: string;
+  readonly lines: readonly { variantId: string; quantity: string }[];
+  readonly payments: readonly {
+    paymentMethodId: string;
+    tendered: string | null;
+  }[];
+}
+
+async function loadSale(
+  tx: LocalTransaction,
+  saleId: string,
+): Promise<StoredSale | null> {
+  const [row] = await tx.query<{
+    cashier_id: string;
+    total: string;
+    document_prefix: string;
+    document_number: number;
+    is_contingency: number;
+    outbox_event_id: string;
+  }>(
+    `SELECT cashier_id, total, document_prefix, document_number, is_contingency,
+            outbox_event_id
+       FROM sale WHERE id = ?`,
+    [saleId],
+  );
+  if (!row) return null;
+  const lines = await tx.query<{ variant_id: string; quantity: string }>(
+    'SELECT variant_id, quantity FROM sale_line WHERE sale_id = ? ORDER BY line_number',
+    [saleId],
+  );
+  const payments = await tx.query<{
+    payment_method_id: string;
+    tendered: string | null;
+    change: string | null;
+  }>(
+    'SELECT payment_method_id, tendered, change FROM sale_payment WHERE sale_id = ? ORDER BY id',
+    [saleId],
+  );
+  return {
+    sale: {
+      saleId,
+      eventId: row.outbox_event_id,
+      documentNumber: `${row.document_prefix}${row.document_number}`,
+      total: row.total,
+      change: payments[0]?.change ?? '0.00',
+      isContingency: row.is_contingency === 1,
+    },
+    cashierId: row.cashier_id,
+    lines: lines.map((l) => ({
+      variantId: l.variant_id,
+      quantity: l.quantity,
+    })),
+    payments: payments.map((p) => ({
+      paymentMethodId: p.payment_method_id,
+      tendered: p.tendered,
+    })),
+  };
+}
+
+/**
+ * ¿El reintento pide lo mismo que la venta guardada? Mismo cajero, mismas
+ * líneas en el mismo orden (cantidades comparadas como decimales), mismo medio
+ * de pago y mismo valor recibido (sin él, el total exacto, como al cerrarla).
+ */
+function sameRequest(stored: StoredSale, input: CompleteSaleInput): boolean {
+  if (stored.cashierId !== input.cashierId) return false;
+  if (stored.lines.length !== input.lines.length) return false;
+  const sameLines = input.lines.every((l, i) => {
+    const s = stored.lines[i];
+    return (
+      s !== undefined &&
+      s.variantId === l.variantId &&
+      sameDecimal(s.quantity, l.quantity)
+    );
+  });
+  if (!sameLines) return false;
+  const [payment] = stored.payments;
+  return (
+    stored.payments.length === 1 &&
+    payment !== undefined &&
+    payment.paymentMethodId === input.payment.paymentMethodId &&
+    sameDecimal(
+      payment.tendered ?? stored.sale.total,
+      input.payment.tendered ?? stored.sale.total,
+    )
+  );
+}
+
+function sameDecimal(a: string, b: string): boolean {
+  try {
+    return new Money(a).eq(new Money(b));
+  } catch {
+    // Una cantidad ilegible en el reintento no es el mismo pedido.
+    return false;
+  }
 }
 
 type TaxRateRow = {

@@ -29,6 +29,7 @@ import {
   issuePairingCodeFromEnv,
 } from '@mt-pos/backend-tenancy';
 import type { SyncStatus } from '@mt-pos/pos-sync';
+import { newId } from '@mt-pos/shared-domain';
 import type { ClsService } from 'nestjs-cls';
 import { createControlPlanePrisma } from '../../libs/backend/tenancy/src/lib/control-plane-prisma';
 import { registerLocalTenant } from '../../libs/backend/tenancy/src/testing/local-tenant';
@@ -495,15 +496,28 @@ async function main(): Promise<void> {
     await sleep(3_000);
     const sold: string[] = [];
     let saleError = '';
+    // La última venta usa un saleId conocido: tras reiniciar se reintenta,
+    // como si la pantalla hubiera perdido la respuesta.
+    const retriedSale = {
+      saleId: newId(),
+      cashierId: POC_IDS.cashierId,
+      variantId: POC_IDS.variantId,
+      paymentMethodId: POC_IDS.paymentMethodId,
+      quantity: '1',
+    };
     for (let i = 0; i < SALES; i++) {
       try {
         const sale = await session.eval<{ documentNumber: string }>(
-          `window.__mtPosE2e.sell(${JSON.stringify({
-            cashierId: POC_IDS.cashierId,
-            variantId: POC_IDS.variantId,
-            paymentMethodId: POC_IDS.paymentMethodId,
-            quantity: String(1 + (i % 3)),
-          })})`,
+          `window.__mtPosE2e.sell(${JSON.stringify(
+            i === SALES - 1
+              ? retriedSale
+              : {
+                  cashierId: POC_IDS.cashierId,
+                  variantId: POC_IDS.variantId,
+                  paymentMethodId: POC_IDS.paymentMethodId,
+                  quantity: String(1 + (i % 3)),
+                },
+          )})`,
         );
         sold.push(sale.documentNumber);
       } catch (error) {
@@ -532,6 +546,27 @@ async function main(): Promise<void> {
       'tras reiniciar sin red conserva las ventas pendientes',
       restarted.paired && restarted.enrolled && restarted.pending === SALES,
       `pendientes ${restarted.pending}`,
+    );
+
+    // Ventas idempotentes: la pantalla, al arrancar, encuentra el cobro que
+    // quedó en el aire, y un reintento con el mismo saleId no vende otra vez.
+    const [beforeRetry] = await snapshot();
+    const found = await session.eval<{ documentNumber: string } | null>(
+      `window.__mtPosE2e.findSale(${JSON.stringify(retriedSale.saleId)})`,
+    );
+    const retried = await session.eval<{
+      documentNumber: string;
+      replayed: boolean;
+    }>(`window.__mtPosE2e.sell(${JSON.stringify(retriedSale)})`);
+    const [afterRetry] = await snapshot();
+    push(
+      'un reintento con el mismo saleId devuelve la venta sin otro consecutivo',
+      found?.documentNumber === sold[SALES - 1] &&
+        retried.replayed &&
+        retried.documentNumber === sold[SALES - 1] &&
+        afterRetry?.events === SALES &&
+        afterRetry.next_number === beforeRetry?.next_number,
+      `encontrada ${found?.documentNumber ?? 'no'}, reintento ${retried.documentNumber} (replayed ${retried.replayed}), eventos ${afterRetry?.events}`,
     );
 
     log('Vuelve la red; esperando el envío…');

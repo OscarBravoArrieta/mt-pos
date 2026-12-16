@@ -196,7 +196,8 @@ describe('pairDevice', () => {
     );
     for (const i of [1, 2, 3]) insert.run(`e${i}`, `s${i}`);
     const server = fakeServer({
-      SyncServerInfo: () => infoReply(['lastReceivedSeq', 'pairingLastLocalSeq']),
+      SyncServerInfo: () =>
+        infoReply(['lastReceivedSeq', 'pairingLastLocalSeq']),
       PairDevice: () => gqlError('LOCAL_DATA_STALE'),
     });
     const store = new MemoryStore();
@@ -256,8 +257,7 @@ describe('pairDevice', () => {
         platform: 'windows',
         appVersion: '0.1.0',
       });
-      const input = (pairCalls(server)[0].variables as { input: object })
-        .input;
+      const input = (pairCalls(server)[0].variables as { input: object }).input;
       expect(input).toMatchObject({ terminalId: DEVICE });
       expect(input).not.toHaveProperty('lastLocalSeq');
       expect(store.value?.deviceId).toBe(DEVICE);

@@ -99,8 +99,7 @@ export function createGraphqlSyncTransport(
 ): SyncTransport & SyncPuller {
   const { auth, headers = {} } = options;
   let capabilities: readonly string[] = [];
-  const receivesSeq = () =>
-    hasCapability({ capabilities }, 'lastReceivedSeq');
+  const receivesSeq = () => hasCapability({ capabilities }, 'lastReceivedSeq');
 
   async function authorized<T>(
     query: string,

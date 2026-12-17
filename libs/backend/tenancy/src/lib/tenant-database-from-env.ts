@@ -52,21 +52,73 @@ export async function withTenantDatabaseFromEnv<T>(
         `El comercio está ${found.status}`,
       );
     }
-    const resolver = new ControlPlaneTenantResolver(
-      new PrismaTenantDirectory(controlPlane),
-      connectionCipherFromEnv(env),
-    );
-    const db = new TenantPrismaClient({
-      adapter: new PrismaPg({
-        connectionString: await resolver.resolveDatabaseUrl(found.id),
-      }),
-    });
-    try {
-      return await work(db, found.slug);
-    } finally {
-      await db.$disconnect();
-    }
+    return await openTenant(controlPlane, env, found, work);
   } finally {
     await controlPlane.$disconnect();
+  }
+}
+
+/** Resultado de un comercio en `forEachTenantDatabaseFromEnv`. */
+export type TenantWorkResult<T> =
+  | { readonly tenantSlug: string; readonly ok: true; readonly value: T }
+  | {
+      readonly tenantSlug: string;
+      readonly ok: false;
+      readonly error: unknown;
+    };
+
+/**
+ * Corre `work` en la base de cada comercio `ACTIVE` o `SUSPENDED` que ya
+ * tiene base, uno tras otro y en orden de slug. El fallo de uno no detiene a
+ * los demás: queda en su resultado.
+ */
+export async function forEachTenantDatabaseFromEnv<T>(
+  env: Env,
+  work: (db: TenantPrismaClient, tenantSlug: string) => Promise<T>,
+): Promise<TenantWorkResult<T>[]> {
+  const controlPlane = createControlPlanePrisma(env);
+  try {
+    const tenants = await controlPlane.tenant.findMany({
+      where: {
+        status: { in: ['ACTIVE', 'SUSPENDED'] },
+        database: { isNot: null },
+      },
+      select: { id: true, slug: true },
+      orderBy: { slug: 'asc' },
+    });
+    const results: TenantWorkResult<T>[] = [];
+    for (const tenant of tenants) {
+      try {
+        const value = await openTenant(controlPlane, env, tenant, work);
+        results.push({ tenantSlug: tenant.slug, ok: true, value });
+      } catch (error) {
+        results.push({ tenantSlug: tenant.slug, ok: false, error });
+      }
+    }
+    return results;
+  } finally {
+    await controlPlane.$disconnect();
+  }
+}
+
+async function openTenant<T>(
+  controlPlane: ReturnType<typeof createControlPlanePrisma>,
+  env: Env,
+  tenant: { readonly id: string; readonly slug: string },
+  work: (db: TenantPrismaClient, tenantSlug: string) => Promise<T>,
+): Promise<T> {
+  const resolver = new ControlPlaneTenantResolver(
+    new PrismaTenantDirectory(controlPlane),
+    connectionCipherFromEnv(env),
+  );
+  const db = new TenantPrismaClient({
+    adapter: new PrismaPg({
+      connectionString: await resolver.resolveDatabaseUrl(tenant.id),
+    }),
+  });
+  try {
+    return await work(db, tenant.slug);
+  } finally {
+    await db.$disconnect();
   }
 }

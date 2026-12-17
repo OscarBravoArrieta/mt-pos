@@ -1541,6 +1541,9 @@ model ChangeLog {
   changedAt DateTime @default(now())
 
   @@index([branchId, version])
+  /// Compactación (`app-backend:compact-change-log`): fila más nueva de la
+  /// misma entidad.
+  @@index([entity, entityId, version])
 }
 
 /// Idempotencia del push: cada evento de la outbox se aplica una sola vez.

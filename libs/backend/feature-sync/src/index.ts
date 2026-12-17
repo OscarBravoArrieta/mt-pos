@@ -22,3 +22,12 @@ export {
   type StockKey,
   type StockReconcileReport,
 } from './lib/stock/stock-reconcile';
+export {
+  CHANGE_LOG_COMPACTION_BATCH,
+  CHANGE_LOG_COMPACTION_HORIZON_DAYS,
+  CHANGE_LOG_COMPACTION_INDEX,
+  ChangeLogCompactionError,
+  compactChangeLog,
+  type ChangeLogCompactionErrorCode,
+  type ChangeLogCompactionReport,
+} from './lib/change-log/change-log-compaction';

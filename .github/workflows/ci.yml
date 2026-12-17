@@ -42,4 +42,6 @@ jobs:
           npx prisma validate --schema libs/backend/tenancy/prisma/tenant/schema.prisma
           npx prisma validate --schema libs/backend/tenancy/prisma/control-plane/schema.prisma
 
-      - run: npx nx affected -t lint test build
+      # typecheck: Vitest no verifica tipos y las librerías no tienen build
+      # (target inferido por tools/nx/typecheck-plugin.cjs).
+      - run: npx nx affected -t lint test typecheck build

@@ -61,6 +61,7 @@ Arquitectura completa y el porqué de cada decisión: `docs/arquitectura.md`. L�
 - Instalar: `npm ci`
 - Probar lo afectado: `npx nx affected -t test`
 - Lint: `npx nx affected -t lint`
+- Tipos: `npx nx affected -t typecheck` (Vitest no verifica tipos; incluye `tools/*`)
 - Validar esquemas: `npx prisma validate --schema libs/backend/tenancy/prisma/tenant/schema.prisma` (y `.../control-plane/schema.prisma`)
 - Backend: `npx nx serve app-backend` (http://localhost:3000/api)
 - Panel de administración: `npx nx serve app-admin` (http://localhost:4200; qué revisar en `docs/configuracionInicial.md`)

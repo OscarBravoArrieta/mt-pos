@@ -63,6 +63,23 @@ describe('App', () => {
     expect(status?.querySelector('a')?.getAttribute('href')).toBe('/emparejar');
   });
 
+  it('si este equipo no puede leer la credencial, lo dice sin culpar al servidor', async () => {
+    const bridge = new FakeSyncBridge();
+    bridge.current = syncStatus({
+      paired: false,
+      terminalId: null,
+      problem: 'credential-unreadable',
+    });
+    const fixture = await render(bridge);
+
+    const status = (fixture.nativeElement as HTMLElement).querySelector(
+      'pos-sync-indicator [role="status"]',
+    );
+    expect(status?.textContent).toContain('no puede leer la credencial');
+    expect(status?.textContent).not.toContain('servidor');
+    expect(status?.querySelector('a')?.getAttribute('href')).toBe('/emparejar');
+  });
+
   it('recién emparejada avisa que descarga sus datos', async () => {
     const bridge = new FakeSyncBridge();
     bridge.current = syncStatus({ enrolled: false });

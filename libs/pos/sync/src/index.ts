@@ -30,6 +30,8 @@ export {
 export {
   DeviceSession,
   pairDevice,
+  readCredential,
+  type CredentialRead,
   type DeviceCredential,
   type DeviceCredentialStore,
   type DeviceSessionOptions,

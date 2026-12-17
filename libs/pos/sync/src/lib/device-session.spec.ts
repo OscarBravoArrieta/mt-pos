@@ -356,6 +356,20 @@ describe('DeviceSession', () => {
     expect(server.calls).toHaveLength(0);
   });
 
+  it('credencial ilegible: error de autenticación CREDENTIAL_UNREADABLE, sin ir a la red ni tocarla', async () => {
+    const server = fakeServer({});
+    const store = new MemoryStore(CREDENTIAL);
+    store.unreadable = true;
+    const { session: s } = session(server, store);
+    await expect(s.accessToken()).rejects.toMatchObject({
+      kind: 'auth',
+      code: 'CREDENTIAL_UNREADABLE',
+    });
+    expect(server.calls).toHaveLength(0);
+    expect(store.value).toEqual(CREDENTIAL);
+    expect(store.rejectedValue).toBeNull();
+  });
+
   it('secreto rechazado: aparta la credencial como rechazada (hay que emparejar de nuevo)', async () => {
     const server = fakeServer({
       DeviceToken: () => gqlError('DEVICE_AUTH_FAILED'),

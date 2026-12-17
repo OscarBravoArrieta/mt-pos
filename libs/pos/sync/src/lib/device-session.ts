@@ -50,7 +50,10 @@ export interface DeviceCredential {
  * credencial nueva ni quede pisado por la vieja.
  */
 export interface DeviceCredentialStore {
-  /** Credencial activa; `null` si la caja no está emparejada. */
+  /**
+   * Credencial activa; `null` si la caja no está emparejada. Lanza si existe
+   * pero no se puede leer: quien la usa la lee con `readCredential`.
+   */
   load(): Promise<DeviceCredential | null>;
   /** Guarda la credencial activa y luego descarta la rechazada. */
   save(credential: DeviceCredential): Promise<void>;
@@ -101,6 +104,30 @@ const DEVICE_TOKEN_MUTATION = `mutation DeviceToken($input: DeviceTokenInput!) {
  *   `pairingLastLocalSeq` en `syncServerInfo`: un backend anterior rechazaría
  *   el campo y la caja no podría emparejarse.
  */
+/**
+ * Credencial activa leída sin lanzar: `unreadable` si el archivo existe pero
+ * no se puede descifrar o está dañado (otra llave del sistema, disco). Una
+ * caja así perdió su credencial: debe emparejarse de nuevo con su base (con
+ * `--replace`). No es falta de red, y la venta sigue (regla 1).
+ */
+export type CredentialRead =
+  | { readonly status: 'ok'; readonly credential: DeviceCredential }
+  | { readonly status: 'missing' }
+  | { readonly status: 'unreadable' };
+
+export async function readCredential(
+  store: DeviceCredentialStore,
+): Promise<CredentialRead> {
+  let credential: DeviceCredential | null;
+  try {
+    credential = await store.load();
+  } catch {
+    // Sin el detalle: el mensaje del sistema podría traer el contenido.
+    return { status: 'unreadable' };
+  }
+  return credential ? { status: 'ok', credential } : { status: 'missing' };
+}
+
 export async function pairDevice(options: {
   readonly endpoint: GraphqlEndpoint;
   readonly store: DeviceCredentialStore;
@@ -187,6 +214,7 @@ export interface DeviceSessionOptions {
  * Token de acceso de la caja para el worker de sync.
  *
  * - Sin credencial: `SyncTransportError('auth', …, 'NOT_PAIRED')`.
+ * - Credencial ilegible: `SyncTransportError('auth', …, 'CREDENTIAL_UNREADABLE')`.
  * - Secreto rechazado (`DEVICE_AUTH_FAILED`: caja revocada, reemplazada o
  *   tenant cancelado): aparta la credencial como rechazada y la caja debe
  *   emparejarse de nuevo. Los eventos quedan en el outbox; nada se pierde.
@@ -264,14 +292,22 @@ export class DeviceSession implements AccessTokenProvider {
   }
 
   private async requestToken(): Promise<string> {
-    const credential = await this.options.store.load();
-    if (!credential) {
+    const read = await readCredential(this.options.store);
+    if (read.status === 'unreadable') {
+      throw new SyncTransportError(
+        'auth',
+        'La credencial de la caja no se puede leer',
+        'CREDENTIAL_UNREADABLE',
+      );
+    }
+    if (read.status === 'missing') {
       throw new SyncTransportError(
         'auth',
         'La caja no está emparejada',
         'NOT_PAIRED',
       );
     }
+    const credential = read.credential;
     const generation = this.generation;
     let response: DeviceTokenResponse;
     try {

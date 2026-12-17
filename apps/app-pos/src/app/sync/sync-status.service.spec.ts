@@ -39,6 +39,11 @@ describe('SyncStatusService', () => {
     await service.refresh();
     expect(service.needsPairing()).toBe(true);
 
+    // Credencial ilegible: también se empareja de nuevo.
+    bridge.current = syncStatus({ problem: 'credential-unreadable' });
+    await service.refresh();
+    expect(service.needsPairing()).toBe(true);
+
     bridge.current = syncStatus({ problem: 'offline', pending: 3 });
     await service.refresh();
     expect(service.needsPairing()).toBe(false);

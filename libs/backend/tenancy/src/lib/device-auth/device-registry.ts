@@ -3,9 +3,10 @@
  * puerto estrecho para probar `DeviceAuthService` sin base de datos; la
  * implementación real usa el cliente Prisma del plano de control.
  */
-import type {
-  PrismaClient as ControlPlanePrismaClient,
-  TenantStatus,
+import {
+  Prisma,
+  type PrismaClient as ControlPlanePrismaClient,
+  type TenantStatus,
 } from '../../generated/control-plane/client';
 
 export interface TenantRecord {
@@ -103,7 +104,12 @@ export abstract class DeviceRegistry {
     tenantId: string,
   ): Promise<string | null>;
   abstract findDevice(deviceId: string): Promise<DeviceRecord | null>;
-  abstract createPairingCode(code: NewPairingCode): Promise<void>;
+  /**
+   * Guarda el código y vence los que la terminal no ha canjeado, todo o
+   * nada: solo sirve el último emitido. Así un código anterior (mal digitado,
+   * repetido) no reemplaza la credencial de una caja recién emparejada.
+   */
+  abstract createPairingCode(code: NewPairingCode, now: Date): Promise<void>;
   /** Lee un código sin gastarlo; `null` si no existe, venció o ya se usó. */
   abstract findPairingCode(
     codeHash: string,
@@ -193,8 +199,22 @@ export class PrismaDeviceRegistry extends DeviceRegistry {
       : null;
   }
 
-  async createPairingCode(code: NewPairingCode): Promise<void> {
-    await this.controlPlane.devicePairingCode.create({ data: code });
+  async createPairingCode(code: NewPairingCode, now: Date): Promise<void> {
+    await this.controlPlane.$transaction(async (tx) => {
+      // Dos emisiones simultáneas para la misma terminal van en fila: si no,
+      // cada una vencería los códigos sin ver el de la otra y quedarían dos
+      // vivos. El bloqueo es por terminal y se suelta al confirmar.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`pairing:${code.terminalId}`}))`;
+      await tx.devicePairingCode.updateMany({
+        where: {
+          terminalId: code.terminalId,
+          usedAt: null,
+          expiresAt: { gt: now },
+        },
+        data: { expiresAt: now },
+      });
+      await tx.devicePairingCode.create({ data: code });
+    });
   }
 
   findPairingCode(
@@ -244,7 +264,7 @@ export class PrismaDeviceRegistry extends DeviceRegistry {
         }
         const existing = await tx.deviceRegistration.findUnique({
           where: { id: code.terminalId },
-          select: { tenantId: true, revokedAt: true },
+          select: { tenantId: true, revokedAt: true, credentialHash: true },
         });
         if (existing) {
           const active = existing.revokedAt === null;
@@ -274,15 +294,32 @@ export class PrismaDeviceRegistry extends DeviceRegistry {
           revokedBy: null,
           revokeReason: null,
         };
-        await tx.deviceRegistration.upsert({
-          where: { id: code.terminalId },
-          create: {
-            id: code.terminalId,
-            tenantId: code.tenantId,
-            ...registration,
-          },
-          update: registration,
-        });
+        // Sin registro, `create`: si otro canje de la misma terminal (con otro
+        // código) se confirma antes, la llave única lo rechaza en vez de pisar
+        // su credencial.
+        if (existing) {
+          // Solo si sigue como se leyó: otro canje de la misma terminal (con
+          // otro código) que se confirmó antes no se pisa en silencio.
+          const updated = await tx.deviceRegistration.updateMany({
+            where: {
+              id: code.terminalId,
+              credentialHash: existing.credentialHash,
+              revokedAt: existing.revokedAt,
+            },
+            data: registration,
+          });
+          if (updated.count !== 1) {
+            throw new RedemptionAborted({ outcome: 'ALREADY_PAIRED' });
+          }
+        } else {
+          await tx.deviceRegistration.create({
+            data: {
+              id: code.terminalId,
+              tenantId: code.tenantId,
+              ...registration,
+            },
+          });
+        }
         return {
           outcome: 'PAIRED' as const,
           deviceId: code.terminalId,
@@ -292,6 +329,13 @@ export class PrismaDeviceRegistry extends DeviceRegistry {
     } catch (error) {
       // El rollback deja el código sin usar; el resultado viaja en el error.
       if (error instanceof RedemptionAborted) return error.result;
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        // Otro canje de la terminal ganó (ver arriba).
+        return { outcome: 'ALREADY_PAIRED' };
+      }
       throw error;
     }
   }

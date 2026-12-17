@@ -171,16 +171,20 @@ export async function issuePairingCode(
     );
   }
   const code = generatePairingCode();
-  const expiresAt = new Date(clock().getTime() + PAIRING_CODE_TTL_MS);
-  await registry.createPairingCode({
-    tenantId: tenant.id,
-    terminalId: terminal.id,
-    terminalName: terminal.name,
-    codeHash: hashSecret(normalizePairingCode(code) as string),
-    replace: input.replace,
-    createdBy: operatorId,
-    expiresAt,
-  });
+  const now = clock();
+  const expiresAt = new Date(now.getTime() + PAIRING_CODE_TTL_MS);
+  await registry.createPairingCode(
+    {
+      tenantId: tenant.id,
+      terminalId: terminal.id,
+      terminalName: terminal.name,
+      codeHash: hashSecret(normalizePairingCode(code) as string),
+      replace: input.replace,
+      createdBy: operatorId,
+      expiresAt,
+    },
+    now,
+  );
   return { code, expiresAt, tenantId: tenant.id, terminalName: terminal.name };
 }
 

@@ -129,6 +129,10 @@ Cada caja tiene su propia base SQLite y registra todo como eventos inmutables. L
 - **Consulta.** `syncPull(terminalId, sinceVersion, limit)` devuelve `{ toVersion, hasMore, changes[] }`.
   - Cada cambio trae la fila vigente, una sola vez por página y en orden de versión.
   - Solo llega lo global, lo de la sucursal de la caja, su propia terminal y sus rangos. Un rango de otra terminal llega sin datos.
+  - **Rangos: no se mueven, se parten (decidido el 17 dic 2026; regla 6).**
+    - Un rango asignado a una terminal no cambia de terminal: el trigger `NumberingRange_keep_terminal` lo rechaza (migración `20261217180000_numbering_range_keeps_terminal`). El servidor no sabe cuántos números consumió la caja, porque `nextNumber` lo mueve solo la venta y puede haber ventas sin red. Si el rango pasara a otra caja, esa caja repetiría números. Para pasar números a otra caja, se cierra el rango en la anterior y se crea uno nuevo, con otro `rangeFrom`. app-admin debe ofrecer esa operación y no la de mover.
+    - Se permite asignar un rango sin terminal, si ningún documento fiscal lo usó, y que un rango quede sin terminal porque su terminal se borró. Una terminal con ventas sincronizadas no se puede borrar (`Sale` la referencia con `RESTRICT`).
+    - Cuando un rango cambia de terminal en esos casos, se anota además como global (`branchId` nulo). Le llega a todas las cajas, pero solo la dueña recibe los datos; las demás lo desactivan o no tienen nada que desactivar. Si una terminal cambia de sucursal, sus rangos se anotan con la nueva, para que la carga desde 0 los traiga (migración `20261217170000_change_log_range_moves`, que además rellenó una fila global por rango).
   - Con `sinceVersion = 0` llega todo: es la carga inicial. La migración rellenó la bitácora con lo que ya existía. La compactación (abajo) no cambia eso: esa misma consulta sirve de recarga completa mientras no se poden las filas de borrado.
 - **En la caja.** Cada página se aplica en una transacción local junto con `sync_state.last_pulled_version`.
   - La primera página enrola la caja (`terminal_config`).

@@ -109,4 +109,4 @@ npx nx run app-backend:reconcile-stock -- --tenant offline-poc --fix    # recons
 
 ## Verificar tipos
 
-`tsx` no verifica tipos: `npx tsc -p tools/offline-poc/tsconfig.json`.
+`tsx` no verifica tipos: `npx nx typecheck tools-offline-poc` (también lo corre el CI).

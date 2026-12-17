@@ -178,7 +178,7 @@ Estas decisiones no estaban en `arquitectura.md`. Conviene confirmarlas.
 11. **CI sin Nx Cloud (28 de noviembre).** El workspace de Nx Cloud no se reclamó a tiempo y el CI fallaba con un 401. Se quitó `nxCloudId` de `nx.json`, y `.github/workflows/ci.yml` corre en GitHub Actions con Node 26:
     - `nx format:check`;
     - `prisma validate` de los dos esquemas;
-    - `nx affected -t lint test build`, con la base calculada por `nrwl/nx-set-shas`.
+    - `nx affected -t lint test typecheck build`, con la base calculada por `nrwl/nx-set-shas`.
 
     Prettier usa `endOfLine: "auto"` para que `format:check` no falle en Windows por CRLF. Si el equipo crece y el CI se vuelve lento, se puede reconectar Nx Cloud para la caché remota.
 
@@ -196,7 +196,7 @@ Estas decisiones no estaban en `arquitectura.md`. Conviene confirmarlas.
   - `shared-tax` tiene el motor de impuestos (ver `docs/specs/motor-impuestos.md`).
 - **Generador de las tablas locales de la caja.** `local-sync.sql` dice que la copia local de las tablas del tenant se genera desde `schema.prisma`. Para la prueba offline se escribieron a mano tablas mínimas (`002-pos-sales.sql`: terminal, catálogo, medio de pago, venta, líneas y pagos; decidido el 1 dic 2026). El generador queda pendiente y las reemplazará cuando el modelo local crezca.
 - **SQLCipher en la caja:** resuelto en Electron el 1 dic 2026. `better-sqlite3-multiple-ciphers` 13.2.0, binarios N-API precompilados, sin compilar nada; formato SQLCipher 4 y llave en `safeStorage` (`apps/app-pos-desktop/src/local-db`). Android resuelto el 15 dic 2026: `@capacitor-community/sqlite` 9.0.0 con SQLCipher, frase de paso aleatoria guardada por el plugin con el Keystore (`libs/pos/mobile-runtime`).
-- **Verificación de tipos de las librerías en CI.** Las librerías no tienen target `build` ni `typecheck`, y Vitest no verifica tipos: un error de tipos en una librería o en sus pruebas pasa el CI. Hoy se detecta solo con `npx tsc -p <lib>/tsconfig.lib.json --noEmit` (y `tsconfig.spec.json`). Conviene agregar un target `typecheck` y correrlo en el CI.
+- ~~**Verificación de tipos de las librerías en CI.**~~ Resuelta el 17 dic 2026. El plugin local `tools/nx/typecheck-plugin.cjs` agrega el target `typecheck` (`tsc -p … --noEmit` sobre `tsconfig.lib.json`, `tsconfig.app.json` y `tsconfig.spec.json`) a cada proyecto que los tenga. También crea un proyecto `tools-<nombre>` por cada `tools/*/tsconfig.json`. El CI lo corre con `nx affected`. No se usa `@nx/js/typescript` porque exige project references. Al activarlo aparecieron 7 errores ocultos en pruebas de permisos (`ability.can` con `subject(…)`), que ahora usan `canOn()`.
 - **Generador de UUIDv7:** resuelto el 30 nov 2026. `uuid` 14.0.3, envuelto en `newId()` de `shared-domain` (la única puerta a la librería).
 - **Librería decimal:** resuelto. Se eligió `decimal.js` 10.6.0 (versión exacta), la misma que usa Prisma por dentro. La usa `shared-tax` con una configuración propia (`ROUND_HALF_UP`) y valores como `string`, nunca `number`.
 - **Plataforma Android de `app-movil`.** Se agrega en la fase 3.
@@ -208,6 +208,7 @@ Estas decisiones no estaban en `arquitectura.md`. Conviene confirmarlas.
 npm ci                                   # instalar
 npx nx run-many -t build lint test       # verificar todo
 npx nx affected -t test                  # probar lo afectado
+npx nx affected -t typecheck             # verificar tipos de lo afectado (también tools/*)
 npx nx serve app-backend                 # backend en http://localhost:3000/api
 npx nx serve app-admin                   # panel de administración en http://localhost:4200
 npx nx serve app-pos                     # caja en el navegador

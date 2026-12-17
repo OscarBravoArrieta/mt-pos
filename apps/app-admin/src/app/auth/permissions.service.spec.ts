@@ -6,7 +6,7 @@ import {
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
-import { subject } from '@casl/ability';
+import { canOn } from '@mt-pos/shared-authz';
 import { AuthService } from './auth.service';
 import { PermissionsService, requirePermission } from './permissions.service';
 
@@ -62,12 +62,8 @@ describe('PermissionsService', () => {
     expect(permissions.can('read', 'Product')).toBe(true);
     expect(permissions.can('void', 'Sale')).toBe(false);
     const ability = permissions.ability();
-    expect(ability.can('create', subject('Sale', { cashierId: ANA }))).toBe(
-      true,
-    );
-    expect(ability.can('create', subject('Sale', { cashierId: 'otro' }))).toBe(
-      false,
-    );
+    expect(canOn(ability, 'create', 'Sale', { cashierId: ANA })).toBe(true);
+    expect(canOn(ability, 'create', 'Sale', { cashierId: 'otro' })).toBe(false);
   });
 
   it('recarga con cada token nuevo y limpia al cerrar sesión', async () => {

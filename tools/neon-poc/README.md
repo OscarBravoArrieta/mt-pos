@@ -40,4 +40,4 @@ npx tsx --expose-gc --max-old-space-size=4096 --tsconfig tsconfig.base.json tool
 
 ## Verificar tipos
 
-`npx tsc -p tools/neon-poc/tsconfig.json`.
+`npx nx typecheck tools-neon-poc` (también lo corre el CI).

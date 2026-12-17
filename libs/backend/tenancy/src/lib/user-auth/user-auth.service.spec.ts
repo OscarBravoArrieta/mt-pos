@@ -79,6 +79,30 @@ class MemoryUserRegistry extends UserRegistry {
     await this.createRefreshToken(next);
     return true;
   }
+  async findRefreshTokenById(id: string) {
+    return this.tokens.find((t) => t.id === id) ?? null;
+  }
+  async reissueRefreshToken(
+    presentedId: string,
+    unusedId: string,
+    next: NewRefreshToken,
+    now: Date,
+  ) {
+    const unused = this.tokens.findIndex(
+      (t) => t.id === unusedId && t.revokedAt === null && t.replacedById === null,
+    );
+    const presented = this.tokens.findIndex(
+      (t) => t.id === presentedId && t.replacedById === unusedId,
+    );
+    if (unused < 0 || presented < 0) return false;
+    this.tokens[unused] = { ...this.tokens[unused], revokedAt: now };
+    this.tokens[presented] = {
+      ...this.tokens[presented],
+      replacedById: next.id,
+    };
+    await this.createRefreshToken(next);
+    return true;
+  }
   async revokeFamily(familyId: string, now: Date) {
     this.revokeWhere((t) => t.familyId === familyId, now);
   }
@@ -342,16 +366,78 @@ describe('UserAuthService.selectTenant y refresh', () => {
     await rejectsWith(service.refresh('desconocido'), 'INVALID_SESSION');
   });
 
-  it('reusar un refresh ya rotado revoca toda la sesión', async () => {
+  it('reusar un refresh cuyo sucesor ya se usó revoca toda la sesión', async () => {
     const { service, registry, advance } = setup();
     const first = await login(service);
     const second = await service.refresh(first.refresh.token);
     advance(ROTATION_GRACE_MS);
+    const third = await service.refresh(second.refresh.token);
     // Alguien presenta el token viejo (copia robada).
     await rejectsWith(service.refresh(first.refresh.token), 'INVALID_SESSION');
     expect(registry.tokens.every((t) => t.revokedAt !== null)).toBe(true);
     // El legítimo también queda fuera: debe ingresar de nuevo.
-    await rejectsWith(service.refresh(second.refresh.token), 'INVALID_SESSION');
+    await rejectsWith(service.refresh(third.refresh.token), 'INVALID_SESSION');
+  });
+
+  it('respuesta perdida: si nadie usó el sucesor, el token viejo sigue la sesión', async () => {
+    const { service, registry, advance } = setup([
+      { id: T1, status: 'ACTIVE' },
+      { id: T2, status: 'ACTIVE' },
+    ]);
+    const first = await login(service, { keepLoggedIn: true });
+    const chosen = await service.selectTenant(first.refresh.token, T2);
+    // La respuesta con la cookie nueva no llegó: el navegador sigue con la
+    // vieja y vuelve a refrescar pasado el margen de las dos pestañas.
+    advance(60 * 1000);
+    const recovered = await service.refresh(first.refresh.token);
+    // Sigue desde el sucesor: el comercio que se eligió y la misma sesión.
+    expect(signedIn(recovered.session).tenant.id).toBe(T2);
+    expect(recovered.refresh.persistent).toBe(true);
+    const byToken = (token: string) =>
+      registry.tokens.find((t) => t.tokenHash === hashSecret(token));
+    const lost = byToken(chosen.refresh.token);
+    expect(lost?.revokedAt).not.toBeNull();
+    expect(lost?.replacedById).toBeNull();
+    expect(byToken(first.refresh.token)?.replacedById).toBe(
+      byToken(recovered.refresh.token)?.id,
+    );
+    expect(byToken(recovered.refresh.token)?.familyId).toBe(lost?.familyId);
+    await expect(
+      service.refresh(recovered.refresh.token),
+    ).resolves.toBeDefined();
+  });
+
+  it('presentar el sucesor anulado por una recuperación revoca la sesión', async () => {
+    const { service, registry, advance } = setup();
+    const first = await login(service);
+    // El dueño recibió el sucesor, pero una copia del token viejo se adelanta.
+    const owner = await service.refresh(first.refresh.token);
+    advance(ROTATION_GRACE_MS);
+    const copy = await service.refresh(first.refresh.token);
+    // Cuando el dueño usa el suyo, hay dos copias de la sesión: se revoca.
+    await rejectsWith(service.refresh(owner.refresh.token), 'INVALID_SESSION');
+    expect(registry.tokens.every((t) => t.revokedAt !== null)).toBe(true);
+    await rejectsWith(service.refresh(copy.refresh.token), 'INVALID_SESSION');
+    // Y el token viejo ya no recupera nada.
+    await rejectsWith(service.refresh(first.refresh.token), 'INVALID_SESSION');
+  });
+
+  it('la recuperación no revive una sesión cerrada ni un sucesor vencido', async () => {
+    const { service, registry, advance } = setup();
+    const closed = await login(service);
+    await service.refresh(closed.refresh.token);
+    await service.logout(closed.refresh.token);
+    advance(ROTATION_GRACE_MS);
+    await rejectsWith(service.refresh(closed.refresh.token), 'INVALID_SESSION');
+
+    const browser = await login(service);
+    await service.refresh(browser.refresh.token);
+    advance(BROWSER_SESSION_MS);
+    await rejectsWith(
+      service.refresh(browser.refresh.token),
+      'INVALID_SESSION',
+    );
+    expect(registry.tokens.every((t) => t.revokedAt !== null)).toBe(true);
   });
 
   it('dos pestañas que refrescan a la vez: la segunda falla sin revocar la sesión', async () => {

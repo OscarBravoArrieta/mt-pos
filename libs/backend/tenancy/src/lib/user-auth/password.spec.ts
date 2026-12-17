@@ -8,6 +8,19 @@ import {
   verifyPassword,
 } from './password';
 
+// scrypt real, envuelto para contar cuántas veces se calcula.
+const scryptCalls = vi.hoisted(() => ({ count: 0 }));
+vi.mock('node:crypto', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:crypto')>();
+  return {
+    ...actual,
+    scrypt: (...args: Parameters<typeof actual.scrypt>) => {
+      scryptCalls.count += 1;
+      return actual.scrypt(...args);
+    },
+  };
+});
+
 // Parámetros bajos para que las pruebas sean rápidas; los reales, una vez.
 const FAST = { log2N: 10, r: 8, p: 1 };
 
@@ -39,7 +52,7 @@ describe('hashPassword y verifyPassword', () => {
     await expect(verifyPassword(decomposed, stored)).resolves.toBe(true);
   });
 
-  it('lo que no es un hash nunca verifica (el «!» de un invitado)', async () => {
+  it('lo que no es un hash nunca verifica (el «!» de un invitado) y tarda lo mismo', async () => {
     for (const stored of [
       '!',
       '',
@@ -47,15 +60,21 @@ describe('hashPassword y verifyPassword', () => {
       'bcrypt$10$8$1$a$b',
       'scrypt$40$8$1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
     ]) {
+      await dummyPasswordHash();
+      const before = scryptCalls.count;
       await expect(verifyPassword('cualquier-cosa', stored)).resolves.toBe(
         false,
       );
+      // Calcula scrypt igual (contra el hash de relleno): la cuenta sin
+      // activar tarda lo mismo que una real y no se puede distinguir.
+      expect(scryptCalls.count - before).toBe(1);
       expect(isPasswordHash(stored)).toBe(false);
     }
     expect(isPasswordHash(await hashPassword('una-contraseña', FAST))).toBe(
       true,
     );
-  });
+    // Cinco verificaciones con los parámetros reales (N = 2^17).
+  }, 30_000);
 
   it('needsRehash avisa cuando los parámetros guardados son más bajos', async () => {
     const weak = await hashPassword('una-contraseña', FAST);

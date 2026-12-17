@@ -5,7 +5,9 @@
 // caso lo avisan en la salida. Las de impuestos necesitan además la migración
 // 20261212150000_change_log_taxes, y las de códigos de barras las migraciones
 // 20261214150000_scale_label_format y 20261214150100_change_log_barcodes, y
-// las de usuarios la migración 20261214170000_change_log_users.
+// las de usuarios la migración 20261214170000_change_log_users. Las de rangos
+// y terminales, las migraciones 20261217170000_change_log_range_moves y
+// 20261217180000_numbering_range_keeps_terminal.
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { BadRequestException } from '@nestjs/common';
@@ -44,6 +46,8 @@ async function changeLogTriggers(): Promise<{
   taxes: boolean;
   barcodes: boolean;
   users: boolean;
+  rangeMoves: boolean;
+  rangeKeepsTerminal: boolean;
 }> {
   const cls = { get: () => POC_TENANT_ID } as unknown as ClsService;
   const probe = new TenantPrismaService(
@@ -55,13 +59,23 @@ async function changeLogTriggers(): Promise<{
     const rows = await prisma.$queryRaw<{ tgname: string }[]>`
       SELECT tgname FROM pg_trigger
       WHERE tgname IN ('ProductVariant_change_log', 'ProductTax_change_log',
-                       'Barcode_change_log', 'User_change_log')`;
+                       'Barcode_change_log', 'User_change_log',
+                       'NumberingRange_keep_terminal')`;
     const names = new Set(rows.map((r) => r.tgname));
+    // 20261217170000_change_log_range_moves solo cambia el cuerpo de la función.
+    const [moves] = await prisma.$queryRaw<{ found: boolean }[]>`
+      SELECT EXISTS (
+        SELECT 1 FROM pg_proc
+        WHERE proname = 'change_log_numbering_range'
+          AND prosrc LIKE '%IS DISTINCT FROM NEW."terminalId"%'
+      ) AS found`;
     return {
       base: names.has('ProductVariant_change_log'),
       taxes: names.has('ProductTax_change_log'),
       barcodes: names.has('Barcode_change_log'),
       users: names.has('User_change_log'),
+      rangeMoves: moves?.found === true,
+      rangeKeepsTerminal: names.has('NumberingRange_keep_terminal'),
     };
   } finally {
     await probe.onModuleDestroy();
@@ -70,7 +84,14 @@ async function changeLogTriggers(): Promise<{
 
 const triggers = hasDatabase
   ? await changeLogTriggers()
-  : { base: false, taxes: false, barcodes: false, users: false };
+  : {
+      base: false,
+      taxes: false,
+      barcodes: false,
+      users: false,
+      rangeMoves: false,
+      rangeKeepsTerminal: false,
+    };
 const migrated = triggers.base;
 if (hasDatabase && !migrated) {
   console.warn(
@@ -89,6 +110,15 @@ if (hasDatabase && migrated && !triggers.users) {
 if (hasDatabase && migrated && !triggers.barcodes) {
   console.warn(
     'syncPull: se saltan las pruebas de códigos de barras; faltan las migraciones 20261214150000_scale_label_format y 20261214150100_change_log_barcodes en la base de TENANT_DATABASE_URL.',
+  );
+}
+if (
+  hasDatabase &&
+  migrated &&
+  (!triggers.rangeMoves || !triggers.rangeKeepsTerminal)
+) {
+  console.warn(
+    'syncPull: se saltan las pruebas de rangos y terminales; faltan las migraciones 20261217170000_change_log_range_moves y 20261217180000_numbering_range_keeps_terminal en la base de TENANT_DATABASE_URL.',
   );
 }
 
@@ -256,43 +286,116 @@ describe.skipIf(!migrated)('syncPull contra la base real', () => {
     }
   });
 
-  it('un rango que pasa a otra terminal llega sin datos', async () => {
-    const since = await latestVersion();
-    const rangeId = newId();
-    await prisma.numberingRange.create({
-      data: {
-        id: rangeId,
-        terminalId: terminal.terminalId,
-        documentType: 'POS_EQUIVALENT',
-        prefix: `M${rangeId.slice(-8).toUpperCase()}`,
-        resolutionNumber: 'POC-0001',
-        resolutionDate: new Date('2026-01-01T05:00:00Z'),
-        rangeFrom: 1,
-        rangeTo: 10,
-        nextNumber: 1,
-        validFrom: new Date('2026-01-01T05:00:00Z'),
-        validTo: new Date('2027-12-31T05:00:00Z'),
-      },
-    });
-    await prisma.numberingRange.update({
-      where: { id: rangeId },
-      data: { terminalId: other.terminalId },
-    });
+  // Migraciones 20261217170000_change_log_range_moves (el cambio de sucursal
+  // de una terminal y la pérdida de terminal de un rango se anotan para todas
+  // las cajas) y 20261217180000_numbering_range_keeps_terminal (un rango
+  // asignado no cambia de terminal). Regla 6.
+  describe.skipIf(!triggers.rangeMoves || !triggers.rangeKeepsTerminal)(
+    'rangos y terminales (regla 6)',
+    () => {
+      const lastOf = (changes: SyncChange[], entity: string, id: string) =>
+        changes.filter((c) => c.entity === entity && c.entityId === id).at(-1);
 
-    const only = (list: SyncChange[]) =>
-      list.filter((c) => c.entityId === rangeId);
-    const mine = await pullAll(terminal.terminalId, since);
-    expect(only(mine.changes)).toEqual([
-      expect.objectContaining({ entityId: rangeId, data: null }),
-    ]);
-    const theirs = await pullAll(other.terminalId, since);
-    expect(only(theirs.changes)).toEqual([
-      expect.objectContaining({
-        entityId: rangeId,
-        data: expect.objectContaining({ rangeTo: 10 }),
-      }),
-    ]);
-  });
+      async function newRange(terminalId: string | null) {
+        const id = newId();
+        await prisma.numberingRange.create({
+          data: {
+            id,
+            terminalId,
+            documentType: 'POS_EQUIVALENT',
+            prefix: `M${id.slice(-8).toUpperCase()}`,
+            resolutionNumber: 'POC-0001',
+            resolutionDate: new Date('2026-01-01T05:00:00Z'),
+            rangeFrom: 1,
+            rangeTo: 10,
+            nextNumber: 1,
+            validFrom: new Date('2026-01-01T05:00:00Z'),
+            validTo: new Date('2027-12-31T05:00:00Z'),
+          },
+        });
+        return id;
+      }
+
+      it('un rango sin terminal se asigna una vez y le llega solo a su caja', async () => {
+        const since = await latestVersion();
+        const rangeId = await newRange(null);
+        await prisma.numberingRange.update({
+          where: { id: rangeId },
+          data: { terminalId: terminal.terminalId },
+        });
+
+        const mine = await pullAll(terminal.terminalId, since);
+        expect(lastOf(mine.changes, 'NumberingRange', rangeId)).toMatchObject({
+          data: expect.objectContaining({ rangeTo: 10 }),
+        });
+        const theirs = await pullAll(other.terminalId, since);
+        expect(
+          lastOf(theirs.changes, 'NumberingRange', rangeId)?.data ?? null,
+        ).toBeNull();
+      });
+
+      it('un rango asignado no cambia de terminal, ni de la misma sucursal ni de otra', async () => {
+        const rangeId = await newRange(terminal.terminalId);
+        const branch = await prisma.branch.create({
+          data: { code: `POC-${newId().slice(-8)}`, name: 'Otra sucursal' },
+        });
+        const away = await createTerminal(prisma, 'Caja otra sucursal');
+        await prisma.terminal.update({
+          where: { id: away.terminalId },
+          data: { branchId: branch.id, warehouseId: null },
+        });
+
+        for (const target of [other.terminalId, away.terminalId, null]) {
+          await expect(
+            prisma.numberingRange.update({
+              where: { id: rangeId },
+              data: { terminalId: target },
+            }),
+          ).rejects.toThrow(/no se mueve/);
+        }
+        const range = await prisma.numberingRange.findUniqueOrThrow({
+          where: { id: rangeId },
+        });
+        expect(range.terminalId).toBe(terminal.terminalId);
+      });
+
+      it('si se borra su terminal, el rango queda sin terminal y no vuelve a llegarle a nadie con datos', async () => {
+        const gone = await createTerminal(prisma, 'Caja que se borra');
+        const since = await latestVersion();
+        await prisma.terminal.delete({ where: { id: gone.terminalId } });
+
+        const range = await prisma.numberingRange.findUniqueOrThrow({
+          where: { id: gone.numberingRangeId },
+        });
+        expect(range.terminalId).toBeNull();
+        const page = await pullAll(terminal.terminalId, since);
+        expect(
+          lastOf(page.changes, 'NumberingRange', gone.numberingRangeId),
+        ).toMatchObject({ data: null });
+      });
+
+      it('una terminal que cambia de sucursal recibe sus rangos en la carga desde 0', async () => {
+        const moved = await createTerminal(prisma, 'Caja que se muda');
+        const branch = await prisma.branch.create({
+          data: { code: `POC-${newId().slice(-8)}`, name: 'Sucursal nueva' },
+        });
+        await prisma.terminal.update({
+          where: { id: moved.terminalId },
+          data: { branchId: branch.id, warehouseId: null },
+        });
+
+        // Al cambiar de sucursal la caja vuelve a pedir el pull desde 0.
+        const reload = await pullAll(moved.terminalId, '0');
+        expect(
+          lastOf(reload.changes, 'Terminal', moved.terminalId)?.data,
+        ).toMatchObject({ branchId: branch.id });
+        expect(
+          lastOf(reload.changes, 'NumberingRange', moved.numberingRangeId)
+            ?.data,
+        ).toMatchObject({ prefix: moved.prefix, active: true });
+      });
+    },
+  );
 
   it('rechaza una versión mal formada', async () => {
     await expect(

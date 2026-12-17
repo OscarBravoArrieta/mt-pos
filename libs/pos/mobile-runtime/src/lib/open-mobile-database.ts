@@ -75,23 +75,49 @@ export async function openMobileLocalDatabase(options: {
     })),
   );
 
-  let connection: SQLiteDBConnection | null = null;
-  try {
+  /**
+   * Conexión abierta, con la llave verificada y los PRAGMA de la conexión.
+   * Si la nativa quedó registrada («already exists»), se cierra (con
+   * rollback de lo que tuviera abierto) y se intenta una vez más.
+   */
+  const connect = async (): Promise<SQLiteDBConnection> => {
+    let opened: SQLiteDBConnection;
     try {
-      connection = await create();
+      opened = await create();
     } catch {
-      // La conexión nativa quedó registrada («already exists»): se cierra
-      // (con rollback de lo que tuviera abierto) y se intenta una vez más.
       await sqlite
         .closeConnection(MOBILE_DATABASE_NAME, false)
         .catch(() => undefined);
-      connection = await create();
+      opened = await create();
     }
-    await connection.open();
-    const driver = capacitorSqliteDriver(connection);
+    await opened.open();
+    const plain = capacitorSqliteDriver(opened);
     // Con una llave equivocada, la primera lectura falla.
-    await driver.all('SELECT count(*) AS n FROM sqlite_master', []);
-    await configureConnectionAsync(driver);
+    await plain.all('SELECT count(*) AS n FROM sqlite_master', []);
+    await configureConnectionAsync(plain);
+    return opened;
+  };
+
+  let connection: SQLiteDBConnection | null = null;
+  try {
+    connection = await connect();
+    const driver = capacitorSqliteDriver(connection, {
+      // Conexión dañada tras un COMMIT fallido: se cierra (el plugin deshace
+      // lo abierto) y se abre otra igual.
+      reopen: async (reason) => {
+        // El mensaje de SQLite no lleva datos de la venta ni la llave.
+        console.warn(
+          reason.cause === 'commit-failed'
+            ? '[local-db] se reabre la conexión tras un COMMIT fallido'
+            : '[local-db] se reabre la conexión: el BEGIN falló',
+          reason.error instanceof Error ? reason.error.message : '',
+        );
+        await sqlite
+          .closeConnection(MOBILE_DATABASE_NAME, false)
+          .catch(() => undefined);
+        return connect();
+      },
+    });
     await runLocalMigrationsAsync(driver, migrations);
     // Sin rastreador de contexto: el WebView no tiene AsyncLocalStorage. Una
     // transacción anidada se corta por tiempo (contrato, punto 2).

@@ -89,7 +89,7 @@ El APK de depuración habla con `localhost:3000`; la prueba lleva ese puerto a s
 
 1. Se instala limpia (sin base, sin frase de paso, sin credencial) y arranca sin emparejar.
 2. Se empareja con el código de `pair-device`, se enrola por `syncPull` y queda registrada como `android`. Su base no empieza con el encabezado de SQLite: está cifrada.
-3. Una venta que falla después de tomar el consecutivo no deja número ni evento: el rollback del plugin real deshace los dos.
+3. Una venta que falla después de tomar el consecutivo no deja número ni evento: el rollback del plugin real deshace los dos. Un COMMIT rechazado por el plugin real (llave foránea diferida, como un disco lleno al confirmar) tampoco deja nada, y la caja sigue operando sin reiniciar: reabre la conexión.
 4. Sin red vende `SALES` veces (5 por defecto). Los eventos esperan en el outbox.
 5. Se cierra a la fuerza y se abre sin red: conserva las ventas pendientes.
 6. Vuelve la red y envía todo.

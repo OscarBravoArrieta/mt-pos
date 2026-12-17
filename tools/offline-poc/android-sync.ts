@@ -491,6 +491,21 @@ async function main(): Promise<void> {
       `${failure}; antes ${JSON.stringify(before)}, después ${JSON.stringify(after)}`,
     );
 
+    // COMMIT rechazado en el plugin real (llave foránea diferida, como un
+    // disco lleno al confirmar): SQLite deja la transacción abierta y Android
+    // cree que se cerró. La caja reabre la conexión y sigue sin reiniciar; la
+    // lectura siguiente ya es una transacción nueva.
+    const commitFailure = await session.eval<string>(
+      'window.__mtPosE2e.failAtCommit()',
+    );
+    const [afterCommit] = await snapshot().catch(() => [undefined]);
+    push(
+      'un COMMIT rechazado no deja número ni evento, y la caja sigue operando sin reiniciar',
+      /FOREIGN KEY/i.test(commitFailure) &&
+        JSON.stringify(before) === JSON.stringify(afterCommit),
+      `${commitFailure}; antes ${JSON.stringify(before)}, después ${JSON.stringify(afterCommit)}`,
+    );
+
     log(`Modo avión; vendiendo ${SALES} veces sin red…`);
     setOnline(false);
     await sleep(3_000);

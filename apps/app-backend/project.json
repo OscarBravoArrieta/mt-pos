@@ -88,6 +88,14 @@
         "cwd": "{workspaceRoot}"
       }
     },
+    "compact-change-log": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["build"],
+      "options": {
+        "command": "node dist/apps/app-backend/compact-change-log.js",
+        "cwd": "{workspaceRoot}"
+      }
+    },
     "reconcile-stock": {
       "executor": "nx:run-commands",
       "dependsOn": ["build"],

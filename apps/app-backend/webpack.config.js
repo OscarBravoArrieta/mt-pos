@@ -38,6 +38,11 @@ module.exports = {
           entryName: 'reconcile-stock',
           entryPath: './src/reconcile-stock.ts',
         },
+        // Compactar la bitácora de syncPull.
+        {
+          entryName: 'compact-change-log',
+          entryPath: './src/compact-change-log.ts',
+        },
       ],
       tsConfig: './tsconfig.app.json',
       assets: ['./src/assets'],

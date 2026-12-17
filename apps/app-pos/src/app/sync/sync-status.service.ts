@@ -48,7 +48,11 @@ export class SyncStatusService {
   readonly status = this.current.asReadonly();
   readonly needsPairing = computed(() => {
     const problem = this.current()?.problem;
-    return problem === 'not-paired' || problem === 'pairing-required';
+    return (
+      problem === 'not-paired' ||
+      problem === 'pairing-required' ||
+      problem === 'credential-unreadable'
+    );
   });
 
   constructor() {

@@ -68,7 +68,12 @@ class InMemoryRegistry extends DeviceRegistry {
         }
       : null;
   }
-  async createPairingCode(code: NewPairingCode) {
+  async createPairingCode(code: NewPairingCode, now: Date) {
+    for (const c of this.codes) {
+      if (c.terminalId === code.terminalId && !c.usedAt && c.expiresAt > now) {
+        c.expiresAt = now;
+      }
+    }
     this.codes.push({ ...code, usedAt: null });
   }
   async findPairingCode(codeHash: string, now: Date) {
@@ -314,6 +319,20 @@ describe('DeviceAuthService.pair', () => {
     const { code } = await issue();
     await service.pair(pairing(code));
     await expectAuthError(service.pair(pairing(code)), 'PAIRING_CODE_INVALID');
+  });
+
+  it('emitir otro código para la terminal anula el anterior: solo sirve el último', async () => {
+    const { issue, service, advance } = setup();
+    const first = await issue();
+    advance(60_000);
+    const second = await issue();
+    await expectAuthError(
+      service.pair(pairing(first.code)),
+      'PAIRING_CODE_INVALID',
+    );
+    await expect(service.pair(pairing(second.code))).resolves.toMatchObject({
+      deviceId: TERMINAL,
+    });
   });
 
   it('el código vence a los 10 minutos', async () => {

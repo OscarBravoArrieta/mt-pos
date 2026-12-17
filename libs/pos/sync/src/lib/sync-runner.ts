@@ -32,6 +32,7 @@ import {
   type DeviceCredentialStore,
   DeviceSession,
   pairDevice,
+  readCredential,
 } from './device-session';
 import { type GraphqlEndpoint, SyncTransportError } from './graphql-client';
 import type { LocalDatabase } from './local-database';
@@ -140,7 +141,8 @@ export class SyncRunner {
   }
 
   async status(): Promise<SyncStatus> {
-    const credential = await this.options.store.load();
+    const read = await readCredential(this.options.store);
+    const credential = read.status === 'ok' ? read.credential : null;
     const [counts] = await this.options.db.transaction((tx) =>
       tx.query<{ pending: number; review: number }>(
         `SELECT
@@ -173,11 +175,13 @@ export class SyncRunner {
     // La base vieja es lo más grave: bloquea la venta (regla 6).
     const problem = state?.stale_since
       ? 'stale-local-data'
-      : credential === null
-        ? this.rejected || enrolled
-          ? 'pairing-required'
-          : 'not-paired'
-        : this.problem;
+      : read.status === 'unreadable'
+        ? 'credential-unreadable'
+        : credential === null
+          ? this.rejected || enrolled
+            ? 'pairing-required'
+            : 'not-paired'
+          : this.problem;
     return {
       paired: credential !== null,
       enrolled,
@@ -244,19 +248,28 @@ export class SyncRunner {
   private async cycle(): Promise<void> {
     let wait = this.intervalMs;
     try {
-      let credential = await this.options.store.load();
+      const read = await readCredential(this.options.store);
+      let credential = read.status === 'ok' ? read.credential : null;
       let worker = this.workerFor(credential?.deviceId ?? null);
       const clock = await worker.checkClock();
+      // Una ilegible no se cambia por la rechazada: el archivo sigue ahí y
+      // solo emparejar de nuevo lo reemplaza.
       if (
-        !credential &&
+        read.status === 'missing' &&
         clock !== 'offline' &&
         (await this.recoverRejected())
       ) {
-        credential = await this.options.store.load();
+        const again = await readCredential(this.options.store);
+        credential = again.status === 'ok' ? again.credential : null;
         if (credential) worker = this.workerFor(credential.deviceId);
       }
       if (!credential) {
-        this.problem = this.rejected ? 'pairing-required' : 'not-paired';
+        this.problem =
+          read.status === 'unreadable'
+            ? 'credential-unreadable'
+            : this.rejected
+              ? 'pairing-required'
+              : 'not-paired';
         return;
       }
       if (clock === 'offline') {
@@ -368,6 +381,11 @@ export class SyncRunner {
       this.problem = 'suspended';
     } else if (code === 'NOT_PAIRED') {
       this.problem = this.rejected ? 'pairing-required' : 'not-paired';
+    } else if (code === 'CREDENTIAL_UNREADABLE') {
+      // Falló entre la lectura del ciclo y la del token: puede ser pasajero
+      // (archivo ocupado). Se reintenta en el ciclo normal, sin esperar más.
+      this.problem = 'credential-unreadable';
+      return this.intervalMs;
     } else {
       this.problem = 'auth';
       this.session.invalidate();

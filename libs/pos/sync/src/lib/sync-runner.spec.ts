@@ -473,6 +473,86 @@ describe('SyncRunner', () => {
     });
   });
 
+  it('credencial ilegible: aviso propio, no marca la caja sin red, sigue vendiendo; emparejar de nuevo la arregla', async () => {
+    const { db, runner, server, store } = setup({
+      ...ONLINE,
+      PairDevice: () => ({
+        body: {
+          data: {
+            pairDevice: {
+              deviceId: DEVICE,
+              tenantId: TENANT,
+              deviceSecret: 'nuevo',
+            },
+          },
+        },
+      }),
+    });
+    // Ya enrolada: tiene su base local.
+    await runner.runNow();
+    store.value = null;
+    store.unreadable = true;
+    // Una rechazada vieja no reemplaza a la ilegible.
+    store.rejectedValue = {
+      deviceId: DEVICE,
+      tenantId: TENANT,
+      deviceSecret: 'vieja',
+    };
+    server.calls.length = 0;
+    await sell(db, 2);
+
+    await runner.runNow();
+    // Solo el reloj: ni token ni envío, y no se prueba la rechazada.
+    expect(server.calls).toEqual(['SyncServerInfo']);
+    expect(await runner.status()).toMatchObject({
+      paired: false,
+      enrolled: true,
+      pending: 2,
+      online: true,
+      problem: 'credential-unreadable',
+    });
+
+    await expect(runner.pair('K7QM-3XPD')).resolves.toEqual({
+      ok: true,
+      terminalId: DEVICE,
+    });
+    await runner.runNow();
+    expect(await runner.status()).toMatchObject({
+      paired: true,
+      pending: 0,
+      problem: null,
+    });
+  });
+
+  it('credencial ilegible por un momento (archivo ocupado): reintenta en el ciclo normal y se recupera sola', async () => {
+    const { db, runner, server, store, timer } = setup(ONLINE);
+    await sell(db, 1);
+    // Falla solo la segunda lectura del ciclo: la del token.
+    const load = store.load.bind(store);
+    let reads = 0;
+    store.load = async () => {
+      reads++;
+      if (reads === 2) throw new Error('archivo ocupado');
+      return load();
+    };
+    runner.start();
+    await runner.runNow();
+    expect(server.calls).not.toContain('SyncPush');
+    // Sin la espera de 5 min de los rechazos de identidad.
+    expect(timer.last().ms).toBe(15_000);
+    expect(await runner.status()).toMatchObject({
+      problem: 'credential-unreadable',
+    });
+
+    await runner.runNow();
+    expect(await runner.status()).toMatchObject({
+      paired: true,
+      pending: 0,
+      problem: null,
+    });
+    runner.stop();
+  });
+
   it('comercio suspendido: avisa, conserva credencial y token, y al reactivar vacía el outbox', async () => {
     let suspended = true;
     const { db, runner, store, timer, server } = setup({

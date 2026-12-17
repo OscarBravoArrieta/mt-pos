@@ -13,16 +13,26 @@ export class MemoryCredentialStore implements DeviceCredentialStore {
     public rejectedValue: DeviceCredential | null = null,
   ) {}
 
+  /**
+   * Simula un archivo de credencial que existe pero no se puede leer (otra
+   * llave del sistema, archivo dañado): `load` lanza hasta que se guarde una.
+   */
+  unreadable = false;
+
   async load(): Promise<DeviceCredential | null> {
+    if (this.unreadable) throw new Error('no se puede descifrar');
     return this.value;
   }
 
   async save(credential: DeviceCredential): Promise<void> {
     this.value = credential;
     this.rejectedValue = null;
+    this.unreadable = false;
   }
 
   async reject(expectedSecret: string): Promise<void> {
+    // Como los reales: una activa ilegible no se aparta.
+    if (this.unreadable) return;
     if (this.value?.deviceSecret !== expectedSecret) return;
     this.rejectedValue = this.value;
     this.value = null;
@@ -33,7 +43,12 @@ export class MemoryCredentialStore implements DeviceCredentialStore {
   }
 
   async restoreRejected(expectedSecret: string): Promise<boolean> {
-    if (this.value || this.rejectedValue?.deviceSecret !== expectedSecret) {
+    // Como los reales: una activa ilegible sigue existiendo y no se pisa.
+    if (
+      this.unreadable ||
+      this.value ||
+      this.rejectedValue?.deviceSecret !== expectedSecret
+    ) {
       return false;
     }
     this.value = this.rejectedValue;

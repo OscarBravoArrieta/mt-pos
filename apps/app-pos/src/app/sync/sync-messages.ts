@@ -34,6 +34,8 @@ export function syncStatusMessage(status: SyncStatus): string | null {
       return $localize`:Estado de sync@@pos.sync.notPaired:Esta caja no está emparejada. Las ventas se guardan aquí hasta emparejarla.`;
     case 'pairing-required':
       return $localize`:Estado de sync@@pos.sync.pairingRequired:El servidor ya no reconoce esta caja. Emparéjela de nuevo; las ventas pendientes se conservan.`;
+    case 'credential-unreadable':
+      return $localize`:Estado de sync@@pos.sync.credentialUnreadable:Este equipo no puede leer la credencial de la caja. Llame a soporte para emparejarla de nuevo; las ventas pendientes se conservan.`;
     case 'suspended':
       return $localize`:Estado de sync@@pos.sync.suspended:El comercio está suspendido. La caja sigue vendiendo; ${status.pending}:pending: operaciones se enviarán cuando se reactive.`;
     case 'auth':

@@ -23,9 +23,21 @@ export function pairingFailureMessage(failure: PairingFailure): string {
  * caja sigue vendiendo: solo se avisa cuántas operaciones esperan.
  */
 export function syncStatusMessage(status: SyncStatus): string | null {
+  // Sin su primera descarga la caja no vende (docs/arquitectura.md §2). Un
+  // problema pasajero no puede tapar eso: «sin conexión» o «sigue vendiendo»
+  // harían creer al cajero que puede cobrar.
+  if (status.paired && !status.ready && status.problem !== null) {
+    switch (status.problem) {
+      case 'offline':
+      case 'server':
+      case 'auth':
+      case 'suspended':
+        return $localize`:Estado de sync@@pos.sync.initialPullBlocked:La caja aún no termina de descargar sus datos del servidor y no puede vender todavía. Se reintentará sola.`;
+    }
+  }
   switch (status.problem) {
     case null:
-      return status.paired && !status.enrolled
+      return status.paired && !status.ready
         ? $localize`:Estado de sync@@pos.sync.enrolling:Caja emparejada. Descargando sus datos del servidor…`
         : null;
     case 'stale-local-data':

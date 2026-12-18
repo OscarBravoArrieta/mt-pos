@@ -82,7 +82,31 @@ describe('App', () => {
 
   it('recién emparejada avisa que descarga sus datos', async () => {
     const bridge = new FakeSyncBridge();
-    bridge.current = syncStatus({ enrolled: false });
+    bridge.current = syncStatus({ enrolled: false, ready: false });
+    const fixture = await render(bridge);
+    const status = (fixture.nativeElement as HTMLElement).querySelector(
+      'pos-sync-indicator [role="status"]',
+    );
+    expect(status?.textContent).toContain('Descargando sus datos');
+  });
+
+  it.each(['offline', 'server', 'auth', 'suspended'] as const)(
+    'sin la primera descarga, «%s» no tapa que la caja aún no puede vender',
+    async (problem) => {
+      const bridge = new FakeSyncBridge();
+      bridge.current = syncStatus({ ready: false, problem });
+      const fixture = await render(bridge);
+      const status = (fixture.nativeElement as HTMLElement).querySelector(
+        'pos-sync-indicator [role="status"]',
+      );
+      expect(status?.textContent).toContain('no puede vender todavía');
+      expect(status?.textContent).not.toContain('sigue vendiendo');
+    },
+  );
+
+  it('enrolada sin terminar la primera descarga sigue avisando que descarga', async () => {
+    const bridge = new FakeSyncBridge();
+    bridge.current = syncStatus({ enrolled: true, ready: false });
     const fixture = await render(bridge);
     const status = (fixture.nativeElement as HTMLElement).querySelector(
       'pos-sync-indicator [role="status"]',

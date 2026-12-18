@@ -66,6 +66,7 @@ function unavailable(problem: SyncProblem): SyncBridge {
     status: async (): Promise<SyncStatus> => ({
       paired: false,
       enrolled: false,
+      ready: false,
       terminalId: null,
       pending: 0,
       needsReview: 0,

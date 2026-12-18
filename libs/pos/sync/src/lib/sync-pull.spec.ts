@@ -154,6 +154,60 @@ describe('pullChanges', () => {
     expect(await lastPulledVersion(db)).toBe('5');
   });
 
+  it('enrolada a mitad de la carga no queda lista: lo marca la última página, una sola vez', async () => {
+    const { db, query } = setup();
+    const initialPull = () =>
+      query<{ initial_pull_at: string | null }>(
+        'SELECT initial_pull_at FROM sync_state',
+      );
+    // La red se corta después de la página que trae la terminal.
+    const cut: SyncPuller = {
+      pull: async (request) => {
+        if (request.sinceVersion === '0') {
+          return page('2', [terminal('1'), variant('2')], true);
+        }
+        throw new TypeError('fetch failed');
+      },
+    };
+    await expect(pullChanges(db, cut, TERMINAL)).rejects.toThrow();
+    expect(await query('SELECT terminal_id FROM terminal_config')).toEqual([
+      { terminal_id: TERMINAL },
+    ]);
+    expect(await initialPull()).toEqual([{ initial_pull_at: null }]);
+
+    await pullChanges(
+      db,
+      fakePuller([page('5', [range('5')])]).puller,
+      TERMINAL,
+    );
+    expect(await initialPull()).toEqual([
+      { initial_pull_at: '2026-12-11T15:00:00.000Z' },
+    ]);
+
+    // Una recarga desde 0 (p. ej. otra sucursal) no la quita ni la mueve.
+    await pullChanges(
+      db,
+      fakePuller([{ ...page('6', []), serverTime: '2026-12-12T15:00:00.000Z' }])
+        .puller,
+      TERMINAL,
+    );
+    expect(await initialPull()).toEqual([
+      { initial_pull_at: '2026-12-11T15:00:00.000Z' },
+    ]);
+  });
+
+  it('sin su terminal, la última página no marca la descarga', async () => {
+    const { db, query } = setup();
+    await pullChanges(
+      db,
+      fakePuller([page('3', [variant('3')])]).puller,
+      TERMINAL,
+    );
+    expect(await query('SELECT initial_pull_at FROM sync_state')).toEqual([
+      { initial_pull_at: null },
+    ]);
+  });
+
   it('sigue desde la última versión aplicada', async () => {
     const { db } = setup();
     await pullChanges(

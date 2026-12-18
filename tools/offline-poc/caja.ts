@@ -179,6 +179,12 @@ export class Caja {
         'INSERT INTO terminal_config (id, terminal_id, branch_id, warehouse_id) VALUES (1, ?, ?, ?)',
         [s.terminalId, s.branchId, s.warehouseId],
       );
+      // Sin pull no hay descarga que esperar: queda como completa.
+      await tx.execute(
+        `INSERT INTO sync_state (id, terminal_id, initial_pull_at) VALUES (1, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET initial_pull_at = excluded.initial_pull_at`,
+        [s.terminalId, new Date().toISOString()],
+      );
       await tx.execute(
         'INSERT INTO catalog_variant (id, sku, name, price) VALUES (?, ?, ?, ?)',
         [s.variant.id, s.variant.sku, s.variant.name, s.variant.price],

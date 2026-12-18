@@ -26,6 +26,10 @@
  * - Si el comercio está suspendido (`TENANT_SUSPENDED`), espera lo mismo y
  *   conserva credencial y token: al reactivarlo, el outbox se vacía solo.
  * - `pair(código)` empareja y dispara un ciclo enseguida.
+ * - Hay un solo temporizador pendiente a la vez: programar el siguiente
+ *   cancela el anterior. Si `pair` o `start` piden un ciclo mientras otro
+ *   corre, el siguiente sale apenas este termine (el que corre pudo leer el
+ *   estado de antes), no a los 15 s.
  */
 import type { DevicePlatform } from '@mt-pos/shared-contracts';
 import {
@@ -88,6 +92,8 @@ export class SyncRunner {
   private workerTerminal: string | null = null;
   private timer: { cancel(): void } | null = null;
   private running: Promise<void> | null = null;
+  /** Se pidió un ciclo mientras otro corría: repetir apenas termine. */
+  private rerun = false;
   private stopped = true;
   private problem: SyncProblem | null = null;
   /** El servidor rechazó el secreto: la caja estuvo emparejada. */
@@ -118,7 +124,7 @@ export class SyncRunner {
   start(): void {
     if (!this.stopped) return;
     this.stopped = false;
-    this.next(0);
+    this.soon();
   }
 
   /**
@@ -212,10 +218,7 @@ export class SyncRunner {
       this.rejectedSinceMs = null;
       this.nextRejectedAttemptMs = 0;
       this.problem = null;
-      if (!this.stopped) {
-        this.timer?.cancel();
-        this.next(0);
-      }
+      this.soon();
       return { ok: true, terminalId: credential.deviceId };
     } catch (error) {
       if (error instanceof SyncTransportError) {
@@ -234,7 +237,16 @@ export class SyncRunner {
     }
   }
 
+  /** Un ciclo enseguida, o apenas termine el que corre. */
+  private soon(): void {
+    if (this.running) this.rerun = true;
+    else this.next(0);
+  }
+
+  /** Programa el siguiente ciclo; reemplaza al que estuviera pendiente. */
   private next(ms: number): void {
+    this.timer?.cancel();
+    this.timer = null;
     if (this.stopped) return;
     this.timer = this.schedule(() => {
       this.timer = null;
@@ -285,7 +297,9 @@ export class SyncRunner {
       // Error inesperado (p. ej. la base): se reintenta en el ciclo normal.
       this.problem = 'server';
     } finally {
-      this.next(wait);
+      const again = this.rerun;
+      this.rerun = false;
+      this.next(again ? 0 : wait);
     }
   }
 

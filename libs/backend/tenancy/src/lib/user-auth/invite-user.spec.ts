@@ -60,6 +60,8 @@ function setup(status: TenantStatus = 'ACTIVE') {
   const users = new Map<string, { email: string; name: string }>();
   const roles = new Map<string, string>();
   const roleRules = new Map<string, unknown>();
+  /** Roles propios del comercio (no de sistema), por nombre. */
+  const customRoles = new Set<string>();
   const userRoles = new Set<string>();
   const tenantDb: InviteTenantDb = {
     findUserByEmail: async (email) =>
@@ -68,6 +70,7 @@ function setup(status: TenantStatus = 'ACTIVE') {
       users.set(id, { email, name: users.get(id)?.name ?? name });
     },
     ensureSystemRole: async (name, rules) => {
+      if (customRoles.has(name)) return null;
       if (!roles.has(name)) roles.set(name, `rol-${name}`);
       if (!roleRules.has(name)) roleRules.set(name, rules);
       return roles.get(name) as string;
@@ -96,6 +99,7 @@ function setup(status: TenantStatus = 'ACTIVE') {
     users,
     roles,
     roleRules,
+    customRoles,
     userRoles,
   };
 }
@@ -223,6 +227,25 @@ describe('inviteUser con --role', () => {
     );
     await rejectsWith(ctx.invite({ role: 'cajero' }), 'INVALID_INPUT');
     expect(ctx.platformUsers.size).toBe(0);
+  });
+
+  it('no usa un rol propio del comercio que se llame como el de sistema', async () => {
+    const ctx = setup();
+    // Un rol propio «cajero» podría tener `manage all`.
+    ctx.customRoles.add('cajero');
+    await rejectsWith(
+      ctx.invite({ role: 'cajero', owner: false }),
+      'ROLE_CONFLICT',
+    );
+    // No escribe nada: ni la persona, ni el usuario, ni el enlace.
+    expect(ctx.platformUsers.size).toBe(0);
+    expect(ctx.users.size).toBe(0);
+    expect(ctx.userRoles.size).toBe(0);
+    expect(ctx.activations).toHaveLength(0);
+    // Los demás roles de sistema siguen sirviendo.
+    await expect(
+      ctx.invite({ role: 'supervisor', owner: false }),
+    ).resolves.toBeDefined();
   });
 });
 

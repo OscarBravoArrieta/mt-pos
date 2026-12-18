@@ -498,6 +498,8 @@ Pendientes de esta entrega:
 1. **Invitación.** No hay registro abierto. El comando `npx nx run app-backend:invite-user -- --tenant <slug> --email <correo> --name "<nombre>" --operator <correo> [--role admin|supervisor|cajero] [--owner]` invita a una persona.
    - Lo usa un operador de soporte (`isStaff`) o el dueño activo del comercio, para un tenant `ACTIVE`.
    - En la base del tenant crea o reutiliza el `User` (por correo) y le da el rol de sistema pedido (`admin` por defecto) en todas las sucursales. Los roles se suman: invitar de nuevo con otro rol no quita el anterior. El dueño (`--owner`) tiene que ser `admin`.
+   - Si el comercio ya tiene un rol propio (`isSystem` falso) con el nombre del rol de sistema, se rechaza con `ROLE_CONFLICT` antes de escribir nada: sus reglas podrían dar más permisos que las del rol de sistema (decidido el 18 dic 2026).
+   - Pendiente, para cuando exista el editor de roles: si un cambio en `SYSTEM_ROLES` debe llegar a los roles de sistema de los comercios existentes. Hoy no llega: `invite-user` solo crea el rol si falta.
    - En el plano de control crea el `PlatformUser`, sin contraseña utilizable (`!`), y la `TenantMembership`. `--owner` la marca como dueña; invitar sin `--owner` no le quita esa marca.
    - Si la persona aún no tiene contraseña, imprime un enlace de activación de un solo uso, válido 24 horas: `${ADMIN_BASE_URL}/activar#<token>`. El token va en el fragmento: el navegador no lo manda al servidor ni en `Referer`. En `UserActivation` solo queda su SHA-256.
    - Es idempotente: repetirlo no duplica nada y emite un enlace nuevo. Activar con uno gasta los demás.
@@ -542,7 +544,7 @@ Pendientes de esta entrega:
    - Un token de caja no tiene persona: `FORBIDDEN` en todo lo protegido. El sync ya está limitado a su terminal.
    - MVP: una sucursal. Los roles con `branchId` se suman sin distinguir sucursal.
 3. **Consultas.** `me` entrega las reglas de la persona, ya con su id. `roles` (solo quien puede leer `Role`) es la primera operación protegida.
-4. **app-admin.** `PermissionsService` carga `me` con cada token nuevo y expone `can()`, que se puede leer como signal. El menú oculta opciones con `visible` y las rutas se protegen con `requirePermission`. Ocultar no protege: decide el servidor.
+4. **app-admin.** `PermissionsService` carga `me` con cada token nuevo y expone `can()`, que se puede leer como signal. Si `me` falla (sin red, error del servidor o `errors` de GraphQL, que llegan con HTTP 200), reintenta a los 2, 5 y 15 s, y cada `ready()` de un guard vuelve a preguntar: una falla pasajera no deja el menú vacío hasta el próximo token (corregido el 18 dic 2026). Reglas que no se entienden no se reintentan. El menú oculta opciones con `visible` y las rutas se protegen con `requirePermission`. Ocultar no protege: decide el servidor.
 
 Pendientes: permisos de cada módulo de negocio al construirlo; roles personalizados en pantalla (fase 2). Las reglas ya llegan a la caja sin red, con el PIN (abajo).
 

@@ -143,6 +143,11 @@ function prismaInviteTenantDb(db: TenantPrismaClient): InviteTenantDb {
       });
     },
     async ensureSystemRole(name, rules) {
+      const existing = await db.role.findUnique({
+        where: { name },
+        select: { isSystem: true },
+      });
+      if (existing && !existing.isSystem) return null;
       const role = await db.role.upsert({
         where: { name },
         create: {

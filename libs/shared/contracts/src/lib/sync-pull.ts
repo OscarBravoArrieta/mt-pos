@@ -38,6 +38,12 @@ export interface SyncPullResponse {
 export interface TerminalData {
   readonly branchId: string;
   readonly warehouseId: string | null;
+  /**
+   * Informativo: la caja no lo usa (decidido el 18 dic 2026). Una terminal
+   * inactiva o borrada en el servidor no deja de vender por esto; para
+   * detener una caja se revoca (docs/arquitectura.md §5, punto 7). Se conserva en el
+   * contrato porque el servidor ya lo envía (regla 12).
+   */
   readonly active: boolean;
 }
 

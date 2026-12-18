@@ -319,11 +319,12 @@ async function run(): Promise<Check[]> {
   );
 
   // 4. El primer pull la enrola: terminal, catálogo, medio de pago y rango.
-  status = await waitFor(sync, (s) => s.enrolled && s.problem === null);
+  // Vende cuando termina la primera descarga completa (`ready`).
+  status = await waitFor(sync, (s) => s.ready && s.problem === null);
   add(
-    'Se enroló sola por syncPull',
-    status.enrolled && status.problem === null,
-    `enrolada ${status.enrolled}, problema ${status.problem}`,
+    'Se enroló sola por syncPull y terminó la primera descarga',
+    status.enrolled && status.ready && status.problem === null,
+    `enrolada ${status.enrolled}, lista ${status.ready}, problema ${status.problem}`,
   );
   await sync.stop();
   // Copia de la base recién enrolada, antes de vender: luego quedará vieja.

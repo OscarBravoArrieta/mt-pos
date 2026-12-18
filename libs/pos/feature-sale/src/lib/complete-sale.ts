@@ -78,6 +78,7 @@ export type ConfirmedSale = Omit<CompletedSale, 'replayed'>;
 
 export type SaleErrorCode =
   | 'NOT_ENROLLED'
+  | 'INITIAL_PULL_PENDING'
   | 'CASHIER_NOT_ALLOWED'
   | 'EMPTY_SALE'
   | 'CLOCK_SKEW'
@@ -216,10 +217,20 @@ export async function completeSale(
       online: number;
       last_sync_at: string | null;
       stale_since: string | null;
+      initial_pull_at: string | null;
     }>(
-      'SELECT clock_skew_ms, online, last_sync_at, stale_since FROM sync_state WHERE id = 1',
+      'SELECT clock_skew_ms, online, last_sync_at, stale_since, initial_pull_at FROM sync_state WHERE id = 1',
       [],
     );
+    if (!sync?.initial_pull_at) {
+      // Enrolada pero sin su primera descarga completa (se cortó la red a
+      // mitad): le pueden faltar productos, medios de pago o su rango DIAN.
+      // Solo pasa antes de la primera descarga; después vende sin red.
+      throw new SaleError(
+        'INITIAL_PULL_PENDING',
+        'La caja aún no termina de descargar sus datos del servidor',
+      );
+    }
     if (sync?.stale_since) {
       // Base restaurada o clonada: el servidor ya recibió de esta terminal
       // ventas que esta base no tiene. Vender repetiría consecutivos DIAN

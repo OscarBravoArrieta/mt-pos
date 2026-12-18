@@ -32,7 +32,12 @@ const ctx = {
 
 function enroll(
   raw: DatabaseSync,
-  opts: { rangeTo?: number; online?: number; skewMs?: number | null } = {},
+  opts: {
+    rangeTo?: number;
+    online?: number;
+    skewMs?: number | null;
+    initialPullAt?: string | null;
+  } = {},
 ) {
   raw
     .prepare(
@@ -41,12 +46,15 @@ function enroll(
     .run(TERMINAL, BRANCH, WAREHOUSE);
   raw
     .prepare(
-      'INSERT INTO sync_state (id, terminal_id, online, clock_skew_ms) VALUES (1, ?, ?, ?)',
+      'INSERT INTO sync_state (id, terminal_id, online, clock_skew_ms, initial_pull_at) VALUES (1, ?, ?, ?, ?)',
     )
     .run(
       TERMINAL,
       opts.online ?? 1,
       opts.skewMs === undefined ? 0 : opts.skewMs,
+      opts.initialPullAt === undefined
+        ? '2026-12-01T00:00:00.000Z'
+        : opts.initialPullAt,
     );
   raw
     .prepare(
@@ -272,6 +280,28 @@ describe('completeSale', () => {
     await expect(
       completeSale(db, ctx, { ...buyWater(), lines: [] }),
     ).rejects.toBeInstanceOf(SaleError);
+  });
+
+  it('enrolada sin su primera descarga completa: no vende ni consume consecutivo, aunque no haya red', async () => {
+    const { db, raw } = openNodeLocalDatabase();
+    enroll(raw, { initialPullAt: null, online: 0 });
+    await expect(completeSale(db, ctx, buyWater())).rejects.toMatchObject({
+      code: 'INITIAL_PULL_PENDING',
+    });
+    expect(count(raw, 'sale')).toBe(0);
+    expect(count(raw, 'outbox')).toBe(0);
+    expect(
+      raw.prepare('SELECT next_number FROM numbering_cursor').get(),
+    ).toEqual({ next_number: 1 });
+    // Terminada la descarga, vende sin red.
+    raw
+      .prepare(
+        "UPDATE sync_state SET initial_pull_at = '2026-12-01T00:00:00.000Z' WHERE id = 1",
+      )
+      .run();
+    expect((await completeSale(db, ctx, buyWater())).documentNumber).toBe(
+      'CJ11',
+    );
   });
 
   it('base restaurada de una copia vieja: no vende ni consume consecutivo', async () => {

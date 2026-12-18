@@ -6,6 +6,9 @@
  * caja se apaga a mitad, repite la página y queda igual.
  *
  * - Terminal → `terminal_config`: así se enrola una caja recién emparejada.
+ *   Enrolada todavía no vende: le pueden faltar productos o su rango DIAN,
+ *   que llegan en páginas posteriores. Vende cuando termina su primera
+ *   descarga completa (`sync_state.initial_pull_at`, ver `applyPullPage`).
  * - Variantes y medios de pago → copias locales. Lo borrado queda inactivo;
  *   nunca se borra, porque hay ventas que lo referencian.
  * - Tarifas → `tax_rate`, con todas sus versiones; los impuestos de cada
@@ -97,6 +100,10 @@ export async function lastPulledVersion(db: LocalDatabase): Promise<string> {
  * Aplica una página y avanza la versión, en la transacción dada. Devuelve la
  * versión guardada: `toVersion`, o "0" si la terminal cambió de sucursal (lo
  * de la sucursal nueva tiene versiones que la caja ya pasó).
+ *
+ * La última página (sin `hasMore`) de una caja ya enrolada marca su primera
+ * descarga completa (`initial_pull_at`), en la misma transacción: desde ahí
+ * puede vender. Se marca una sola vez; una recarga desde 0 no la quita.
  */
 export async function applyPullPage(
   tx: LocalTransaction,
@@ -118,6 +125,13 @@ export async function applyPullPage(
        last_pulled_version = excluded.last_pulled_version`,
     [terminalId, Number(saved)],
   );
+  if (!page.hasMore && !branchChanged) {
+    await tx.execute(
+      `UPDATE sync_state SET initial_pull_at = COALESCE(initial_pull_at, ?)
+        WHERE id = 1 AND EXISTS (SELECT 1 FROM terminal_config WHERE id = 1)`,
+      [page.serverTime],
+    );
+  }
   return saved;
 }
 

@@ -439,10 +439,12 @@ async function main(): Promise<void> {
       paired.ok && paired.terminalId === terminal.terminalId,
       paired.ok ? 'ok' : JSON.stringify(paired),
     );
-    const enrolled = await session.waitStatus((s) => s.enrolled && s.online);
+    const enrolled = await session.waitStatus((s) => s.ready && s.online);
     push(
-      'se enrola por syncPull',
-      enrolled.enrolled && enrolled.terminalId === terminal.terminalId,
+      'se enrola por syncPull y termina la primera descarga',
+      enrolled.enrolled &&
+        enrolled.ready &&
+        enrolled.terminalId === terminal.terminalId,
       `problema ${enrolled.problem}`,
     );
     const registration = await controlPlane.deviceRegistration.findUnique({

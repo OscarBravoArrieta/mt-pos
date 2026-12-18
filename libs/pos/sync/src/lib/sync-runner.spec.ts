@@ -125,13 +125,29 @@ const ONLINE = {
   }),
 };
 
-/** Temporizador manual: guarda lo programado sin correrlo. */
+/**
+ * Temporizador manual: guarda lo programado sin correrlo. `run()` lo dispara
+ * a mano; `pending()` da lo que sigue vivo (ni cancelado ni disparado).
+ */
 function manualSchedule() {
-  const scheduled: { run: () => void; ms: number; cancelled: boolean }[] = [];
+  const scheduled: {
+    run: () => void;
+    ms: number;
+    cancelled: boolean;
+    fired: boolean;
+  }[] = [];
   return {
     scheduled,
     schedule: (run: () => void, ms: number) => {
-      const entry = { run, ms, cancelled: false };
+      const entry = {
+        run: () => {
+          entry.fired = true;
+          run();
+        },
+        ms,
+        cancelled: false,
+        fired: false,
+      };
       scheduled.push(entry);
       return {
         cancel: () => {
@@ -140,6 +156,7 @@ function manualSchedule() {
       };
     },
     last: () => scheduled[scheduled.length - 1],
+    pending: () => scheduled.filter((e) => !e.cancelled && !e.fired),
   };
 }
 
@@ -871,6 +888,87 @@ describe('SyncRunner y syncPull', () => {
     await sell(db, 1);
     await runner.runNow();
     expect(server.calls).not.toContain('SyncPull');
+  });
+});
+
+describe('SyncRunner: un solo temporizador', () => {
+  /** El latido espera la compuerta: deja un ciclo en curso a voluntad. */
+  function gatedSetup(credential?: DeviceCredential | null) {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    let gated = true;
+    const ctx = setup(
+      {
+        ...ONLINE,
+        SyncServerInfo: async () => {
+          if (gated) {
+            gated = false;
+            await gate;
+          }
+          return ONLINE.SyncServerInfo();
+        },
+        PairDevice: () => ({
+          body: {
+            data: {
+              pairDevice: {
+                deviceId: DEVICE,
+                tenantId: TENANT,
+                deviceSecret: 's',
+              },
+            },
+          },
+        }),
+      },
+      credential,
+    );
+    return { ...ctx, release };
+  }
+
+  it('un ciclo pedido a mano reemplaza al pendiente: no quedan dos cadenas', async () => {
+    const { runner, timer } = setup(ONLINE);
+    runner.start();
+    await runner.runNow();
+    expect(timer.pending()).toHaveLength(1);
+    expect(timer.last().ms).toBe(15_000);
+    await runner.runNow();
+    expect(timer.pending()).toHaveLength(1);
+    await runner.stop();
+    expect(timer.pending()).toHaveLength(0);
+  });
+
+  it('emparejar durante un ciclo: el siguiente sale apenas termine, y solo uno', async () => {
+    const { runner, timer, server, release } = gatedSetup(null);
+    runner.start();
+    const cycle = runner.runNow();
+    await expect(runner.pair('K7QM-3XPD')).resolves.toMatchObject({
+      ok: true,
+    });
+    release();
+    await cycle;
+    // El ciclo en curso leyó la caja sin credencial: hace falta otro ya.
+    expect(timer.pending()).toHaveLength(1);
+    expect(timer.last().ms).toBe(0);
+    timer.last().run();
+    await runner.runNow();
+    expect(server.calls).toContain('SyncPull');
+    expect(timer.pending()).toHaveLength(1);
+    expect(timer.last().ms).toBe(15_000);
+    await runner.stop();
+  });
+
+  it('arrancar de nuevo mientras termina el ciclo de un stop deja una sola cadena', async () => {
+    const { runner, timer, release } = gatedSetup();
+    runner.start();
+    const cycle = runner.runNow();
+    const stopping = runner.stop();
+    runner.start();
+    release();
+    await cycle;
+    await stopping;
+    expect(timer.pending()).toHaveLength(1);
+    expect(timer.last().ms).toBe(0);
+    await runner.stop();
+    expect(timer.pending()).toHaveLength(0);
   });
 });
 

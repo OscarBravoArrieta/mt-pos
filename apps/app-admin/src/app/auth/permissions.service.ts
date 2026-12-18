@@ -1,6 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import {
   computed,
+  DestroyRef,
   effect,
   inject,
   Injectable,
@@ -20,7 +21,13 @@ import { AuthService } from './auth.service';
 
 const ME_QUERY = '{ me { rules { action subject conditions inverted } } }';
 
+/** Esperas antes de reintentar `me` tras una falla de red o del servidor. */
+export const PERMISSIONS_RETRY_DELAYS_MS: readonly number[] = [
+  2_000, 5_000, 15_000,
+];
+
 interface MeResponse {
+  errors?: readonly unknown[];
   data?: {
     me?: {
       rules: {
@@ -39,7 +46,11 @@ interface MeResponse {
  * ingresar, cambiar de comercio o refrescar). Sirven para ocultar lo que no
  * puede usar; la decisión final la toma el servidor.
  *
- * Sin reglas cargadas, nada está permitido.
+ * Sin reglas cargadas, nada está permitido. Si `me` falla (sin red, error
+ * del servidor o `errors` de GraphQL, que llegan con HTTP 200), reintenta a
+ * los `PERMISSIONS_RETRY_DELAYS_MS`, y cada `ready()` posterior vuelve a
+ * preguntar: una falla pasajera no deja el menú vacío hasta el próximo token.
+ * Reglas que no se entienden no se reintentan: el servidor diría lo mismo.
  */
 @Injectable({ providedIn: 'root' })
 export class PermissionsService {
@@ -50,14 +61,22 @@ export class PermissionsService {
   private loading: Promise<void> = Promise.resolve();
   /** Token con el que se cargaron (o se cargan) las reglas. */
   private loadingFor: string | null | undefined = undefined;
+  /** La última carga falló por red o servidor: el próximo `ensure` reintenta. */
+  private failed = false;
+  private attempt = 0;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
 
   readonly ability = computed(() => createAppAbility(this.rules()));
 
   constructor() {
     effect(() => {
       const token = this.auth.accessToken();
-      untracked(() => void this.ensure(token));
+      // Solo un token nuevo recarga; los reintentos van por su cuenta.
+      untracked(() => {
+        if (token !== this.loadingFor) void this.ensure(token);
+      });
     });
+    inject(DestroyRef).onDestroy(() => this.cancelRetry());
   }
 
   /** `can` reactivo: se puede leer en plantillas y en `visible` del menú. */
@@ -75,10 +94,30 @@ export class PermissionsService {
 
   private ensure(token: string | null): Promise<void> {
     if (token !== this.loadingFor) {
-      this.loadingFor = token;
-      this.loading = this.load(token);
+      this.attempt = 0;
+    } else if (!this.failed) {
+      return this.loading;
     }
+    this.cancelRetry();
+    this.loadingFor = token;
+    this.failed = false;
+    this.loading = this.load(token);
     return this.loading;
+  }
+
+  private cancelRetry(): void {
+    if (this.retryTimer !== null) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+  }
+
+  private scheduleRetry(token: string): void {
+    const delay = PERMISSIONS_RETRY_DELAYS_MS[this.attempt];
+    if (delay === undefined) return; // Se agotaron: reintenta el próximo ready().
+    this.attempt += 1;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      if (this.loadingFor === token && this.failed) void this.ensure(token);
+    }, delay);
   }
 
   private async load(token: string | null): Promise<void> {
@@ -86,11 +125,23 @@ export class PermissionsService {
       this.rules.set([]);
       return;
     }
-    let rules: AppRule[] = [];
+    let response: MeResponse;
     try {
-      const response = await firstValueFrom(
+      response = await firstValueFrom(
         this.http.post<MeResponse>('/api/graphql', { query: ME_QUERY }),
       );
+      if (response.errors?.length) throw new Error('me respondió con errors');
+    } catch {
+      // Sin red o error del servidor: sin permisos mientras se reintenta.
+      if (token === this.loadingFor) {
+        this.rules.set([]);
+        this.failed = true;
+        this.scheduleRetry(token);
+      }
+      return;
+    }
+    let rules: AppRule[];
+    try {
       rules = parseRules(
         (response.data?.me?.rules ?? []).map((rule) => ({
           action: rule.action,
@@ -102,12 +153,14 @@ export class PermissionsService {
         })),
       );
     } catch {
-      // Sin red, error del servidor o reglas que no se entienden
-      // (InvalidRuleError): sin permisos en la interfaz.
+      // Reglas que no se entienden (InvalidRuleError): sin permisos.
       rules = [];
     }
     // Una respuesta vieja (token anterior) no pisa a la nueva.
-    if (token === this.loadingFor) this.rules.set(rules);
+    if (token === this.loadingFor) {
+      this.attempt = 0;
+      this.rules.set(rules);
+    }
   }
 }
 

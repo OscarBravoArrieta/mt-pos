@@ -175,7 +175,7 @@ describe('migraciones locales', () => {
       );
       raw
         .prepare(
-          "INSERT INTO sync_state (id, terminal_id, last_sync_at) VALUES (1, ?, '2026-12-17T10:00:00.000Z')",
+          "INSERT INTO sync_state (id, terminal_id, last_pulled_version, last_sync_at) VALUES (1, ?, 300, '2026-12-17T10:00:00.000Z')",
         )
         .run('0193a3e0-0000-7000-8000-000000000001');
       if (enrolled) {
@@ -197,6 +197,40 @@ describe('migraciones locales', () => {
       initial_pull_at: '2026-12-17T10:00:00.000Z',
     });
     expect(migrateWith(false)).toEqual({ initial_pull_at: null });
+  });
+
+  it('la 9 no da por descargada una caja que salta desde antes de la 5: le faltan los impuestos', () => {
+    const raw = new DatabaseSync(':memory:');
+    const driver = raw as unknown as SqliteDriver;
+    configureConnection(driver);
+    const all = loadLocalMigrations();
+    runLocalMigrations(
+      driver,
+      all.filter((m) => m.version <= 4),
+    );
+    raw
+      .prepare(
+        "INSERT INTO sync_state (id, terminal_id, last_pulled_version, last_sync_at) VALUES (1, ?, 300, '2026-12-11T10:00:00.000Z')",
+      )
+      .run('0193a3e0-0000-7000-8000-000000000001');
+    raw
+      .prepare(
+        'INSERT INTO terminal_config (id, terminal_id, branch_id, warehouse_id) VALUES (1, ?, ?, ?)',
+      )
+      .run(
+        '0193a3e0-0000-7000-8000-000000000001',
+        '0193a3e0-0000-7000-8000-000000000002',
+        '0193a3e0-0000-7000-8000-000000000003',
+      );
+    expect(runLocalMigrations(driver, all)).toEqual([5, 6, 7, 8, 9]);
+    // La 5 pidió recargar desde 0: no vende hasta completar la recarga.
+    expect(
+      raw
+        .prepare(
+          'SELECT last_pulled_version AS v, initial_pull_at FROM sync_state',
+        )
+        .get(),
+    ).toEqual({ v: 0, initial_pull_at: null });
   });
 
   it('la variante asíncrona (Android) aplica lo mismo y es idempotente', async () => {

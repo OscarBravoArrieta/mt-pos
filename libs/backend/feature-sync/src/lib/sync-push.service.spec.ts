@@ -337,6 +337,118 @@ describe.skipIf(!hasDatabase)('syncPush contra la base real', () => {
     });
   });
 
+  it('impuestos: guarda la copia completa de la tarifa; lo que no cuadra se aplica con incidencia; lo imposible se rechaza', async (ctx) => {
+    // Las columnas llegan con 20261219150000_sale_line_tax_rate_copy.
+    const [column] = await prisma.$queryRaw<{ n: bigint }[]>`
+      SELECT COUNT(*) AS n FROM information_schema.columns
+       WHERE table_name = 'SaleLineTax' AND column_name = 'rateId'`;
+    if ((column?.n ?? 0n) === 0n) {
+      console.warn(
+        'syncPush: se salta la prueba de auditoría de impuestos; falta aplicar la migración 20261219150000_sale_line_tax_rate_copy.',
+      );
+      ctx.skip();
+    }
+    const terminal = await createTerminal(prisma, 'Caja prueba auditoría');
+    const ivaSale = (
+      event: SyncEvent,
+      tax: Record<string, unknown>,
+      lineTaxTotal = '380.00',
+    ): SyncEvent => {
+      const [line] = payloadOf(event)['lines'] as Payload[];
+      return withPayload(event, {
+        subtotal: '2000.00',
+        taxTotal: lineTaxTotal,
+        total: '2380.00',
+        lines: [
+          {
+            ...line,
+            unitPrice: '2380.00',
+            subtotal: '2000.00',
+            taxTotal: lineTaxTotal,
+            total: '2380.00',
+            taxes: [
+              {
+                id: newId(),
+                taxId: POC_TAX_IDS.ivaTaxId,
+                rate: '19.0000',
+                amountPerUnit: null,
+                base: '2000.00',
+                taxableUnits: null,
+                amount: '380.00',
+                kind: 'VAT',
+                dianTaxCode: '01',
+                rateId: POC_TAX_IDS.iva19RateId,
+                calculation: 'PERCENT',
+                unitBasis: null,
+                ...tax,
+              },
+            ],
+          },
+        ],
+      });
+    };
+    const clean = ivaSale(saleCompletedEvent(terminal, 1, 1), {});
+    // Caja con un error: código DIAN del INC, tarifa 16 sobre la versión del
+    // 19 %, y el impuesto (370) no suma el taxTotal de la línea (380).
+    const odd = ivaSale(saleCompletedEvent(terminal, 2, 2), {
+      dianTaxCode: '22',
+      rate: '16.0000',
+      amount: '370.00',
+    });
+    const negative = ivaSale(saleCompletedEvent(terminal, 3, 3), {
+      amount: '-380.00',
+    });
+    const tooPrecise = ivaSale(saleCompletedEvent(terminal, 4, 4), {
+      amount: '380.005',
+    });
+    // Tarifa cargada con unidad "" en vez de NULL: la caja la copia tal cual.
+    const emptyUnit = ivaSale(saleCompletedEvent(terminal, 5, 5), {
+      unitBasis: '',
+    });
+    const response = await service.push(
+      batch(terminal, [clean, odd, negative, tooPrecise, emptyUnit]),
+    );
+
+    expect(response.results.map((r) => r.error ?? r.status)).toEqual([
+      'APPLIED',
+      'APPLIED',
+      'INVALID_PAYLOAD',
+      'INVALID_PAYLOAD',
+      'APPLIED',
+    ]);
+    await expect(
+      prisma.syncConflict.findFirstOrThrow({
+        where: { eventId: emptyUnit.eventId },
+      }),
+    ).resolves.toMatchObject({
+      reason: expect.stringContaining('unidad vacía'),
+    });
+    await expect(
+      prisma.saleLineTax.findFirstOrThrow({
+        where: { line: { saleId: clean.aggregateId } },
+        select: { rateId: true, calculation: true, unitBasis: true },
+      }),
+    ).resolves.toEqual({
+      rateId: POC_TAX_IDS.iva19RateId,
+      calculation: 'PERCENT',
+      unitBasis: null,
+    });
+    await expect(
+      prisma.syncConflict.count({ where: { eventId: clean.eventId } }),
+    ).resolves.toBe(0);
+
+    // La venta ocurrió: se aplica igual, con su documento fiscal.
+    expect(await salesOf(odd)).toBe(1);
+    const incident = await prisma.syncConflict.findFirstOrThrow({
+      where: { eventId: odd.eventId },
+    });
+    expect(incident.reason).toContain('código DIAN 22');
+    expect(incident.reason).toContain('tarifa 16.0000');
+    expect(incident.reason).toContain('sus impuestos suman 370.00');
+    expect(await salesOf(negative)).toBe(0);
+    expect(await salesOf(tooPrecise)).toBe(0);
+  });
+
   it('tipo sin soporte, versión sin conversor o payload inválido: REJECTED con su código', async () => {
     const terminal = await createTerminal(prisma, 'Caja prueba 9');
     const base = saleCompletedEvent(terminal, 1, 1);

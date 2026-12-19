@@ -10,6 +10,9 @@ export const SALE_COMPLETED = 'SaleCompleted' as const;
 export type SaleCompletedTaxKind =
   'VAT' | 'CONSUMPTION' | 'HEALTHY' | 'WITHHOLDING' | 'OTHER';
 
+/** Cálculo de la tarifa, espejo del enum `TaxCalculation` del esquema del tenant. */
+export type SaleCompletedTaxCalculation = 'PERCENT' | 'PER_UNIT';
+
 /** Copia de la tarifa aplicada (salida de libs/shared/tax, `SaleLineTax`). */
 export type SaleCompletedTax = {
   readonly id: string;
@@ -26,6 +29,14 @@ export type SaleCompletedTax = {
    */
   readonly kind?: SaleCompletedTaxKind;
   readonly dianTaxCode?: string | null;
+  /**
+   * Versión de la tarifa aplicada (`TaxRate.id`), cómo se calculó y la unidad
+   * gravada (PER_UNIT, p. ej. "100ml"): copia completa de la tarifa (regla
+   * 10). Opcionales: las cajas anteriores no los envían.
+   */
+  readonly rateId?: string;
+  readonly calculation?: SaleCompletedTaxCalculation;
+  readonly unitBasis?: string | null;
 };
 
 export type SaleCompletedLine = {

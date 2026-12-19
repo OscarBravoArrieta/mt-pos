@@ -301,7 +301,11 @@ export async function completeSale(
     // la versión de su tarifa vigente a la hora de la venta. Sin impuestos
     // asignados, el producto es excluido. Si falta una tarifa asignada, la
     // venta no se cierra: nunca se cobra sin el impuesto que corresponde.
-    const { taxesOf, dianTaxCodeOf } = await loadTaxes(tx, ids, now);
+    const { taxesOf, dianTaxCodeOf, unitBasisOf } = await loadTaxes(
+      tx,
+      ids,
+      now,
+    );
     const taxInputs: TaxLineInput[] = input.lines.map((l) => {
       const v = byId.get(l.variantId) as {
         price: string;
@@ -398,6 +402,10 @@ export async function completeSale(
           amount: t.amount,
           kind: t.kind,
           dianTaxCode: dianTaxCodeOf(t.rateId),
+          // Versión de la tarifa aplicada y cómo se calculó (regla 10).
+          rateId: t.rateId,
+          calculation: t.calculation,
+          unitBasis: unitBasisOf(t.rateId),
         })),
       };
     });
@@ -505,8 +513,8 @@ export async function completeSale(
         await tx.execute(
           `INSERT INTO sale_line_tax (id, sale_line_id, tax_id, tax_code, kind,
              dian_tax_code, rate_id, calculation, rate, amount_per_unit, base,
-             taxable_units, amount)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             taxable_units, amount, unit_basis)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             t.id,
             line.id,
@@ -521,6 +529,7 @@ export async function completeSale(
             t.base,
             t.taxableUnits,
             t.amount,
+            t.unitBasis ?? null,
           ],
         );
       }
@@ -686,6 +695,7 @@ async function loadTaxes(
 ): Promise<{
   taxesOf: (variantId: string) => AppliedTax[];
   dianTaxCodeOf: (rateId: string) => string | null;
+  unitBasisOf: (rateId: string) => string | null;
 }> {
   const marks = variantIds.map(() => '?').join(', ');
   const assigned = await tx.query<{
@@ -698,7 +708,11 @@ async function loadTaxes(
     [...variantIds],
   );
   if (assigned.length === 0) {
-    return { taxesOf: () => [], dianTaxCodeOf: () => null };
+    return {
+      taxesOf: () => [],
+      dianTaxCodeOf: () => null,
+      unitBasisOf: () => null,
+    };
   }
 
   const taxIds = [...new Set(assigned.map((a) => a.tax_id))];
@@ -712,6 +726,7 @@ async function loadTaxes(
   const rates = rows.map(toTaxRateData);
   const byId = new Map(rates.map((r) => [r.id, r]));
   const dianCodes = new Map(rows.map((r) => [r.id, r.dian_tax_code]));
+  const unitBases = new Map(rows.map((r) => [r.id, r.unit_basis]));
 
   const taxesOf = (variantId: string): AppliedTax[] =>
     assigned
@@ -739,6 +754,7 @@ async function loadTaxes(
   return {
     taxesOf,
     dianTaxCodeOf: (rateId) => dianCodes.get(rateId) ?? null,
+    unitBasisOf: (rateId) => unitBases.get(rateId) ?? null,
   };
 }
 

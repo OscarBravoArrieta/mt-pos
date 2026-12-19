@@ -44,6 +44,7 @@ export {
   type SaleCompletedPayload,
   type SaleCompletedPayment,
   type SaleCompletedTax,
+  type SaleCompletedTaxCalculation,
   type SaleCompletedTaxKind,
 } from './lib/events/sale-completed';
 export {

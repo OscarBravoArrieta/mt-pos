@@ -482,6 +482,9 @@ async function main(): Promise<void> {
                   amount: true,
                   kind: true,
                   dianTaxCode: true,
+                  rateId: true,
+                  calculation: true,
+                  unitBasis: true,
                 },
               },
             },
@@ -525,6 +528,9 @@ async function main(): Promise<void> {
           amount: t.amount.toFixed(2),
           kind: t.kind,
           dianTaxCode: t.dianTaxCode,
+          rateId: t.rateId,
+          calculation: t.calculation,
+          unitBasis: t.unitBasis,
         })),
       );
       const expectedTaxes = [
@@ -537,6 +543,9 @@ async function main(): Promise<void> {
           amount: '380.00',
           kind: 'VAT',
           dianTaxCode: '01',
+          rateId: POC_TAX_IDS.iva19RateId,
+          calculation: 'PERCENT',
+          unitBasis: null,
         },
         {
           taxId: POC_TAX_IDS.bolsaTaxId,
@@ -547,6 +556,10 @@ async function main(): Promise<void> {
           amount: '146.00',
           kind: 'CONSUMPTION',
           dianTaxCode: '22',
+          // La versión aplicada (2026), no la asignada (2025).
+          rateId: POC_TAX_IDS.bolsa2026RateId,
+          calculation: 'PER_UNIT',
+          unitBasis: 'unidad',
         },
       ];
       checks.push({
@@ -557,6 +570,18 @@ async function main(): Promise<void> {
         detail: `taxTotal ${taxedSale?.taxTotal.toFixed(2)}; ${taxLines
           .map((t) => `${t.dianTaxCode} ${t.amount}`)
           .join(' + ')}`,
+      });
+      // Lo que calculó la caja cuadra con el servidor: sin incidencias.
+      const taxIncidents = await prisma.syncConflict.count({
+        where: {
+          terminalId: c.setup.terminalId,
+          reason: { contains: 'IMPUESTOS' },
+        },
+      });
+      checks.push({
+        name: `${c.name}: la copia de impuestos cuadra con el servidor (sin incidencias)`,
+        ok: taxIncidents === 0,
+        detail: `${taxIncidents} incidencias de impuestos`,
       });
       // La venta escaneada llega con las cantidades que resolvió la caja.
       const scannedSale = sales.find((s) =>

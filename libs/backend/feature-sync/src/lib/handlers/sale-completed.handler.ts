@@ -6,10 +6,11 @@ import {
   type SaleCompletedPayload,
   type SaleCompletedPayment,
   type SaleCompletedTax,
+  type SaleCompletedTaxCalculation,
   type SaleCompletedTaxKind,
   type SyncEvent,
 } from '@mt-pos/shared-contracts';
-import type { Prisma } from '@mt-pos/backend-tenancy';
+import { Prisma } from '@mt-pos/backend-tenancy';
 import { isUuid, isUuidV7 } from '@mt-pos/shared-domain';
 import {
   RejectEventError,
@@ -29,6 +30,14 @@ import { applyStockMovements } from '../stock/stock-balance';
  * inventario se aplican igual, porque la venta ocurrió y el stock debe seguir
  * siendo la suma real de movimientos. Solo el documento fiscal no se crea: queda
  * como incidencia en `SyncConflict` para revisión fiscal antes de la DIAN.
+ *
+ * **Impuestos que no cuadran** (decidido el 19 dic 2026): el servidor no
+ * recalcula, pero revisa la copia de la caja contra sus propias sumas y contra
+ * el `Tax` y el `TaxRate` que nombra (clase, código DIAN, tarifa, cálculo,
+ * unidad y vigencia en `occurredAt`). Lo que no cuadra no frena la venta, que
+ * ya ocurrió: queda como incidencia en la misma fila de `SyncConflict`. Lo que
+ * no puede ser una copia de la caja (negativos, más decimales que la columna)
+ * sí se rechaza: Postgres lo redondearía sin avisar.
  *
  * Los campos se copian uno por uno (nunca se propaga el objeto del payload):
  * un campo opcional nuevo de una caja más reciente no rompe la escritura.
@@ -85,6 +94,9 @@ export class SaleCompletedHandler implements SyncEventHandler {
         amount: t.amount,
         kind: t.kind ?? null,
         dianTaxCode: t.dianTaxCode ?? null,
+        rateId: t.rateId ?? null,
+        calculation: t.calculation ?? null,
+        unitBasis: t.unitBasis ?? null,
       })),
     );
     if (taxes.length > 0) {
@@ -130,15 +142,34 @@ export class SaleCompletedHandler implements SyncEventHandler {
         })),
       );
     }
-    await applyFiscalDocument(tx, event, p);
+    const incidents = [
+      ...(await applyFiscalDocument(tx, event, p)),
+      ...(await auditTaxes(tx, p, occurredAt)),
+    ];
+    if (incidents.length > 0) {
+      await tx.syncConflict.createMany({
+        data: [
+          {
+            eventId: event.eventId,
+            terminalId: event.terminalId,
+            localSeq: BigInt(event.localSeq),
+            eventType: event.eventType,
+            reason: incidents.join(' '),
+            event: event as unknown as Prisma.InputJsonValue,
+          },
+        ],
+        skipDuplicates: true,
+      });
+    }
   }
 }
 
+/** Crea el documento fiscal; devuelve sus incidencias. */
 async function applyFiscalDocument(
   tx: TxClient,
   event: SyncEvent,
   p: SaleCompletedPayload,
-): Promise<void> {
+): Promise<string[]> {
   const doc = p.fiscalDocument;
   const incidents: string[] = [];
 
@@ -185,21 +216,127 @@ async function applyFiscalDocument(
       },
     });
   }
-  if (incidents.length > 0) {
-    await tx.syncConflict.createMany({
-      data: [
-        {
-          eventId: event.eventId,
-          terminalId: event.terminalId,
-          localSeq: BigInt(event.localSeq),
-          eventType: event.eventType,
-          reason: incidents.join(' '),
-          event: event as unknown as Prisma.InputJsonValue,
-        },
-      ],
-      skipDuplicates: true,
-    });
+  return incidents;
+}
+
+/**
+ * Revisa la copia de impuestos de la caja sin recalcularla (spec del motor de
+ * impuestos §3). Devuelve las incidencias; nunca rechaza.
+ */
+async function auditTaxes(
+  tx: TxClient,
+  p: SaleCompletedPayload,
+  occurredAt: Date,
+): Promise<string[]> {
+  const incidents: string[] = [];
+  const zero = new Prisma.Decimal(0);
+
+  for (const l of p.lines) {
+    const sum = l.taxes.reduce((acc, t) => acc.plus(t.amount), zero);
+    if (!sum.equals(l.taxTotal)) {
+      incidents.push(
+        `IMPUESTOS: la línea ${l.lineNumber} declara taxTotal ${l.taxTotal}, pero sus impuestos suman ${sum.toFixed(2)}.`,
+      );
+    }
   }
+  const linesSum = p.lines.reduce((acc, l) => acc.plus(l.taxTotal), zero);
+  if (!linesSum.equals(p.taxTotal)) {
+    incidents.push(
+      `IMPUESTOS: la venta declara taxTotal ${p.taxTotal}, pero sus líneas suman ${linesSum.toFixed(2)}.`,
+    );
+  }
+
+  const applied = p.lines.flatMap((l) => l.taxes.map((t) => ({ l, t })));
+  if (applied.length === 0) return incidents;
+  const taxIds = [...new Set(applied.map(({ t }) => t.taxId))];
+  const rateIds = [
+    ...new Set(applied.flatMap(({ t }) => (t.rateId ? [t.rateId] : []))),
+  ];
+  const [taxes, rates] = await Promise.all([
+    tx.tax.findMany({
+      where: { id: { in: taxIds } },
+      select: { id: true, kind: true, dianTaxCode: true },
+    }),
+    rateIds.length === 0
+      ? Promise.resolve([])
+      : tx.taxRate.findMany({
+          where: { id: { in: rateIds } },
+          select: {
+            id: true,
+            taxId: true,
+            calculation: true,
+            rate: true,
+            amountPerUnit: true,
+            unitBasis: true,
+            validFrom: true,
+            validTo: true,
+          },
+        }),
+  ]);
+  const taxById = new Map(taxes.map((t) => [t.id, t]));
+  const rateById = new Map(rates.map((r) => [r.id, r]));
+
+  for (const { l, t } of applied) {
+    const at = `IMPUESTOS: línea ${l.lineNumber}, impuesto ${t.id}:`;
+    const tax = taxById.get(t.taxId);
+    if (tax && t.kind && t.kind !== tax.kind) {
+      incidents.push(`${at} clase ${t.kind}, pero el impuesto es ${tax.kind}.`);
+    }
+    if (tax && t.dianTaxCode != null && t.dianTaxCode !== tax.dianTaxCode) {
+      incidents.push(
+        `${at} código DIAN ${t.dianTaxCode}, pero el impuesto tiene ${tax.dianTaxCode}.`,
+      );
+    }
+    if (!t.rateId) continue;
+    const rate = rateById.get(t.rateId);
+    if (!rate) {
+      incidents.push(`${at} la tarifa ${t.rateId} no existe en el servidor.`);
+      continue;
+    }
+    if (rate.taxId !== t.taxId) {
+      incidents.push(
+        `${at} la tarifa ${t.rateId} es del impuesto ${rate.taxId}, no de ${t.taxId}.`,
+      );
+    }
+    if (t.calculation && t.calculation !== rate.calculation) {
+      incidents.push(
+        `${at} cálculo ${t.calculation}, pero la tarifa es ${rate.calculation}.`,
+      );
+    }
+    if (!sameDecimal(t.rate, rate.rate)) {
+      incidents.push(
+        `${at} tarifa ${t.rate ?? 'vacía'}, pero la versión ${t.rateId} tiene ${rate.rate?.toString() ?? 'vacía'}.`,
+      );
+    }
+    if (!sameDecimal(t.amountPerUnit, rate.amountPerUnit)) {
+      incidents.push(
+        `${at} valor por unidad ${t.amountPerUnit ?? 'vacío'}, pero la versión ${t.rateId} tiene ${rate.amountPerUnit?.toString() ?? 'vacío'}.`,
+      );
+    }
+    if (t.unitBasis !== undefined && (t.unitBasis ?? null) !== rate.unitBasis) {
+      incidents.push(
+        `${at} unidad ${t.unitBasis || 'vacía'}, pero la versión ${t.rateId} tiene ${rate.unitBasis || 'vacía'}.`,
+      );
+    }
+    if (
+      occurredAt < rate.validFrom ||
+      (rate.validTo !== null && occurredAt >= rate.validTo)
+    ) {
+      incidents.push(
+        `${at} la tarifa ${t.rateId} no estaba vigente el ${occurredAt.toISOString()}.`,
+      );
+    }
+  }
+  return incidents;
+}
+
+/** Igualdad de decimales de la caja (texto) y de la base; vacío solo con vacío. */
+function sameDecimal(
+  fromCaja: string | null,
+  stored: Prisma.Decimal | null,
+): boolean {
+  if (fromCaja === null || stored === null) return fromCaja === stored;
+  return stored.equals(fromCaja);
 }
 
 // --- Validación del payload -------------------------------------------------
@@ -249,6 +386,33 @@ function optDecimal(
   return o[key] == null ? null : decimal(o, key, path);
 }
 
+/**
+ * Decimal sin signo con a lo sumo `scale` decimales, la escala de su columna:
+ * 2 para dinero, 4 para tarifas y unidades. Así lo manda la caja; otra cosa
+ * Postgres la redondearía sin avisar.
+ */
+function scaled(
+  o: Record<string, unknown>,
+  key: string,
+  path: string,
+  scale: 2 | 4,
+): string {
+  const v = decimal(o, key, path);
+  if (v.startsWith('-')) invalid(`${path}.${key} es negativo`);
+  if ((v.split('.')[1]?.length ?? 0) > scale)
+    invalid(`${path}.${key} tiene más de ${scale} decimales`);
+  return v;
+}
+
+function optScaled(
+  o: Record<string, unknown>,
+  key: string,
+  path: string,
+  scale: 2 | 4,
+): string | null {
+  return o[key] == null ? null : scaled(o, key, path, scale);
+}
+
 function bornInCaja(
   o: Record<string, unknown>,
   key: string,
@@ -296,14 +460,51 @@ function parseTax(value: unknown, path: string): SaleCompletedTax {
   return {
     id: bornInCaja(t, 'id', path),
     taxId: ref(t, 'taxId', path),
-    rate: optDecimal(t, 'rate', path),
-    amountPerUnit: optDecimal(t, 'amountPerUnit', path),
-    base: decimal(t, 'base', path),
-    taxableUnits: optDecimal(t, 'taxableUnits', path),
-    amount: decimal(t, 'amount', path),
+    rate: optScaled(t, 'rate', path, 4),
+    amountPerUnit: optScaled(t, 'amountPerUnit', path, 4),
+    base: scaled(t, 'base', path, 2),
+    taxableUnits: optScaled(t, 'taxableUnits', path, 4),
+    amount: scaled(t, 'amount', path, 2),
     kind: optTaxKind(t, path),
-    dianTaxCode: t['dianTaxCode'] == null ? null : str(t, 'dianTaxCode', path),
+    dianTaxCode:
+      t['dianTaxCode'] == null ? null : copiedText(t, 'dianTaxCode', path),
+    rateId: t['rateId'] == null ? undefined : ref(t, 'rateId', path),
+    calculation: optTaxCalculation(t, path),
+    // Ausente (caja anterior) no se revisa; null sí: «sin unidad».
+    unitBasis:
+      t['unitBasis'] === undefined
+        ? undefined
+        : t['unitBasis'] === null
+          ? null
+          : copiedText(t, 'unitBasis', path),
   };
+}
+
+/**
+ * Texto copiado de un dato maestro (código DIAN, unidad): cualquier texto,
+ * también vacío, porque la caja lo copia tal como lo recibió. Si no cuadra con
+ * el servidor queda como incidencia; rechazarlo perdería una venta que ocurrió.
+ */
+function copiedText(
+  o: Record<string, unknown>,
+  key: string,
+  path: string,
+): string {
+  const v = o[key];
+  if (typeof v !== 'string') invalid(`${path}.${key} no es texto`);
+  return v;
+}
+
+/** Cálculo de la tarifa: opcional (cajas anteriores), pero si llega, conocido. */
+function optTaxCalculation(
+  t: Record<string, unknown>,
+  path: string,
+): SaleCompletedTaxCalculation | undefined {
+  if (t['calculation'] == null) return undefined;
+  const v = str(t, 'calculation', path);
+  if (v !== 'PERCENT' && v !== 'PER_UNIT')
+    invalid(`${path}.calculation no es un cálculo conocido`);
+  return v;
 }
 
 const TAX_KINDS: readonly SaleCompletedTaxKind[] = [
@@ -338,7 +539,7 @@ function parseLine(value: unknown, path: string): SaleCompletedLine {
     discountAmount:
       l['discountAmount'] == null ? '0' : decimal(l, 'discountAmount', path),
     subtotal: decimal(l, 'subtotal', path),
-    taxTotal: decimal(l, 'taxTotal', path),
+    taxTotal: scaled(l, 'taxTotal', path, 2),
     total: decimal(l, 'total', path),
     taxes: arr(l['taxes'] ?? [], `${path}.taxes`).map((t, i) =>
       parseTax(t, `${path}.taxes[${i}]`),
@@ -411,7 +612,7 @@ function parsePayload(event: SyncEvent): SaleCompletedPayload {
     subtotal: decimal(p, 'subtotal', 'payload'),
     discountTotal:
       p['discountTotal'] == null ? '0' : decimal(p, 'discountTotal', 'payload'),
-    taxTotal: decimal(p, 'taxTotal', 'payload'),
+    taxTotal: scaled(p, 'taxTotal', 'payload', 2),
     total: decimal(p, 'total', 'payload'),
     lines,
     payments: arr(p['payments'], 'payload.payments').map((x, i) =>

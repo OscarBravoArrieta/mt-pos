@@ -144,6 +144,7 @@ Cada caja tiene su propia base SQLite y registra todo como eventos inmutables. L
   - Llegan todas las versiones de cada tarifa (`TaxRate`, global), con el código, la clase y el código DIAN de su impuesto. Así una tarifa futura ya está en la caja cuando entra en vigencia.
   - Cada variante trae `taxes: [{ taxId, rateId }]`, los impuestos de su producto.
   - Al vender, la caja resuelve con `shared/tax` la versión de la serie vigente a la fecha de la venta (medianoche de Colombia). La línea guarda copia en `sale_line_tax` y la envía en `SaleCompleted`.
+  - La copia lleva la versión aplicada (`rateId`), el cálculo y la unidad gravada (decidido el 19 dic 2026; migración local 10 y `20261219150000_sale_line_tax_rate_copy`, sin llave foránea a `TaxRate`). El servidor no recalcula, pero revisa la copia contra sus sumas y contra el `Tax` y el `TaxRate` que nombra; lo que no cuadra se aplica igual y queda como incidencia en `SyncConflict`. Detalle en `docs/specs/motor-impuestos.md` §3.
   - Un producto sin impuestos asignados queda excluido.
   - La venta se rechaza sin escribir nada ni consumir el consecutivo en estos casos:
     - Con `TAX_NOT_CONFIGURED`: la tarifa asignada no existe; su serie no tiene una versión vigente; hay dos versiones vigentes a la vez; o la tarifa trae una clase o un cálculo que esa versión de la caja no conoce.

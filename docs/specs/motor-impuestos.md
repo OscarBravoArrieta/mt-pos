@@ -38,6 +38,9 @@ Tarifas 2026 verificadas, para pruebas y datos iniciales:
 - **Escala máxima de la entrada:** cantidades 4 decimales; precio y descuento 2; tarifas y valores por unidad 4, igual que sus columnas. `unitsPerItem` no tiene columna propia y se limita a 4 decimales para que `taxableUnits` sea exacto. Con más decimales es error, no se redondea: si la caja calculara con más precisión de la que se guarda, el backend no podría reproducir el resultado.
 - **En la caja (SQLite),** los decimales se guardan como `TEXT` y se leen tal cual, nunca como `REAL`: un `9547.649999999999` daría `INVALID_AMOUNT`.
 - **El backend no recalcula las ventas sincronizadas:** toma los valores guardados por línea (`SaleLine`, `SaleLineTax`). Una caja con una versión anterior del motor puede haber redondeado distinto, y la venta ya ocurrió (CLAUDE.md, regla 1).
+  - **Pero revisa la copia (decidido el 19 dic 2026).** Sin recalcular, el handler de `SaleCompleted` compara la copia con sus propias sumas (impuestos de la línea contra su `taxTotal`, líneas contra el `taxTotal` de la venta) y con lo que el servidor tiene: clase y código DIAN del `Tax`; tarifa, valor por unidad, cálculo, unidad y vigencia en `occurredAt` del `TaxRate` que nombra `rateId`. Lo que no cuadra no frena la venta: queda como incidencia en `SyncConflict` para revisión fiscal antes de la DIAN, igual que un consecutivo repetido.
+  - Lo que no puede ser una copia de la caja se rechaza (`INVALID_PAYLOAD`): impuestos, bases o `taxTotal` negativos, o con más decimales que su columna (2 en dinero, 4 en tarifas y unidades). Postgres los redondearía sin avisar.
+  - Cada impuesto de la línea viaja con `rateId` (la versión aplicada, no la asignada), `calculation` y `unitBasis`: copia completa de la tarifa (regla 10). Son opcionales en el evento porque las cajas anteriores no los envían.
 
 **Entrada por línea:**
 

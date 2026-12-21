@@ -3,9 +3,14 @@
  *
  * El token de la caja dura 15 minutos. Sin esta verificación, una caja
  * revocada seguiría enviando y recibiendo datos hasta que venza. `syncPush` y
- * `syncPull` la consultan en cada llamada; el resultado se guarda
- * `DEVICE_ACCESS_TTL_MS` por caja, para no ir al plano de control en cada
- * ciclo (cada caja sincroniza cada 15 s).
+ * `syncPull` la consultan en cada llamada; `OK` y `TENANT_SUSPENDED` se
+ * guardan `DEVICE_ACCESS_TTL_MS` por caja, para no ir al plano de control en
+ * cada ciclo (cada caja sincroniza cada 15 s).
+ *
+ * `REVOKED` no se guarda (revisión del PR #28): una caja re-emparejada justo
+ * después de revocarla recibiría `UNAUTHENTICATED` con su token nuevo y
+ * esperaría 5 minutos. Consultar cada vez no cuesta: una caja revocada deja
+ * de llamar en cuanto el servidor le niega el secreto.
  *
  * - `OK`: sigue.
  * - `REVOKED`: revocada, sin registro, de otro tenant que el del token o de
@@ -46,6 +51,10 @@ export class DeviceAccessGate {
     if (cached && cached.expiresAtMs > nowMs) return cached.access;
 
     const access = await this.lookup(tenantId, deviceId);
+    if (access === 'REVOKED') {
+      this.cache.delete(key);
+      return access;
+    }
     if (this.cache.size >= MAX_ENTRIES) this.prune(nowMs);
     this.cache.set(key, { access, expiresAtMs: nowMs + this.ttlMs });
     return access;

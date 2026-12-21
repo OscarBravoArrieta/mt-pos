@@ -85,4 +85,14 @@ describe('DeviceAccessGate', () => {
     advance(DEVICE_ACCESS_TTL_MS);
     await expect(check()).resolves.toBe('OK');
   });
+
+  it('REVOKED no se guarda: una caja re-emparejada sincroniza enseguida', async () => {
+    const { check, set, lookups } = setup();
+    set({ revokedAt: new Date('2026-12-21T12:00:00Z') });
+    await expect(check()).resolves.toBe('REVOKED');
+    // Re-emparejada en el mismo instante: el registro ya no está revocado.
+    set({ revokedAt: null });
+    await expect(check()).resolves.toBe('OK');
+    expect(lookups()).toBe(2);
+  });
 });

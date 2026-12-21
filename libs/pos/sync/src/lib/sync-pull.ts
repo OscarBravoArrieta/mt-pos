@@ -104,6 +104,10 @@ export async function lastPulledVersion(db: LocalDatabase): Promise<string> {
  * La última página (sin `hasMore`) de una caja ya enrolada marca su primera
  * descarga completa (`initial_pull_at`), en la misma transacción: desde ahí
  * puede vender. Se marca una sola vez; una recarga desde 0 no la quita.
+ *
+ * Si la terminal cambió de sucursal, marca `scale_formats_pending_since`: la
+ * caja no lee etiquetas de báscula hasta que la recarga llegue a su última
+ * página, que borra la marca.
  */
 export async function applyPullPage(
   tx: LocalTransaction,
@@ -125,11 +129,22 @@ export async function applyPullPage(
        last_pulled_version = excluded.last_pulled_version`,
     [terminalId, Number(saved)],
   );
-  if (!page.hasMore && !branchChanged) {
+  if (branchChanged) {
+    // Sin los formatos de la sucursal nueva no se leen etiquetas de báscula
+    // hasta que termine la recarga (migración local 11).
+    await tx.execute(
+      'UPDATE sync_state SET scale_formats_pending_since = ? WHERE id = 1',
+      [page.serverTime],
+    );
+  } else if (!page.hasMore) {
     await tx.execute(
       `UPDATE sync_state SET initial_pull_at = COALESCE(initial_pull_at, ?)
         WHERE id = 1 AND EXISTS (SELECT 1 FROM terminal_config WHERE id = 1)`,
       [page.serverTime],
+    );
+    await tx.execute(
+      'UPDATE sync_state SET scale_formats_pending_since = NULL WHERE id = 1',
+      [],
     );
   }
   return saved;

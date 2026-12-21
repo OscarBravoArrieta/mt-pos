@@ -27,6 +27,7 @@ const MIGRATIONS = [
   '008-pos-stale-base.sql',
   '009-pos-initial-pull.sql',
   '010-pos-sale-tax-unit.sql',
+  '011-pos-scale-formats-pending.sql',
 ];
 const SCHEMA = MIGRATIONS.map((file) =>
   readFileSync(

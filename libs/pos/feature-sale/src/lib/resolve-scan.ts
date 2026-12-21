@@ -39,7 +39,12 @@ export type ScanErrorCode =
   | 'UNKNOWN_PLU'
   | 'DUPLICATE_PLU'
   | 'PRODUCT_INACTIVE'
-  | 'INVALID_SCALE_VALUE';
+  | 'INVALID_SCALE_VALUE'
+  /**
+   * La terminal cambió de sucursal y la caja aún no recibe sus formatos de
+   * báscula: las etiquetas se leen cuando termine la descarga.
+   */
+  | 'SCALE_FORMATS_PENDING';
 
 /**
  * El código no se pudo vender. `code` es para la interfaz, que muestra el
@@ -107,7 +112,18 @@ export async function resolveScan(
       );
     }
 
-    const label = parseScaleLabel(code, await scaleLabelFormats(tx));
+    const formats = await scaleLabelFormats(tx);
+    if (formats === 'pending') {
+      // Un EAN-13 sin registrar puede ser una etiqueta: no se lee con el
+      // formato por defecto, que podría ser otro que el de la sucursal.
+      throw /^\d{13}$/.test(code)
+        ? new ScanError(
+            'SCALE_FORMATS_PENDING',
+            'Las etiquetas de báscula se leerán cuando la caja termine de descargar los datos de su sucursal',
+          )
+        : new ScanError('UNKNOWN_BARCODE', `Código desconocido: ${code}`);
+    }
+    const label = parseScaleLabel(code, formats);
     if (!label) {
       throw new ScanError('UNKNOWN_BARCODE', `Código desconocido: ${code}`);
     }
@@ -155,10 +171,15 @@ export async function resolveScan(
         'El producto no tiene precio para leer la etiqueta de precio',
       );
     }
-    // La cantidad se redondea a 4 decimales: el total de la línea puede
-    // diferir del precio impreso en menos de precio × 0,00005.
-    const quantity = new Qty(label.value).div(unitPrice);
-    if (quantity.toDecimalPlaces(QUANTITY_DECIMALS).lte(0)) {
+    // La cantidad se trunca a 4 decimales, nunca hacia arriba (decidido el 19
+    // dic 2026): el total de la línea nunca supera el precio impreso, que es
+    // lo que el cliente debe pagar como máximo (Estatuto del Consumidor). Puede
+    // quedar por debajo en menos de precio × 0,0001. Redondear al más cercano
+    // cobraba de más: $2.000 a $3.000/kg daba 0,6667 kg = $2.000,10.
+    const quantity = new Qty(label.value)
+      .div(unitPrice)
+      .toDecimalPlaces(QUANTITY_DECIMALS, Decimal.ROUND_DOWN);
+    if (quantity.lte(0)) {
       throw new ScanError(
         'INVALID_SCALE_VALUE',
         'El precio de la etiqueta es menor que la cantidad mínima',
@@ -198,11 +219,17 @@ async function sellableVariant(
 /**
  * Formatos activos de la sucursal. Si el servidor nunca envió ninguno, el de
  * por defecto; si los envió y todos están inactivos, ninguno: la sucursal
- * apagó la lectura de etiquetas.
+ * apagó la lectura de etiquetas. `pending` si la terminal cambió de sucursal
+ * y la recarga no ha terminado (no se sabe cuáles son).
  */
 async function scaleLabelFormats(
   tx: LocalTransaction,
-): Promise<ScaleLabelFormat[]> {
+): Promise<ScaleLabelFormat[] | 'pending'> {
+  const [state] = await tx.query<{ pending: string | null }>(
+    'SELECT scale_formats_pending_since AS pending FROM sync_state WHERE id = 1',
+    [],
+  );
+  if (state?.pending) return 'pending';
   const rows = await tx.query<{
     prefix: string;
     plu_length: number;

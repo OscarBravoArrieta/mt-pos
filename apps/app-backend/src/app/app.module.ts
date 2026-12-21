@@ -8,6 +8,7 @@ import { SyncModule } from '@mt-pos/backend-feature-sync';
 import { TenancyModule } from '@mt-pos/backend-tenancy';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
+import { formatGraphqlError } from './format-error';
 
 @Module({
   imports: [
@@ -23,6 +24,8 @@ import { AppService } from './app.service';
       useGlobalPrefix: true,
       // Sin stack traces ni detalles internos en las respuestas de error.
       includeStacktraceInErrorResponses: false,
+      // Un error que no lanzamos a propósito (Prisma, pg…) sale genérico.
+      formatError: formatGraphqlError,
     }),
     // Límite de intentos por IP: lo aplican solo los guards de autenticación
     // (`/api/auth/*`, `pairDevice`, `deviceToken`), cada uno con su límite.

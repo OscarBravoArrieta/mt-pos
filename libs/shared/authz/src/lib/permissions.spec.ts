@@ -5,6 +5,7 @@ import {
   InvalidRuleError,
   isSystemRoleName,
   parseRules,
+  rulesFromRoles,
   SYSTEM_ROLES,
 } from './permissions';
 
@@ -96,6 +97,78 @@ describe('parseRules', () => {
       ],
     ]) {
       expect(() => parseRules(bad)).toThrow(InvalidRuleError);
+    }
+  });
+});
+
+describe('rulesFromRoles', () => {
+  const ability = (roles: Parameters<typeof rulesFromRoles>[0]) =>
+    createAppAbility(rulesFromRoles(roles).rules);
+
+  it('descarta solo el permiso que no entiende; lo demás del rol sirve', () => {
+    const result = rulesFromRoles([
+      {
+        id: 'r1',
+        rules: [
+          { action: 'fly', subject: 'Sale' },
+          { action: 'read', subject: 'Report' },
+        ],
+      },
+    ]);
+    expect(result.deniedAll).toBe(false);
+    expect(result.problems).toEqual([
+      'Rol r1, regla 0: acción o tema desconocido; se ignora',
+    ]);
+    expect(createAppAbility(result.rules).can('read', 'Report')).toBe(true);
+  });
+
+  it('una prohibición que no entiende niega todo, aunque otro rol lo dé', () => {
+    // Sin esto, el `cannot` desconocido de r1 se perdería y r2 daría todo.
+    const result = rulesFromRoles([
+      {
+        id: 'r1',
+        rules: [
+          { action: 'discount', subject: 'Sale', inverted: true },
+          { action: 'fly', subject: 'Sale', inverted: true },
+        ],
+      },
+      { id: 'r2', rules: [{ action: 'manage', subject: 'all' }] },
+    ]);
+    expect(result.deniedAll).toBe(true);
+    const a = createAppAbility(result.rules);
+    expect(a.can('discount', 'Sale')).toBe(false);
+    expect(a.can('read', 'Report')).toBe(false);
+  });
+
+  it('la prohibición de un rol no la anula el permiso de otro rol, en cualquier orden', () => {
+    const limited = {
+      id: 'r1',
+      rules: [{ action: 'discount', subject: 'Sale', inverted: true }],
+    };
+    const broad = { id: 'r2', rules: [{ action: 'manage', subject: 'Sale' }] };
+    for (const roles of [
+      [limited, broad],
+      [broad, limited],
+    ]) {
+      const a = ability(roles);
+      expect(a.can('discount', 'Sale')).toBe(false);
+      expect(a.can('void', 'Sale')).toBe(true);
+    }
+  });
+
+  it('una regla ilegible o un rol sin lista también niegan todo', () => {
+    for (const rules of [
+      [{ action: 'read', subject: 'Report' }, 'texto'],
+      [{ action: 'read', subject: 'Report', inverted: 'si' }],
+      { action: 'read', subject: 'Report' },
+      null,
+    ]) {
+      expect(
+        ability([
+          { id: 'r1', rules },
+          { id: 'r2', rules: [{ action: 'read', subject: 'Report' }] },
+        ]).can('read', 'Report'),
+      ).toBe(false);
     }
   });
 });

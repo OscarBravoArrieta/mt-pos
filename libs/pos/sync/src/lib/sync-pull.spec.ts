@@ -634,6 +634,59 @@ describe('pullChanges', () => {
     ).toEqual([{ p: null }]);
   });
 
+  it('si la terminal cambia de sucursal, quita los roles hasta que la recarga traiga los nuevos', async () => {
+    const { db, query } = setup();
+    const OTHER_BRANCH = '0193a3e0-0000-7000-8000-00000000b0ff';
+    const ANA = '0193a3e0-0000-7000-8000-00000000d101';
+    const CAJERO = '0193a3e0-0000-7000-8000-00000000d301';
+    const role: SyncChange = {
+      version: '2',
+      entity: 'Role',
+      entityId: CAJERO,
+      data: { name: 'cajero', rules: [], active: true },
+    };
+    const ana = (version: string, roleIds: string[]): SyncChange => ({
+      version,
+      entity: 'User',
+      entityId: ANA,
+      data: {
+        name: 'Ana Cajera',
+        pinHash: roleIds.length ? 'scrypt$15$8$1$sal$hash' : null,
+        roleIds,
+        active: true,
+      },
+    });
+    await pullChanges(
+      db,
+      fakePuller([page('3', [terminal('1'), role, ana('3', [CAJERO])])])
+        .puller,
+      TERMINAL,
+    );
+    expect(await query('SELECT role_id FROM pos_user_role')).toEqual([
+      { role_id: CAJERO },
+    ]);
+
+    const moved = {
+      ...terminal('9'),
+      data: { branchId: OTHER_BRANCH, warehouseId: WAREHOUSE, active: true },
+    } as SyncChange;
+    // La recarga se corta tras la página del cambio: nadie conserva los
+    // roles de la sucursal anterior.
+    await pullChanges(db, fakePuller([page('9', [moved])]).puller, TERMINAL, 1);
+    expect(await query('SELECT * FROM pos_user_role')).toEqual([]);
+
+    // La recarga desde 0 trae a Ana con sus roles de la sucursal nueva (ninguno).
+    await pullChanges(
+      db,
+      fakePuller([page('9', [moved, role, ana('9', [])])]).puller,
+      TERMINAL,
+    );
+    expect(await query('SELECT * FROM pos_user_role')).toEqual([]);
+    expect(await query('SELECT pin_hash FROM pos_user')).toEqual([
+      { pin_hash: null },
+    ]);
+  });
+
   it('si la recarga por cambio de sucursal se corta, las etiquetas esperan a que termine', async () => {
     const { db, query } = setup();
     const OTHER_BRANCH = '0193a3e0-0000-7000-8000-00000000b0ff';

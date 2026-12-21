@@ -1,10 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { TenantPrismaService } from '@mt-pos/backend-tenancy';
-import {
-  type AppRule,
-  InvalidRuleError,
-  parseRules,
-} from '@mt-pos/shared-authz';
+import { type AppRule, rulesFromRoles } from '@mt-pos/shared-authz';
 
 /** Reglas de un usuario del tenant; `null` si el usuario no puede entrar. */
 export abstract class RuleLoader {
@@ -13,8 +9,8 @@ export abstract class RuleLoader {
 
 /**
  * Lee los roles del `User` en la base del tenant. Un usuario inactivo o
- * borrado no tiene reglas. Un rol con reglas que no se entienden se ignora
- * (con aviso en el log): mejor un permiso de menos que uno de más.
+ * borrado no tiene reglas. Una regla que no se entiende se descarta, o niega
+ * todo si es una prohibición (`rulesFromRoles`), con aviso en el log.
  *
  * MVP: una sucursal. Los roles con `branchId` se suman sin distinguir
  * sucursal; al llegar las sucursales, la sucursal entra en el contexto.
@@ -39,16 +35,10 @@ export class PrismaRuleLoader extends RuleLoader {
       },
     });
     if (!user) return null;
-    return user.roles.flatMap(({ role }) => {
-      try {
-        return parseRules(role.rules);
-      } catch (error) {
-        if (!(error instanceof InvalidRuleError)) throw error;
-        this.logger.warn(
-          `Rol ${role.id} del tenant ${tenantId} ignorado: ${error.message}`,
-        );
-        return [];
-      }
-    });
+    const { rules, problems } = rulesFromRoles(user.roles.map((r) => r.role));
+    for (const problem of problems) {
+      this.logger.warn(`Tenant ${tenantId}: ${problem}`);
+    }
+    return rules;
   }
 }

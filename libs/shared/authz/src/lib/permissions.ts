@@ -182,6 +182,89 @@ export function parseRules(json: unknown): AppRule[] {
   });
 }
 
+/** Prohíbe todo. Va al final: en CASL la última regla que aplica decide. */
+export const DENY_ALL_RULE: AppRule = {
+  action: 'manage',
+  subject: 'all',
+  inverted: true,
+};
+
+/** Reglas de un rol tal como vienen en `Role.rules`, con su id para avisos. */
+export interface RoleRulesSource {
+  readonly id: string;
+  readonly rules: unknown;
+}
+
+export interface RolesRules {
+  /** Reglas utilizables; si hubo una prohibición ilegible, termina en `DENY_ALL_RULE`. */
+  readonly rules: AppRule[];
+  /** Una regla por línea, para el log: qué se descartó y por qué. */
+  readonly problems: string[];
+  /** ¿Se negó todo por una prohibición que no se entiende? */
+  readonly deniedAll: boolean;
+}
+
+/**
+ * ¿La regla cruda podría ser una prohibición? Si no se puede leer, se asume
+ * que sí: es el caso que abre permisos si se descarta.
+ */
+function mayBeInverted(raw: unknown): boolean {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return true;
+  }
+  const { inverted } = raw as Record<string, unknown>;
+  return inverted !== undefined && inverted !== false;
+}
+
+/**
+ * Reglas de todos los roles de un usuario, para el backend y la caja
+ * (revisión del PR #27, 21 dic 2026). Se valida regla por regla:
+ *
+ * - Un permiso (`can`) que no se entiende se descarta solo: un permiso de
+ *   menos.
+ * - Una prohibición (`cannot`) que no se entiende niega todo al usuario: si
+ *   se descartara, otro rol podría dar justo lo que ella quitaba. Lo mismo si
+ *   el rol no trae una lista, porque no se sabe qué prohibía.
+ *
+ * Orden: en CASL decide la última regla que aplica. Primero van todos los
+ * permisos y después todas las prohibiciones, de todos los roles: así la
+ * prohibición de un rol no la anula el permiso de otro rol que se lea
+ * después. Al final, si hace falta, `DENY_ALL_RULE`.
+ */
+export function rulesFromRoles(
+  roles: readonly RoleRulesSource[],
+): RolesRules {
+  const allowed: AppRule[] = [];
+  const denied: AppRule[] = [];
+  const problems: string[] = [];
+  let deniedAll = false;
+  for (const role of roles) {
+    if (!Array.isArray(role.rules)) {
+      problems.push(`Rol ${role.id}: las reglas no son una lista; se niega todo`);
+      deniedAll = true;
+      continue;
+    }
+    role.rules.forEach((raw: unknown, index: number) => {
+      try {
+        for (const rule of parseRules([raw])) {
+          (rule.inverted ? denied : allowed).push(rule);
+        }
+      } catch (error) {
+        if (!(error instanceof InvalidRuleError)) throw error;
+        const denies = mayBeInverted(raw);
+        if (denies) deniedAll = true;
+        problems.push(
+          `Rol ${role.id}, regla ${index}: ${error.message.replace(/^regla 0: /, '')}` +
+            (denies ? '; es una prohibición, se niega todo' : '; se ignora'),
+        );
+      }
+    });
+  }
+  const rules = [...allowed, ...denied];
+  if (deniedAll) rules.push(DENY_ALL_RULE);
+  return { rules, problems, deniedAll };
+}
+
 /** Datos con los que se reemplazan los marcadores `${user.id}`. */
 export interface RuleContext {
   readonly user: { readonly id: string };

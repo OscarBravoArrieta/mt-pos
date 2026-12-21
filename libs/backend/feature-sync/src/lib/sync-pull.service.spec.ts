@@ -748,6 +748,49 @@ describe.skipIf(!migrated)('syncPull contra la base real', () => {
       }
     });
 
+    it('sin rol en la sucursal de la caja, el hash del PIN no viaja', async () => {
+      const otherBranch = await prisma.branch.create({
+        data: { code: `POC-${newId().slice(-8)}`, name: 'Otra sucursal' },
+      });
+      const since = await latestVersion();
+      const user = await prisma.user.create({
+        data: {
+          id: newId(),
+          name: 'De otra sucursal',
+          pinHash: (await prisma.user.findUniqueOrThrow({
+            where: { id: POC_IDS.cashierId },
+          })).pinHash,
+          roles: {
+            create: { roleId: cajeroRoleId, branchId: otherBranch.id },
+          },
+        },
+      });
+      try {
+        const { changes } = await pullAll(terminal.terminalId, since);
+        expect(lastOf(changes, 'User', user.id)?.data).toMatchObject({
+          pinHash: null,
+          roleIds: [],
+          active: true,
+        });
+
+        // Con un rol en esta sucursal, el hash llega.
+        const moved = await latestVersion();
+        await prisma.userRole.updateMany({
+          where: { userId: user.id },
+          data: { branchId: POC_IDS.branchId },
+        });
+        const after = await pullAll(terminal.terminalId, moved);
+        expect(lastOf(after.changes, 'User', user.id)?.data).toMatchObject({
+          pinHash: user.pinHash,
+          roleIds: [cajeroRoleId],
+        });
+      } finally {
+        await prisma.userRole.deleteMany({ where: { userId: user.id } });
+        await prisma.user.delete({ where: { id: user.id } });
+        await prisma.branch.delete({ where: { id: otherBranch.id } });
+      }
+    });
+
     it('borrar el PIN llega sin PIN; tocar solo updatedAt no anota nada', async () => {
       const since = await latestVersion();
       await prisma.user.update({

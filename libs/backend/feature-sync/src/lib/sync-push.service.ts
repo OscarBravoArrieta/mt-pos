@@ -178,7 +178,11 @@ export class SyncPushService {
           // evento, o una conciliación de StockBalance en curso. Si otro lo
           // registró, se reevalúa; si no, se reintenta y, si persiste, FAILED
           // (la caja reintenta). Nunca REJECTED: la venta es válida.
-          if (await this.registeredByAnother(prisma, event)) continue;
+          if (await this.registeredByAnother(prisma, event)) {
+            const known = await this.reevaluate(prisma, event);
+            if (known) return known;
+            continue;
+          }
           if (attempt < MAX_ATTEMPTS) continue;
           return this.fail(prisma, event, error);
         }
@@ -187,7 +191,11 @@ export class SyncPushService {
           // como duplicado o conflicto. La fila FAILED del propio evento no
           // cuenta. Si no, chocó una llave de negocio: se reintenta y, si
           // persiste, REJECTED.
-          if (await this.registeredByAnother(prisma, event)) continue;
+          if (await this.registeredByAnother(prisma, event)) {
+            const known = await this.reevaluate(prisma, event);
+            if (known) return known;
+            continue;
+          }
           if (attempt < MAX_ATTEMPTS) continue;
           return this.reject(
             prisma,
@@ -229,6 +237,27 @@ export class SyncPushService {
     );
   }
 
+  /**
+   * Otro envío registró este evento o su `localSeq` mientras se aplicaba:
+   * se vuelve a mirar la identidad. Un conflicto (`LOCAL_SEQ_REUSED`) o un
+   * estado final se responden ya; `null` (nuevo o FAILED) sigue reintentando.
+   * Antes, un `localSeq` ocupado por otro evento agotaba los reintentos y
+   * respondía FAILED, y la copia vieja se detectaba un ciclo tarde
+   * (revisión del PR #30).
+   */
+  private async reevaluate(
+    prisma: TenantPrismaClient,
+    event: SyncEvent,
+  ): Promise<SyncEventResult | null> {
+    const known = await this.identity(prisma, event);
+    if (!known) return null;
+    if (known.kind === 'conflict') {
+      return this.conflict(prisma, event, known.code, known.detail);
+    }
+    if (known.status === 'FAILED') return null;
+    return { eventId: event.eventId, status: known.status };
+  }
+
   /** Estado conocido del evento, fuera de transacción. `null` = evento nuevo. */
   private async identity(
     prisma: TenantPrismaClient,
@@ -259,8 +288,15 @@ export class SyncPushService {
           localSeq: BigInt(event.localSeq),
         },
       },
-      select: { eventId: true },
+      select: { eventId: true, status: true },
     });
+    if (bySeq?.eventId === event.eventId) {
+      // Es este mismo evento: otro envío (un reenvío tras un tiempo de
+      // espera) lo registró entre las dos lecturas. No es un local_seq
+      // repetido: responderlo así marcaría a una caja sana como copia vieja
+      // (revisión del PR #30).
+      return { kind: 'status', status: bySeq.status };
+    }
     if (bySeq) {
       return {
         kind: 'conflict',

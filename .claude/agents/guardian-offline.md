@@ -11,7 +11,7 @@ Escribe en español de Colombia. No edites archivos: revisa e informa.
 ## Qué leer primero
 
 1. `CLAUDE.md`: reglas 1 a 6 y sección «Datos».
-2. `docs/arquitectura.md` §2 (offline-first: protocolo de sincronización, stock, consecutivos, reloj).
+2. `docs/arquitectura.md` §2 (offline-first: base local, consecutivos) y las specs `docs/specs/protocolo-sync.md` (protocolo, reloj, base restaurada), `docs/specs/inventario.md` (stock y saldo) y `docs/specs/dispositivos.md` (credencial, sync en escritorio y Android, ventas idempotentes).
 3. `libs/pos/local-db/migrations/local-sync.sql` (outbox, sync_state, numbering_cursor, fiscal_pending).
 4. Los archivos que te indiquen. Si no te indican archivos, revisa `libs/pos/`, `apps/app-pos*/src` y lo que en `apps/app-backend` maneje `syncPush` o `syncPull`.
 

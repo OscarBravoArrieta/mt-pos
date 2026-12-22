@@ -71,7 +71,7 @@ CUDE = SHA-384(NumFac + FecFac + HorFac + ValFac + "01" + ValIva + "04" + ValInc
    - El motor de impuestos siempre entrega dos decimales. Un valor con más indica un error aguas arriba y no debe llegar al XML.
    - Ojo: la DIAN trunca al recalcular, así que truncar también daría un CUDE válido. Se rechaza para detectar el error, no porque truncar falle.
 4. **El comprador debe ser numérico de 1 a 13 dígitos** (`CompanyID`, tipo N, §8.2). Un pasaporte alfanumérico se rechaza en la caja, antes de imprimir; si no, el rechazo llegaría al transmitir, con el cliente ya ido. Cómo se identifica a un comprador extranjero queda como pregunta para el proveedor.
-5. **La hora fiscal se fija en `-05:00`.** Colombia no tiene horario de verano, y el anexo exige la hora de Colombia (§8.2, `IssueTime`). La caja ya bloquea la venta si su reloj difiere del servidor en más de 5 minutos (`arquitectura.md` §2).
+5. **La hora fiscal se fija en `-05:00`.** Colombia no tiene horario de verano, y el anexo exige la hora de Colombia (§8.2, `IssueTime`). La caja ya bloquea la venta si su reloj difiere del servidor en más de 5 minutos (`specs/protocolo-sync.md`, «Reloj»).
 
 ## 5. Revisión fiscal (revisor-fiscal)
 

@@ -82,6 +82,6 @@ Los hooks se registran en `.claude/settings.json`. Sus scripts están en `.claud
 Los subagentes están en `.claude/agents/`. Solo tienen herramientas de lectura (`Read`, `Grep`, `Glob`), así que quien los invoca debe indicarles qué archivos o qué cambio revisar:
 
 - `revisor-fiscal`: reglas 9 y 10, y `docs/specs/motor-impuestos.md`.
-- `guardian-offline`: reglas 1 a 6, y `docs/arquitectura.md` §2.
+- `guardian-offline`: reglas 1 a 6, `docs/arquitectura.md` §2, `docs/specs/protocolo-sync.md`, `docs/specs/dispositivos.md` e `docs/specs/inventario.md`.
 
 Para revisar, activar o desactivar los hooks: `/hooks` en Claude Code.

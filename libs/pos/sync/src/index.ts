@@ -2,11 +2,13 @@
 // Protocolo: docs/arquitectura.md §2 y §5. Pasos para un evento nuevo: skill
 // .claude/skills/nuevo-evento-sync.
 export {
+  BACKGROUND_TRANSACTION,
   TRANSACTION_CONTROL,
   type LocalDatabase,
   type LocalTransaction,
   type SqlRow,
   type SqlValue,
+  type TransactionOptions,
 } from './lib/local-database';
 export {
   appendToOutbox,

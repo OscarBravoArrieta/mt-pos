@@ -52,6 +52,14 @@ export interface MobileRuntime {
 
 const HTTP_TIMEOUT_MS = 30_000;
 
+/**
+ * Filas por página de `syncPull` en Android (el servidor da 500 por defecto).
+ * Cada cambio son varias sentencias por el puente de Capacitor, y la página
+ * entera va en una transacción de 10 s como máximo: con 500, un teléfono lento
+ * y un catálogo grande podían no terminar nunca la primera descarga.
+ */
+export const MOBILE_PULL_PAGE_SIZE = 100;
+
 async function loadMigrationAsset(file: string): Promise<string> {
   const response = await fetch(`local-db-migrations/${file}`);
   if (!response.ok) {
@@ -117,6 +125,7 @@ async function start(options: MobileSyncOptions): Promise<{
     },
     platform: 'android',
     appVersion: options.appVersion,
+    pullPageSize: MOBILE_PULL_PAGE_SIZE,
     schedule: (run, ms) => {
       const handle = setTimeout(run, ms);
       return { cancel: () => clearTimeout(handle) };

@@ -1,3 +1,10 @@
-import baseConfig, { agnosticPlatformConfig } from '../../../eslint.config.mjs';
+import baseConfig, {
+  agnosticPlatformConfig,
+  posAsyncSafetyConfig,
+} from '../../../eslint.config.mjs';
 
-export default [...baseConfig, ...agnosticPlatformConfig];
+export default [
+  ...baseConfig,
+  ...agnosticPlatformConfig,
+  ...posAsyncSafetyConfig(import.meta.dirname),
+];

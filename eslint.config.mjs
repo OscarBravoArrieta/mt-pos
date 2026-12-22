@@ -40,6 +40,33 @@ export const agnosticPlatformConfig = [
   },
 ];
 
+/**
+ * Reglas extra para las librerías de la caja (`libs/pos/*`). Una sentencia o un
+ * `appendToOutbox` sin `await` dentro de `transaction()` puede llegar después
+ * del COMMIT: el adaptador la rechaza y la venta queda sin su evento (regla 4;
+ * contrato de `LocalDatabase`, punto 1). Necesita los tipos, así que cada
+ * librería pasa su carpeta: `...posAsyncSafetyConfig(import.meta.dirname)`.
+ * Las pruebas quedan fuera: no tienen tsconfig.lib.json.
+ */
+export function posAsyncSafetyConfig(libDir) {
+  return [
+    {
+      files: ['src/**/*.ts'],
+      ignores: ['src/**/*.spec.ts', 'src/**/*.test.ts', 'src/testing/**'],
+      languageOptions: {
+        parserOptions: {
+          project: ['./tsconfig.lib.json'],
+          tsconfigRootDir: libDir,
+        },
+      },
+      rules: {
+        '@typescript-eslint/no-floating-promises': 'error',
+        '@typescript-eslint/no-misused-promises': 'error',
+      },
+    },
+  ];
+}
+
 export default [
   ...nx.configs['flat/base'],
   ...nx.configs['flat/typescript'],

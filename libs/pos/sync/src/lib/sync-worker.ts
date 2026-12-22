@@ -3,7 +3,11 @@ import {
   type SyncEvent,
   type SyncEventResult,
 } from '@mt-pos/shared-contracts';
-import type { LocalDatabase, LocalTransaction } from './local-database';
+import {
+  BACKGROUND_TRANSACTION,
+  type LocalDatabase,
+  type LocalTransaction,
+} from './local-database';
 import { readOutboxEvent } from './outbox';
 import {
   lastLocalSeqIn,
@@ -137,7 +141,7 @@ export class SyncWorker {
         ready.push(event);
       }
       return ready;
-    });
+    }, BACKGROUND_TRANSACTION);
     if (events.length === 0) return EMPTY;
 
     const sentAt = this.ctx.now();
@@ -190,7 +194,7 @@ export class SyncWorker {
         response.lastReceivedSeq,
         response.serverTime,
       );
-    });
+    }, BACKGROUND_TRANSACTION);
     return { ...EMPTY, sent: events.length, ...counts };
   }
 
@@ -202,13 +206,15 @@ export class SyncWorker {
     try {
       const info = await this.transport.serverInfo();
       const receivedAt = this.ctx.now();
-      await this.db.transaction((tx) =>
-        this.recordServerContact(
-          tx,
-          info.serverTime,
-          info.serverProtocolMin,
-          receivedAt,
-        ),
+      await this.db.transaction(
+        (tx) =>
+          this.recordServerContact(
+            tx,
+            info.serverTime,
+            info.serverProtocolMin,
+            receivedAt,
+          ),
+        BACKGROUND_TRANSACTION,
       );
       return 'online';
     } catch (error) {
@@ -337,12 +343,14 @@ export class SyncWorker {
   }
 
   private setOnline(online: boolean): Promise<void> {
-    return this.db.transaction((tx) =>
-      tx.execute(
-        `INSERT INTO sync_state (id, terminal_id, online) VALUES (1, ?, ?)
+    return this.db.transaction(
+      (tx) =>
+        tx.execute(
+          `INSERT INTO sync_state (id, terminal_id, online) VALUES (1, ?, ?)
          ON CONFLICT (id) DO UPDATE SET online = excluded.online`,
-        [this.ctx.terminalId, online ? 1 : 0],
-      ),
+          [this.ctx.terminalId, online ? 1 : 0],
+        ),
+      BACKGROUND_TRANSACTION,
     );
   }
 }

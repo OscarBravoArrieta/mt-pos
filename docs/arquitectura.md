@@ -480,7 +480,11 @@ El backend en ejecución usa `ControlPlaneTenantResolver` con el tenant del JWT 
      - Pendientes de la revisión del 15 dic 2026:
        - ~~Si el COMMIT falla en Android (disco lleno), el plugin puede dejar la conexión con la transacción a medias y cada venta siguiente fallaría hasta reiniciar la app.~~ Resuelto el 16 dic 2026 (arriba, «Conexión tras un COMMIT fallido»).
        - ~~Doble cobro si el WebView se recarga entre el COMMIT y la respuesta.~~ Resuelto el 16 dic 2026 con las ventas idempotentes (punto 5).
-       - Medir en un equipo de gama baja cuánto tarda aplicar una página de `syncPull`: cada sentencia cruza el puente de Capacitor y la transacción tiene 10 s.
+       - Medir en un equipo de gama baja cuánto tarda aplicar una página de `syncPull`: cada sentencia cruza el puente de Capacitor y la transacción tiene 10 s. Mitigado el 22 dic 2026 (revisión del PR #34):
+         - Android pide páginas de 100 filas (`MOBILE_PULL_PAGE_SIZE`, opción `pullPageSize` de `SyncRunner`); escritorio sigue con las 500 del servidor.
+         - Las transacciones del ciclo de sync van con `{ background: true }`. Si una vence, ya no se rechazan las encoladas durante ella: un cobro que esperaba detrás de una página lenta corre. Sin rastreador (Android), solo una transacción que no es del sync puede haber sido la externa de una anidada.
+         - Falta medirlo en el equipo: si 100 filas tampoco caben en 10 s, bajar el tamaño o separar el tiempo máximo del sync.
+       - Promesas sin `await` dentro de `transaction()`: `@typescript-eslint/no-floating-promises` y `no-misused-promises` activas en `libs/pos/*` desde el 22 dic 2026 (`posAsyncSafetyConfig`).
        - Android usa el journal por defecto (sin WAL), con una sola conexión.
 
 7. **Revocar una caja y suspender un comercio (decidido el 14 dic 2026).**

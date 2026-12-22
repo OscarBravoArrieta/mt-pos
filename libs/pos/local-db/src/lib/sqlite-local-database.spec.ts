@@ -1,7 +1,10 @@
 // Contrato de LocalDatabase (libs/pos/sync/src/lib/local-database.ts) sobre el
 // adaptador real, con node:sqlite y las migraciones locales del disco.
+import { readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
+  BACKGROUND_TRANSACTION,
   SyncWorker,
   appendToOutbox,
   type LocalTransaction,
@@ -14,6 +17,7 @@ import {
   openNodeLocalDatabase,
 } from '../testing';
 import {
+  LOCAL_MIGRATION_FILES,
   configureConnection,
   configureConnectionAsync,
   runLocalMigrations,
@@ -41,6 +45,19 @@ function tables(raw: DatabaseSync): string[] {
 }
 
 describe('migraciones locales', () => {
+  it('la lista de migraciones nombra todos los .sql de la carpeta, en orden', () => {
+    // Un .sql nuevo que no se agregue a LOCAL_MIGRATION_FILES no corre en
+    // ninguna plataforma (escritorio, Android y pruebas usan la lista).
+    const dir = join(import.meta.dirname, '../../migrations');
+    const files = readdirSync(dir).filter((f) => f.endsWith('.sql'));
+    expect(LOCAL_MIGRATION_FILES.map((m) => m.file).sort()).toEqual(
+      [...files].sort(),
+    );
+    expect(LOCAL_MIGRATION_FILES.map((m) => m.version)).toEqual(
+      LOCAL_MIGRATION_FILES.map((_, i) => i + 1),
+    );
+  });
+
   it('aplica las migraciones en orden y deja la versión en user_version', () => {
     const raw = new DatabaseSync(':memory:');
     const driver = raw as unknown as SqliteDriver;
@@ -453,6 +470,40 @@ describe.each([
     // La base sigue usable.
     await db.transaction((tx) => insertProbe(tx, 'despues'));
     expect(probeIds(raw)).toEqual(['despues']);
+  });
+
+  it('sin rastreador, una transacción del sync que vence no tumba el cobro encolado detrás de ella', async () => {
+    const { db, raw } = open({
+      transactionTimeoutMs: 50,
+      contextTracker: undefined,
+    });
+    let sale: Promise<unknown> | undefined;
+    // Una página de syncPull que tarda más que el tiempo máximo (Android lento).
+    const pull = db.transaction(async (tx) => {
+      await insertProbe(tx, 'pagina');
+      // El cajero cobra mientras tanto: la venta espera su turno.
+      sale = db.transaction((tx2) => insertProbe(tx2, 'venta'));
+      await sleep(120);
+    }, BACKGROUND_TRANSACTION);
+    await expect(pull).rejects.toBeInstanceOf(TransactionTimeoutError);
+    await sale;
+    expect(probeIds(raw)).toEqual(['venta']);
+  });
+
+  it('1. una sentencia que falla deshace la transacción aunque work atrape el error', async () => {
+    const { db, raw } = open();
+    await db.transaction((tx) => insertProbe(tx, 'existente'));
+    await expect(
+      db.transaction(async (tx) => {
+        await insertProbe(tx, 'nueva');
+        try {
+          await insertProbe(tx, 'existente'); // llave primaria repetida
+        } catch {
+          // «Si ya existe, sigo»: no basta, el adaptador ya la registró.
+        }
+      }),
+    ).rejects.toThrow();
+    expect(probeIds(raw)).toEqual(['existente']);
   });
 
   it('regla 2: ventas, líneas y pagos no se pueden modificar ni borrar', async () => {

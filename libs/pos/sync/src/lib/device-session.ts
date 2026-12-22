@@ -17,7 +17,7 @@ import {
   graphqlRequest,
   SyncTransportError,
 } from './graphql-client';
-import type { LocalDatabase } from './local-database';
+import { BACKGROUND_TRANSACTION, type LocalDatabase } from './local-database';
 import { lastLocalSeqIn } from './stale-base';
 import {
   type AccessTokenProvider,
@@ -172,11 +172,13 @@ export async function pairDevice(options: {
 async function readLocalTerminalId(
   db: LocalDatabase,
 ): Promise<string | undefined> {
-  const [row] = await db.transaction((tx) =>
-    tx.query<{ terminal_id: string }>(
-      'SELECT terminal_id FROM terminal_config WHERE id = 1',
-      [],
-    ),
+  const [row] = await db.transaction(
+    (tx) =>
+      tx.query<{ terminal_id: string }>(
+        'SELECT terminal_id FROM terminal_config WHERE id = 1',
+        [],
+      ),
+    BACKGROUND_TRANSACTION,
   );
   return row?.terminal_id ?? undefined;
 }
@@ -197,7 +199,7 @@ async function serverAccepts(
 
 /** Último `local_seq` que asignó la caja (ver `lastLocalSeqIn`). */
 function readLastLocalSeq(db: LocalDatabase): Promise<number> {
-  return db.transaction((tx) => lastLocalSeqIn(tx));
+  return db.transaction((tx) => lastLocalSeqIn(tx), BACKGROUND_TRANSACTION);
 }
 
 export interface DeviceSessionOptions {

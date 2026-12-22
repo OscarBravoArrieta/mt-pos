@@ -172,6 +172,56 @@ describe.skipIf(!hasDatabase)('syncPush contra la base real', () => {
     expect(await salesOf(event)).toBe(1);
   });
 
+  it('una venta cuyo saleId ya llegó con otro evento es CONFLICT SALE_ID_EXISTS, sin escribir nada', async () => {
+    const terminal = await createTerminal(prisma, 'Caja prueba saleId');
+    const first = saleCompletedEvent(terminal, 1, 1);
+    // La caja con la base cambiada repite el cobro con el mismo saleId: otro
+    // evento, otro local_seq y otro consecutivo.
+    const repeated = saleCompletedEvent(terminal, 2, 2);
+    const again: SyncEvent = {
+      ...withPayload(repeated, { saleId: first.aggregateId }),
+      aggregateId: first.aggregateId,
+    };
+    await service.push(batch(terminal, [first]));
+
+    expect(await statusOf(service, terminal, again)).toEqual({
+      eventId: again.eventId,
+      status: 'CONFLICT',
+      error: 'SALE_ID_EXISTS',
+    });
+    expect(await salesOf(first)).toBe(1);
+    await expect(
+      prisma.fiscalDocument.count({
+        where: { prefix: terminal.prefix, number: 2 },
+      }),
+    ).resolves.toBe(0);
+    await expect(
+      prisma.processedEvent.count({ where: { eventId: again.eventId } }),
+    ).resolves.toBe(0);
+    const conflict = await prisma.syncConflict.findFirstOrThrow({
+      where: { eventId: again.eventId },
+    });
+    expect(conflict.reason).toContain('SALE_ID_EXISTS');
+    expect(conflict.reason).toContain(terminal.terminalId);
+  });
+
+  it('dos eventos simultáneos con el mismo saleId: uno se aplica y el otro es SALE_ID_EXISTS', async () => {
+    const terminal = await createTerminal(prisma, 'Caja prueba saleId 2');
+    const a = saleCompletedEvent(terminal, 1, 1);
+    const b0 = saleCompletedEvent(terminal, 2, 2);
+    const b: SyncEvent = {
+      ...withPayload(b0, { saleId: a.aggregateId }),
+      aggregateId: a.aggregateId,
+    };
+    const [ra, rb] = await Promise.all([
+      statusOf(service, terminal, a),
+      statusOf(service, terminal, b),
+    ]);
+    expect([ra?.status, rb?.status].sort()).toEqual(['APPLIED', 'CONFLICT']);
+    expect([ra?.error, rb?.error]).toContain('SALE_ID_EXISTS');
+    expect(await salesOf(a)).toBe(1);
+  });
+
   it('un evento de otra terminal dentro del lote es CONFLICT', async () => {
     const terminal = await createTerminal(prisma, 'Caja prueba 6');
     const other = await createTerminal(prisma, 'Caja prueba 6b');

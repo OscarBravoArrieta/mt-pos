@@ -539,6 +539,9 @@ export async function completeSale(
        VALUES (?, ?, ?, ?, ?, ?)`,
       [paymentId, saleId, method.id, doc.total, tendered.toFixed(2), change],
     );
+    // La marca de `beginCharge` ya no hace falta: la venta está. Va en la
+    // misma transacción: o quedan la venta sin marca, o la marca sin venta.
+    await tx.execute('DELETE FROM pending_charge WHERE sale_id = ?', [saleId]);
 
     return {
       saleId,
@@ -577,7 +580,8 @@ interface StoredSale {
   }[];
 }
 
-async function loadSale(
+/** Uso interno de la librería (pending-sale); no se exporta en el índice. */
+export async function loadSale(
   tx: LocalTransaction,
   saleId: string,
 ): Promise<StoredSale | null> {

@@ -24,6 +24,26 @@ export class RejectEventError extends Error {
 }
 
 /**
+ * El evento choca con un hecho que ya está en el servidor y que no se puede
+ * aplicar dos veces (p. ej. una venta cuyo `saleId` ya llegó con otro
+ * evento): el resultado es CONFLICT, el sobre queda en `SyncConflict` y la
+ * caja lo aparta para revisión. Nada se escribe y no se reintenta: el choque
+ * no cambia con reintentar.
+ *
+ * `detail` queda solo en el servidor; al cliente le llega `code`.
+ */
+export class ConflictEventError extends Error {
+  override readonly name = 'ConflictEventError';
+
+  constructor(
+    readonly code: SyncErrorCode,
+    readonly detail: string,
+  ) {
+    super(detail);
+  }
+}
+
+/**
  * Aplica un tipo de evento. Corre dentro de la transacción que también
  * registra el evento en `ProcessedEvent`: o queda todo o no queda nada.
  */

@@ -28,6 +28,7 @@ export const LOCAL_MIGRATION_FILES: readonly {
   { version: 9, file: '009-pos-initial-pull.sql' },
   { version: 10, file: '010-pos-sale-tax-unit.sql' },
   { version: 11, file: '011-pos-scale-formats-pending.sql' },
+  { version: 12, file: '012-pos-pending-charge.sql' },
 ];
 
 /** PRAGMA de conexión: se fijan al abrir, fuera de cualquier transacción. */

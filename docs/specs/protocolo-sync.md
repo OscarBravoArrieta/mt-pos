@@ -75,6 +75,12 @@ Parte de la arquitectura (`docs/arquitectura.md`). Texto movido de §2 y §5 el 
   - `REJECTED`: regla de negocio; queda para revisión.
   - `FAILED`: error técnico; la caja reintenta.
   - `CONFLICT`: misma `(terminalId, localSeq)` con otro `eventId`, o el mismo `eventId` desde otra terminal; queda para revisión y la caja sigue con los eventos siguientes.
+  - **Venta que ya existe (decidido el 22 dic 2026, revisión del PR #35).** Un `SaleCompleted` cuyo `saleId` ya llegó con otro evento es `CONFLICT` `SALE_ID_EXISTS`.
+    - El handler busca la venta antes de crearla y lanza `ConflictEventError` (`libs/backend/feature-sync/src/lib/event-handler.ts`): no se escribe nada ni se reintenta, y el sobre queda en `SyncConflict` con la terminal y el `localSeq` de la venta que ya estaba.
+    - Antes caía en la llave única: tres reintentos de la transacción y `REJECTED` `DUPLICATE_UNIQUE_VALUE`, sin decir qué venta era.
+    - Cuándo pasa: una caja con la base cambiada (respaldo restaurado, base nueva) repite un cobro con el `saleId` que la pantalla guardó (ver «Ventas idempotentes» en `dispositivos.md`). Es un posible doble cobro: el cliente pagó dos veces y el número de la segunda venta no llega a la DIAN. Lo resuelve soporte con una devolución o una nota (regla 2).
+    - Si dos eventos con el mismo `saleId` llegan a la vez, uno choca con la llave, se reintenta y en el reintento encuentra la venta: también responde `SALE_ID_EXISTS`.
+    - La caja lo trata como cualquier `CONFLICT`: lo aparta para revisión (`needs_review`) y sigue. Una caja anterior recibe un código que no conoce y hace lo mismo.
 - Los casos de idempotencia del servidor están en la skill `.claude/skills/nuevo-evento-sync`.
 
 ## Capacidades del servidor

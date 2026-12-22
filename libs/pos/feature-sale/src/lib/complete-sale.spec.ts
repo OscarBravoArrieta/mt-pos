@@ -892,6 +892,10 @@ describe('completeSale idempotente por saleId', () => {
       (i) => ({ ...i, lines: [{ variantId: WATER, quantity: '3' }] }),
     ],
     [
+      'una cantidad que difiere solo en el cuarto decimal',
+      (i) => ({ ...i, lines: [{ variantId: WATER, quantity: '2.0001' }] }),
+    ],
+    [
       'otra línea más',
       (i) => ({
         ...i,
@@ -926,6 +930,35 @@ describe('completeSale idempotente por saleId', () => {
       expect(nextNumber(raw)).toBe(2);
     },
   );
+
+  it('las mismas líneas en otro orden no son el mismo pedido', async () => {
+    const { db, raw } = openNodeLocalDatabase();
+    enroll(raw);
+    const input: CompleteSaleInput = {
+      ...buyWater('1', '20000'),
+      lines: [
+        { variantId: WATER, quantity: '1.125' },
+        { variantId: WATER, quantity: '2' },
+      ],
+    };
+    await completeSale(db, ctx, input);
+
+    await expect(
+      completeSale(db, ctx, { ...input, lines: [...input.lines].reverse() }),
+    ).rejects.toMatchObject({ code: 'SALE_ID_CONFLICT' });
+    // Con decimales de más en la cantidad, sigue siendo la misma línea.
+    await expect(
+      completeSale(db, ctx, {
+        ...input,
+        lines: [
+          { variantId: WATER, quantity: '1.1250' },
+          { variantId: WATER, quantity: '2.0000' },
+        ],
+      }),
+    ).resolves.toMatchObject({ replayed: true });
+    expect(count(raw, 'sale')).toBe(1);
+    expect(nextNumber(raw)).toBe(2);
+  });
 
   it('el reintento devuelve la venta aunque el reloj ya no permita vender', async () => {
     const { db, raw } = openNodeLocalDatabase();

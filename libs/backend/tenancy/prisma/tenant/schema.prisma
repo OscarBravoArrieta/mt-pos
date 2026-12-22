@@ -804,6 +804,9 @@ model Lot {
   manufacturedAt    DateTime?
   createdAt         DateTime            @default(now())
   updatedAt         DateTime            @updatedAt
+  /// Borrado lógico: un lote nunca se borra de verdad. Los movimientos, saldos
+  /// y líneas que lo citan son hechos (regla 2) y sus llaves son RESTRICT.
+  deletedAt         DateTime?
   balances          StockBalance[]
   movements         InventoryMovement[]
   goodsReceiptLines GoodsReceiptLine[]
@@ -823,7 +826,7 @@ model InventoryMovement {
   variantId   String          @db.Uuid
   variant     ProductVariant  @relation(fields: [variantId], references: [id])
   lotId       String?         @db.Uuid
-  lot         Lot?            @relation(fields: [lotId], references: [id])
+  lot         Lot?            @relation(fields: [lotId], references: [id], onDelete: Restrict)
   type        MovementType
   quantity    Decimal         @db.Decimal(18, 4)
   unitCost    Decimal         @db.Decimal(18, 4)
@@ -851,12 +854,15 @@ model StockBalance {
   variantId      String         @db.Uuid
   variant        ProductVariant @relation(fields: [variantId], references: [id])
   lotId          String?        @db.Uuid
-  lot            Lot?           @relation(fields: [lotId], references: [id])
+  lot            Lot?           @relation(fields: [lotId], references: [id], onDelete: Restrict)
   quantity       Decimal        @db.Decimal(18, 4)
   averageCost    Decimal        @db.Decimal(18, 4)
   lastMovementAt DateTime?
   updatedAt      DateTime       @updatedAt
 
+  // ATENCIÓN: el índice real es NULLS NOT DISTINCT, editado a mano en la
+  // migración init. Si cambias este @@unique, vuelve a editar el SQL que
+  // genere Prisma; stock-balance.db.spec.ts lo comprueba.
   @@unique([warehouseId, variantId, lotId])
 }
 
@@ -947,7 +953,7 @@ model GoodsReceiptLine {
   variantId String         @db.Uuid
   variant   ProductVariant @relation(fields: [variantId], references: [id])
   lotId     String?        @db.Uuid
-  lot       Lot?           @relation(fields: [lotId], references: [id])
+  lot       Lot?           @relation(fields: [lotId], references: [id], onDelete: Restrict)
   quantity  Decimal        @db.Decimal(18, 4)
   unitCost  Decimal        @db.Decimal(18, 4)
 }
@@ -974,7 +980,7 @@ model StockTransferLine {
   variantId        String         @db.Uuid
   variant          ProductVariant @relation(fields: [variantId], references: [id])
   lotId            String?        @db.Uuid
-  lot              Lot?           @relation(fields: [lotId], references: [id])
+  lot              Lot?           @relation(fields: [lotId], references: [id], onDelete: Restrict)
   quantity         Decimal        @db.Decimal(18, 4)
   receivedQuantity Decimal?       @db.Decimal(18, 4)
 }
@@ -1199,7 +1205,7 @@ model SaleLine {
   variantId            String             @db.Uuid
   variant              ProductVariant     @relation(fields: [variantId], references: [id])
   lotId                String?            @db.Uuid
-  lot                  Lot?               @relation(fields: [lotId], references: [id])
+  lot                  Lot?               @relation(fields: [lotId], references: [id], onDelete: Restrict)
   orderItemId          String?            @db.Uuid // ítem de la comanda (restaurante)
   orderItem            OrderItem?         @relation(fields: [orderItemId], references: [id])
   parentLineId         String?            @db.Uuid // componente de un combo mostrado en el tiquete

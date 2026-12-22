@@ -37,7 +37,7 @@ export interface ChangeLogCompactionReport {
 }
 
 /**
- * Compacta la bitácora de syncPull (docs/arquitectura.md §2, «Compactación»):
+ * Compacta la bitácora de syncPull (docs/specs/protocolo-sync.md, «Compactación»):
  * borra cada fila de `ChangeLog` que tiene otra más nueva de la misma
  * `(entity, entityId, branchId)`, con el `branchId` nulo como un valor más.
  * De cada grupo queda solo la más nueva.
@@ -46,14 +46,16 @@ export interface ChangeLogCompactionReport {
  * histórica, y la fila que queda tiene una versión mayor que las que se
  * borran. Una caja, desde cualquier versión, termina igual que antes.
  *
- * Lo que sí cambia es el estado entre páginas. Sin compactar, lo que una
- * entidad referencia (la tarifa de una variante, el rol de un usuario) llega
- * antes o en la misma página. Compactada, la referencia puede quedar con una
- * versión posterior; si la caja aplica una página y pierde la red, esa venta
- * se bloquea (falla cerrada) hasta la siguiente. Por eso solo se borran
- * filas de más de `olderThanDays` (30 por defecto, con el reloj de la base):
- * ese estado intermedio queda para la carga inicial y para las cajas que
- * llevan más que eso sin red.
+ * Lo que sí cambia es el estado entre páginas. Ya sin compactar, una página
+ * puede traer una entidad que referencia algo que la caja aún no tiene (la
+ * página manda el estado vigente, no el de la fila que lee): una variante
+ * con una tarifa que llega en la página siguiente. Compactar agranda esa
+ * ventana, porque la referencia que la caja nunca tuvo puede quedar con una
+ * versión muy posterior; si la caja aplica una página y pierde la red, esa
+ * venta se bloquea (falla cerrada) hasta la siguiente. Por eso solo se
+ * borran filas de más de `olderThanDays` (30 por defecto, con el reloj de la
+ * base): ese estado intermedio más largo queda para la carga inicial, la
+ * recarga por cambio de sucursal y las cajas que llevan más que eso sin red.
  *
  * Se agrupa también por sucursal porque hay filas que avisan a una sucursal
  * que algo salió de ella: un formato de báscula que cambia de sucursal deja

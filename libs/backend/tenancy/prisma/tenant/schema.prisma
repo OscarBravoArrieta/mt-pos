@@ -1296,7 +1296,8 @@ model SalePayment {
 model NumberingRange {
   id               String           @id @default(uuid(7)) @db.Uuid
   terminalId       String?          @db.Uuid
-  terminal         Terminal?        @relation(fields: [terminalId], references: [id])
+  // RESTRICT: una terminal con rangos no se borra (se da de baja con deletedAt).
+  terminal         Terminal?        @relation(fields: [terminalId], references: [id], onDelete: Restrict)
   documentType     FiscalDocType
   prefix           String
   resolutionNumber String
@@ -1308,6 +1309,9 @@ model NumberingRange {
   validTo          DateTime
   technicalKey     String? // si el anexo técnico lo exige para el código único
   active           Boolean          @default(true)
+  /// Primera vez que tuvo terminal; no se borra. Con valor, el rango está en
+  /// uso aunque ya no tenga terminal (trigger NumberingRange_fixed).
+  assignedAt       DateTime?
   createdAt        DateTime         @default(now())
   updatedAt        DateTime         @updatedAt
   documents        FiscalDocument[]

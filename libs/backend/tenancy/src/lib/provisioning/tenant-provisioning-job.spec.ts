@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { ConnectionCipher } from '../connection-cipher';
 import type {
   DeployResult,
-  MigrationRunner,
+  MigrationApplier,
 } from '../migrations/migration-ports';
 import {
   type CreateNeonProject,
@@ -128,7 +128,7 @@ class FakeNeon implements NeonProjects {
   }
 }
 
-class FakeRunner implements MigrationRunner {
+class FakeRunner implements MigrationApplier {
   deploys = 0;
   result: DeployResult = { ok: true };
   async deploy() {

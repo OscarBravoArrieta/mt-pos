@@ -84,6 +84,16 @@ async function main(): Promise<number> {
       `${report.failed.length} con fallas, ${report.skipped} sin migrar` +
       (report.aborted ? ' (se detuvo tras el canario)' : ''),
   );
+  // Datos por revisar: no son fallas (el código de salida no cambia), pero
+  // alguien debe verlos. Quedan en MigrationRunTenant.reviewFindings.
+  if (report.needsReview.length) {
+    console.log(
+      `${report.needsReview.length} tenants con datos por revisar (MigrationRunTenant.reviewFindings):`,
+    );
+    for (const { tenantId, findings } of report.needsReview) {
+      console.log(`  ${tenantId}: ${findings.length} hallazgos`);
+    }
+  }
   return report.failed.length || report.aborted ? 1 : 0;
 }
 

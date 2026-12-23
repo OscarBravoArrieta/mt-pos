@@ -288,17 +288,20 @@ model MigrationRun {
 }
 
 model MigrationRunTenant {
-  id         String         @id @default(uuid(7)) @db.Uuid
-  runId      String         @db.Uuid
-  run        MigrationRun   @relation(fields: [runId], references: [id])
-  tenantId   String         @db.Uuid
-  tenant     Tenant         @relation(fields: [tenantId], references: [id])
-  wave       Int // 1 = canario (5 %), 2 = resto
-  state      MigrationState @default(PENDING)
-  startedAt  DateTime?
-  finishedAt DateTime?
-  durationMs Int?
-  error      String?
+  id             String         @id @default(uuid(7)) @db.Uuid
+  runId          String         @db.Uuid
+  run            MigrationRun   @relation(fields: [runId], references: [id])
+  tenantId       String         @db.Uuid
+  tenant         Tenant         @relation(fields: [tenantId], references: [id])
+  wave           Int // 1 = canario (5 %), 2 = resto
+  state          MigrationState @default(PENDING)
+  startedAt      DateTime?
+  finishedAt     DateTime?
+  durationMs     Int?
+  error          String?
+  /// Datos de la base del tenant que alguien debe revisar, hallados después de
+  /// migrar (p. ej. rangos DIAN solapados). No hacen fallar la migración.
+  reviewFindings String[]       @default([])
 
   @@unique([runId, tenantId])
 }

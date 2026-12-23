@@ -7,7 +7,7 @@
  * - Verificación por nombre: todas las migraciones del repo deben estar
  *   aplicadas en `_prisma_migrations`.
  */
-import type { MigrationRunner } from './migration-ports';
+import type { MigrationApplier } from './migration-ports';
 import { redactConnectionDetails } from './sanitize';
 
 export interface ApplyMigrationsOptions {
@@ -25,7 +25,7 @@ export interface ApplyMigrationsResult {
 }
 
 export async function applyMigrations(
-  runner: MigrationRunner,
+  runner: MigrationApplier,
   directUrl: string,
   migrations: readonly string[],
   options: ApplyMigrationsOptions = {},

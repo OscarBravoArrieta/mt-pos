@@ -39,6 +39,19 @@ export class PrismaMigrationStore implements MigrationStore {
     });
   }
 
+  async schemaProblem(): Promise<string | null> {
+    const [column] = await this.db.$queryRaw<{ found: boolean }[]>`
+      SELECT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND table_name = 'MigrationRunTenant'
+          AND column_name = 'reviewFindings'
+      ) AS found`;
+    return column?.found
+      ? null
+      : 'Al plano de control le falta la migración 20261223130000_migration_review (MigrationRunTenant.reviewFindings): aplíquela antes de migrar tenants';
+  }
+
   async createRun(input: {
     readonly targetVersion: string;
     readonly description: string | null;
@@ -85,6 +98,7 @@ export class PrismaMigrationStore implements MigrationStore {
         finishedAt: outcome.finishedAt,
         durationMs: outcome.durationMs,
         error: outcome.error ?? null,
+        reviewFindings: [...(outcome.reviewFindings ?? [])],
       },
     });
   }

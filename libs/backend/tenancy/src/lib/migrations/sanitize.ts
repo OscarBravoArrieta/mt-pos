@@ -11,6 +11,8 @@ const QUOTED_HOST =
   /(["'`])(?:[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+|localhost)(?::\d+)?\1/g;
 const BARE_HOST =
   /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:neon\.tech|neon\.build|aws\.com|azure\.com)(?::\d+)?\b/gi;
+// `pg` da errores como `connect ECONNREFUSED 52.1.2.3:5432`, sin URL.
+const IPV4 = /\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b/g;
 const PRISMA_CODE = /\bP\d{4}\b/;
 const MAX_LENGTH = 500;
 
@@ -18,7 +20,8 @@ export function redactConnectionDetails(text: string): string {
   return text
     .replace(URL_PATTERN, '<url>')
     .replace(BARE_HOST, '<host>')
-    .replace(QUOTED_HOST, '$1<host>$1');
+    .replace(QUOTED_HOST, '$1<host>$1')
+    .replace(IPV4, '<host>');
 }
 
 /** Código de Prisma (`P1001`) de una salida, si hay. */

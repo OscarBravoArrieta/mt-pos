@@ -153,6 +153,11 @@ export async function runLocalMigrationsAsync(
 /**
  * PRAGMA de conexión para un driver asíncrono: las llaves foráneas, igual
  * que en escritorio.
+ *
+ * Una sola sentencia a propósito: en Android, la reapertura revisa su señal
+ * de vencimiento antes de llamar aquí (`mobile-connection.ts`), no entre
+ * sentencias. Si se agrega otra, que esa reapertura la revise también entre
+ * ellas, o una reapertura vencida podría configurar la conexión siguiente.
  */
 export async function configureConnectionAsync(
   driver: AsyncSqliteDriver,

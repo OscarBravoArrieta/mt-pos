@@ -34,6 +34,22 @@
  * Los datos no cambian: al cerrar la conexión, SQLite deshace lo que no se
  * confirmó. Si reabrir falla, el BEGIN falla con ese error y el siguiente lo
  * vuelve a intentar.
+ *
+ * Límites de tiempo (docs/specs/dispositivos.md, revisión del PR #38): el de
+ * la transacción del adaptador empieza después del BEGIN. Para que un puente
+ * trabado no detenga la cola de la base, todo lo que el driver hace antes y
+ * después de ella tiene su propio límite: `isTransactionActive`,
+ * `beginTransaction`, `rollbackTransaction` y la reapertura. Si uno vence, la
+ * conexión queda marcada como dañada y el siguiente BEGIN la reabre. El
+ * COMMIT no tiene límite: si venciera, la venta podría confirmarse después de
+ * informar que falló.
+ *
+ * Una reapertura vencida sigue corriendo en el lado nativo, y el plugin
+ * identifica la conexión por su nombre, no por el objeto: si siguiera, podría
+ * cerrar la conexión de la reapertura siguiente. Por eso cada reapertura
+ * recibe una señal que se aborta al vencer, y `reopen` la revisa entre cada
+ * llamada al plugin. Las llamadas del plugin corren en orden en su hilo: la
+ * que estaba en vuelo termina antes de que empiece la siguiente reapertura.
  */
 import {
   splitSqlStatements,
@@ -55,13 +71,19 @@ export interface CapacitorSqliteConnection {
 
 /** Por qué se reabre la conexión, para el registro. */
 export interface ReopenReason {
-  readonly cause: 'commit-failed' | 'begin-failed';
+  /** `call-timed-out`: una llamada al plugin o una reapertura venció. */
+  readonly cause: 'commit-failed' | 'begin-failed' | 'call-timed-out';
   /** El error del BEGIN que llevó a reabrir. */
   readonly error?: unknown;
 }
 
-/** La reapertura no terminó a tiempo (p. ej. el puente nativo no responde). */
-export class ReopenTimeoutError extends Error {
+/** Una llamada al plugin no terminó a tiempo (el puente nativo no responde). */
+export class BridgeTimeoutError extends Error {
+  override readonly name: string = 'BridgeTimeoutError';
+}
+
+/** La reapertura no terminó a tiempo. */
+export class ReopenTimeoutError extends BridgeTimeoutError {
   override readonly name = 'ReopenTimeoutError';
 }
 
@@ -73,12 +95,45 @@ export interface CapacitorSqliteDriverOptions {
    */
   readonly reopen?: (
     reason: ReopenReason,
+    /**
+     * Se aborta si la reapertura vence. Hay que revisar `signal.aborted`
+     * antes de cada llamada al plugin y parar si es verdadero: una
+     * reapertura vencida no debe tocar la conexión de la siguiente.
+     */
+    signal: AbortSignal,
   ) => Promise<CapacitorSqliteConnection>;
-  /**
-   * Tiempo máximo para reabrir (10 s). El de la transacción corre después
-   * del BEGIN: sin este, un puente colgado detendría la cola de la base.
-   */
+  /** Tiempo máximo para reabrir (10 s). */
   readonly reopenTimeoutMs?: number;
+  /**
+   * Tiempo máximo de `isTransactionActive`, `beginTransaction` y
+   * `rollbackTransaction` (10 s). El COMMIT no tiene límite.
+   */
+  readonly callTimeoutMs?: number;
+}
+
+/** `work` o un `BridgeTimeoutError` (con `onTimeout`) si pasa de `ms`. */
+async function withTimeout<T>(
+  work: Promise<T>,
+  ms: number,
+  timeoutError: () => BridgeTimeoutError,
+  onTimeout?: () => void,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // Si vence, `work` sigue corriendo: su fallo posterior no queda sin manejar.
+  work.catch(() => undefined);
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          onTimeout?.();
+          reject(timeoutError());
+        }, ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export function capacitorSqliteDriver(
@@ -88,14 +143,41 @@ export function capacitorSqliteDriver(
   let connection = initial;
   /** Falló un COMMIT: hay que confirmar que la transacción se cerró. */
   let commitFailed = false;
-  /** Falló el ROLLBACK después: la conexión no es confiable. */
+  /** Falló el ROLLBACK después, o una llamada venció: no es confiable. */
   let damaged = false;
+  /** Por qué se reabrirá en el próximo BEGIN. */
+  let pendingCause: ReopenReason['cause'] = 'commit-failed';
+  const markTimedOut = () => {
+    damaged = true;
+    pendingCause = 'call-timed-out';
+  };
+  const callLimitMs = options.callTimeoutMs ?? 10_000;
 
-  /** ¿La conexión quedó con una transacción abierta (o no se sabe)? */
+  /** Una llamada al plugin con límite; si vence, la conexión queda dañada. */
+  const call = <T>(name: string, work: () => Promise<T>): Promise<T> =>
+    withTimeout(
+      work(),
+      callLimitMs,
+      () =>
+        new BridgeTimeoutError(
+          `La base local no respondió a ${name} en ${callLimitMs} ms`,
+        ),
+      markTimedOut,
+    );
+
+  /**
+   * ¿La conexión quedó con una transacción abierta (o no se sabe)? Si la
+   * pregunta vence, lanza `BridgeTimeoutError` (la conexión ya quedó dañada):
+   * reabrir ahora esperaría detrás de la misma llamada.
+   */
   const stillInTransaction = async (): Promise<boolean> => {
     try {
-      return (await connection.isTransactionActive()).result !== false;
-    } catch {
+      const active = await call('isTransactionActive', () =>
+        connection.isTransactionActive(),
+      );
+      return active.result !== false;
+    } catch (error) {
+      if (error instanceof BridgeTimeoutError) throw error;
       return true;
     }
   };
@@ -106,34 +188,28 @@ export function capacitorSqliteDriver(
       commitFailed = false;
       return;
     }
-    await reopen({ cause: 'commit-failed' });
+    await reopen({ cause: pendingCause });
   };
 
   const reopen = async (reason: ReopenReason): Promise<void> => {
     const open = options.reopen;
     if (!open) return;
     const limitMs = options.reopenTimeoutMs ?? 10_000;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      connection = await Promise.race([
-        open(reason),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(
-            () =>
-              reject(
-                new ReopenTimeoutError(
-                  `La base local no se reabrió en ${limitMs} ms`,
-                ),
-              ),
-            limitMs,
-          );
-        }),
-      ]);
-    } finally {
-      clearTimeout(timer);
-    }
+    // Una por reapertura: la vencida queda abortada y no toca la siguiente.
+    const controller = new AbortController();
+    connection = await withTimeout(
+      open(reason, controller.signal),
+      limitMs,
+      () => new ReopenTimeoutError(`La base local no se reabrió en ${limitMs} ms`),
+      () => {
+        controller.abort();
+        // No se sabe en qué quedó la conexión: el BEGIN siguiente reabre.
+        markTimedOut();
+      },
+    );
     commitFailed = false;
     damaged = false;
+    pendingCause = 'commit-failed';
   };
 
   const all = async (sql: string, params: readonly SqlValue[]) => {
@@ -152,17 +228,22 @@ export function capacitorSqliteDriver(
     all,
     begin: async () => {
       await recoverIfNeeded();
+      const begin = () =>
+        call('beginTransaction', () => connection.beginTransaction());
       try {
-        await connection.beginTransaction();
+        await begin();
       } catch (error) {
-        if (!options.reopen) throw error;
+        // Si el puente no responde, reabrir esperaría detrás de la misma
+        // llamada: la conexión queda dañada y la reabre el BEGIN siguiente.
+        if (!options.reopen || error instanceof BridgeTimeoutError) throw error;
         // La conexión no puede abrir una transacción: se reabre una vez.
         await reopen({ cause: 'begin-failed', error });
-        await connection.beginTransaction();
+        await begin();
       }
     },
     commit: async () => {
       try {
+        // Sin límite: un COMMIT vencido podría confirmar la venta después.
         await connection.commitTransaction();
       } catch (error) {
         commitFailed = true;
@@ -170,15 +251,25 @@ export function capacitorSqliteDriver(
       }
     },
     rollback: async () => {
+      // Tras una llamada vencida, el ROLLBACK esperaría detrás de ella; la
+      // conexión ya está marcada y el BEGIN siguiente la reabre.
+      if (damaged) {
+        throw new Error('Conexión local dañada: se reabre en el próximo BEGIN');
+      }
       try {
-        await connection.rollbackTransaction();
+        await call('rollbackTransaction', () =>
+          connection.rollbackTransaction(),
+        );
       } catch (error) {
+        if (error instanceof BridgeTimeoutError) throw error; // Ya dañada.
         // Tras un COMMIT fallido, un ROLLBACK que falla porque la transacción
         // ya se cerró no daña la conexión; se pregunta si sigue abierta. (El
         // plugin de Android no falla aquí: si su pila está vacía, no hace
         // nada; el BEGIN siguiente es el que descubre la transacción abierta.)
-        if (commitFailed) damaged = await stillInTransaction();
-        else damaged = true;
+        if (commitFailed) {
+          // Si la pregunta vence, la conexión ya quedó dañada.
+          damaged = await stillInTransaction().catch(() => true);
+        } else damaged = true;
         throw error;
       }
     },

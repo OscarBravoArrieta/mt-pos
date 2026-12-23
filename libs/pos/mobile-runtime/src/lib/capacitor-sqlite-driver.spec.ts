@@ -408,4 +408,103 @@ describe('capacitorSqliteDriver tras un COMMIT fallido', () => {
       db.transaction((tx) => tx.query('SELECT 1 AS n', [])),
     ).resolves.toEqual([{ n: 1 }]);
   });
+
+  it('un BEGIN colgado falla por tiempo, sin ROLLBACK que espere detrás, y el siguiente reabre', async () => {
+    const native = new DatabaseSync(':memory:');
+    let rollbacks = 0;
+    const reopens: string[] = [];
+    const driver = capacitorSqliteDriver(
+      fakeConnection(native, {
+        beginTransaction: () => new Promise<never>(() => undefined),
+        rollbackTransaction: async () => {
+          rollbacks++;
+        },
+      }),
+      {
+        callTimeoutMs: 50,
+        reopen: async (reason) => {
+          reopens.push(reason.cause);
+          return fakeConnection(native);
+        },
+      },
+    );
+    const db = new AsyncSqliteLocalDatabase(driver);
+    await expect(
+      db.transaction((tx) => tx.query('SELECT 1', [])),
+    ).rejects.toThrow(/no respondió a beginTransaction en 50 ms/);
+    expect(rollbacks).toBe(0);
+    await expect(
+      db.transaction((tx) => tx.query('SELECT 1 AS n', [])),
+    ).resolves.toEqual([{ n: 1 }]);
+    expect(reopens).toEqual(['call-timed-out']);
+  });
+
+  it('un ROLLBACK colgado no detiene la cola: conserva el error original y el siguiente reabre', async () => {
+    const native = new DatabaseSync(':memory:');
+    const reopens: string[] = [];
+    const driver = capacitorSqliteDriver(
+      fakeConnection(native, {
+        rollbackTransaction: () => new Promise<never>(() => undefined),
+      }),
+      {
+        callTimeoutMs: 50,
+        reopen: async (reason) => {
+          reopens.push(reason.cause);
+          // Cerrar la conexión deshace lo que SQLite tenía abierto.
+          if (native.isTransaction) native.exec('ROLLBACK');
+          return fakeConnection(native);
+        },
+      },
+    );
+    const db = new AsyncSqliteLocalDatabase(driver);
+    await expect(
+      db.transaction((tx) => tx.execute('SELECT * FROM no_existe', [])),
+    ).rejects.toThrow(/no_existe/);
+    await expect(
+      db.transaction((tx) => tx.query('SELECT 1 AS n', [])),
+    ).resolves.toEqual([{ n: 1 }]);
+    expect(reopens).toEqual(['call-timed-out']);
+  });
+
+  it('si isTransactionActive vence tras un COMMIT fallido, no reabre detrás de la llamada trabada: lo hace el BEGIN siguiente', async () => {
+    const native = new DatabaseSync(':memory:');
+    let failNextCommit = true;
+    let hangActive = true;
+    const reopens: string[] = [];
+    const driver = capacitorSqliteDriver(
+      fakeConnection(native, {
+        commitTransaction: async () => {
+          if (!failNextCommit) {
+            native.exec('COMMIT');
+            return;
+          }
+          // Deja la transacción abierta: el ROLLBACK del adaptador la cierra
+          // sin fallar, así que la pregunta queda para el BEGIN siguiente.
+          failNextCommit = false;
+          throw new Error('database or disk is full (code 13)');
+        },
+        isTransactionActive: () =>
+          hangActive
+            ? new Promise<never>(() => undefined)
+            : Promise.resolve({ result: native.isTransaction }),
+      }),
+      {
+        callTimeoutMs: 50,
+        reopen: async (reason) => {
+          reopens.push(reason.cause);
+          return fakeConnection(native);
+        },
+      },
+    );
+    const db = new AsyncSqliteLocalDatabase(driver);
+    const selectOne = () => db.transaction((tx) => tx.query('SELECT 1 AS n', []));
+    await expect(selectOne()).rejects.toThrow(/disk is full/);
+    await expect(selectOne()).rejects.toThrow(
+      /no respondió a isTransactionActive en 50 ms/,
+    );
+    expect(reopens).toEqual([]);
+    hangActive = false;
+    await expect(selectOne()).resolves.toEqual([{ n: 1 }]);
+    expect(reopens).toEqual(['call-timed-out']);
+  });
 });

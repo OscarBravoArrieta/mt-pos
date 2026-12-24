@@ -7,6 +7,7 @@ import { hashPassword, verifyPassword } from './password';
 import {
   BROWSER_SESSION_MS,
   PERSISTENT_SESSION_MS,
+  RECOVERY_WINDOW_MS,
   ROTATION_GRACE_MS,
   UserAuthError,
   UserAuthService,
@@ -99,6 +100,7 @@ class MemoryUserRegistry extends UserRegistry {
     this.tokens[presented] = {
       ...this.tokens[presented],
       replacedById: next.id,
+      revokedAt: now,
     };
     await this.createRefreshToken(next);
     return true;
@@ -452,6 +454,55 @@ describe('UserAuthService.selectTenant y refresh', () => {
     expect(live?.revokedAt).toBeNull();
     // La pestaña reintenta con la cookie nueva y sigue.
     await expect(service.refresh(winner.refresh.token)).resolves.toBeDefined();
+  });
+
+  it('dos pestañas tras una respuesta perdida: la segunda no anula lo que recuperó la primera', async () => {
+    const { service, registry, advance } = setup();
+    const first = await login(service, { keepLoggedIn: true });
+    await service.refresh(first.refresh.token);
+    // La respuesta se perdió; mucho después las dos pestañas refrescan con
+    // la cookie vieja y la primera recupera.
+    advance(60 * 1000);
+    const recovered = await service.refresh(first.refresh.token);
+    // La segunda llega cuando la primera ya confirmó: «recién rotado», sin
+    // anular el sucesor de la primera ni revocar.
+    advance(ROTATION_GRACE_MS - 1);
+    await rejectsWith(service.refresh(first.refresh.token), 'INVALID_SESSION');
+    const live = registry.tokens.find(
+      (t) => t.tokenHash === hashSecret(recovered.refresh.token),
+    );
+    expect(live?.revokedAt).toBeNull();
+    // La pestaña reintenta con la cookie nueva y sigue.
+    await expect(
+      service.refresh(recovered.refresh.token),
+    ).resolves.toBeDefined();
+  });
+
+  it('un token rotado recupera solo dentro de las 24 h; después revoca la sesión', async () => {
+    const { service, registry, advance } = setup();
+    const inside = await login(service, { keepLoggedIn: true });
+    await service.refresh(inside.refresh.token);
+    advance(RECOVERY_WINDOW_MS - 1);
+    await expect(service.refresh(inside.refresh.token)).resolves.toBeDefined();
+
+    const outside = await login(service, { keepLoggedIn: true });
+    const owner = await service.refresh(outside.refresh.token);
+    // El dueño dejó la pestaña cerrada un día: una copia del token viejo no
+    // entra, y la sesión se revoca (el sucesor del dueño también).
+    advance(RECOVERY_WINDOW_MS);
+    await rejectsWith(
+      service.refresh(outside.refresh.token),
+      'INVALID_SESSION',
+    );
+    const family = registry.tokens.filter(
+      (t) =>
+        t.familyId ===
+        registry.tokens.find(
+          (r) => r.tokenHash === hashSecret(owner.refresh.token),
+        )?.familyId,
+    );
+    expect(family.every((t) => t.revokedAt !== null)).toBe(true);
+    await rejectsWith(service.refresh(owner.refresh.token), 'INVALID_SESSION');
   });
 
   it('si pierde el acceso al comercio, el refresh deja de servir para él', async () => {

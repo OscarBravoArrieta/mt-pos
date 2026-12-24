@@ -76,18 +76,19 @@ describe.skipIf(!hasDatabase)(
     it('anula el sucesor sin usar y vuelve a rotar el token presentado', async () => {
       const { presented, unused } = await rotatedPair();
       const next = token();
+      const now = new Date(Date.now() + 60_000);
       expect(
-        await registry.reissueRefreshToken(
-          presented.id,
-          unused.id,
-          next,
-          new Date(),
-        ),
+        await registry.reissueRefreshToken(presented.id, unused.id, next, now),
       ).toBe(true);
       const annulled = await row(unused.id);
       expect(annulled?.revokedAt).not.toBeNull();
       expect(annulled?.replacedById).toBeNull();
-      expect((await row(presented.id))?.replacedById).toBe(next.id);
+      // El presentado cuenta como rotado ahora (margen de las dos pestañas y
+      // ventana de recuperación).
+      expect(await row(presented.id)).toEqual({
+        revokedAt: now,
+        replacedById: next.id,
+      });
       expect((await row(next.id))?.revokedAt).toBeNull();
     });
 

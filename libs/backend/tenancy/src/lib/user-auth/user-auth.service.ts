@@ -12,7 +12,8 @@
  *     `ROTATION_GRACE_MS`) reciben `INVALID_SESSION` sin revocar: el navegador
  *     ya tiene la cookie nueva y reintenta.
  *   - Respuesta perdida: si nadie usó el sucesor, se anula y se emite otro
- *     desde el token presentado. Presentar después el anulado revoca todo.
+ *     desde el token presentado, solo si este se rotó hace menos de
+ *     `RECOVERY_WINDOW_MS`. Presentar después el anulado revoca todo.
  * - Con «mantener la sesión», 30 días renovables; si no, 12 horas desde el
  *   ingreso, sin renovar.
  */
@@ -45,6 +46,14 @@ export const PERSISTENT_SESSION_MS = 30 * 24 * 60 * 60 * 1000;
 export const BROWSER_SESSION_MS = 12 * 60 * 60 * 1000;
 /** Margen para dos refrescos simultáneos del mismo navegador. */
 export const ROTATION_GRACE_MS = 15_000;
+/**
+ * Hasta cuándo un token ya rotado puede recuperar una respuesta perdida
+ * (desde su última rotación o recuperación). Pasado esto, presentarlo revoca
+ * la sesión: si no, una copia de un token rotado entraría mientras el dueño
+ * no use su sucesor (días, con la sesión de 30 días). Una respuesta perdida
+ * se reintenta en segundos o al volver a abrir app-admin.
+ */
+export const RECOVERY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /** Comercios a los que se puede entrar desde app-admin. */
 const ADMIN_STATUSES: readonly TenantStatus[] = ['ACTIVE', 'SUSPENDED'];
@@ -286,7 +295,10 @@ export class UserAuthService {
         record.replacedById === null
           ? null
           : await this.registry.findRefreshTokenById(record.replacedById);
+      const withinRecoveryWindow =
+        now.getTime() - record.revokedAt.getTime() < RECOVERY_WINDOW_MS;
       if (
+        withinRecoveryWindow &&
         successor !== null &&
         successor.familyId === record.familyId &&
         successor.revokedAt === null &&
@@ -295,8 +307,9 @@ export class UserAuthService {
         // Nadie usó el sucesor: la respuesta que lo llevaba no llegó.
         return { current: successor, reissue: { presentedId: record.id } };
       }
-      // Reutilización de un token cuyo sucesor ya se usó, o de uno anulado o
-      // revocado: hay dos copias de la sesión (posible robo).
+      // Reutilización de un token cuyo sucesor ya se usó, de uno anulado o
+      // revocado, o de uno rotado hace más de `RECOVERY_WINDOW_MS`: hay dos
+      // copias de la sesión (posible robo).
       await this.registry.revokeFamily(record.familyId, now);
       throw new UserAuthError(
         'INVALID_SESSION',

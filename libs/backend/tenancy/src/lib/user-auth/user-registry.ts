@@ -78,9 +78,11 @@ export abstract class UserRegistry {
   /**
    * Recupera una respuesta perdida: `presentedId` ya se rotó a `unusedId`, que
    * nadie ha usado. Anula `unusedId` (revocado, sin sucesor) y vuelve a rotar
-   * `presentedId` hacia `next`. Si alguien presenta después `unusedId`, es una
-   * copia: se revoca la familia. `false` si otra petición usó o anuló
-   * `unusedId` antes.
+   * `presentedId` hacia `next`, con `revokedAt = now`: cuenta como rotado
+   * ahora, así que otra pestaña que llegue con él dentro de
+   * `ROTATION_GRACE_MS` recibe «recién rotado» y no anula el sucesor de esta.
+   * Si alguien presenta después `unusedId`, es una copia: se revoca la
+   * familia. `false` si otra petición usó o anuló `unusedId` antes.
    */
   abstract reissueRefreshToken(
     presentedId: string,
@@ -223,7 +225,7 @@ export class PrismaUserRegistry extends UserRegistry {
         await tx.refreshToken.create({ data: next });
         const presented = await tx.refreshToken.updateMany({
           where: { id: presentedId, replacedById: unusedId },
-          data: { replacedById: next.id },
+          data: { replacedById: next.id, revokedAt: now },
         });
         if (presented.count !== 1) throw new ReissueAborted();
         return true;

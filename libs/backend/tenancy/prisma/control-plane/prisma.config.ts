@@ -11,6 +11,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { defineConfig } from 'prisma/config';
+import { withMigrationLockTimeout } from '../../src/lib/migrations/lock-timeout';
 
 const envFile = join(import.meta.dirname, '../../../../../.env');
 if (existsSync(envFile)) process.loadEnvFile(envFile);
@@ -22,7 +23,11 @@ export default defineConfig({
   schema: join(import.meta.dirname, 'schema.prisma'),
   migrations: { path: join(import.meta.dirname, 'migrations') },
   datasource: {
-    url: optional('CONTROL_PLANE_DATABASE_URL_DIRECT'),
+    // Con lock_timeout: una migración que espera el bloqueo de una tabla
+    // ocupada se rinde en vez de frenar el sync (docs/specs/tenancy.md).
+    url: withMigrationLockTimeout(
+      optional('CONTROL_PLANE_DATABASE_URL_DIRECT'),
+    ),
     shadowDatabaseUrl: optional('CONTROL_PLANE_SHADOW_DATABASE_URL'),
   },
 });

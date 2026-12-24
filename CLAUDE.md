@@ -64,6 +64,7 @@ El detalle de cada módulo está en `docs/specs/`: `protocolo-sync.md`, `disposi
 - Lint: `npx nx affected -t lint`
 - Tipos: `npx nx affected -t typecheck` (Vitest no verifica tipos; incluye `tools/*`)
 - Validar esquemas: `npx prisma validate --schema libs/backend/tenancy/prisma/tenant/schema.prisma` (y `.../control-plane/schema.prisma`)
+- Migrar el plano de control: `npx nx run app-backend:migrate-control-plane` · tenants en oleadas: `npx nx run app-backend:migrate-tenants` (orden en `docs/specs/tenancy.md`)
 - Backend: `npx nx serve app-backend` (http://localhost:3000/api)
 - Panel de administración: `npx nx serve app-admin` (http://localhost:4200; qué revisar en `docs/configuracionInicial.md`)
 - Caja en navegador: `npx nx serve app-pos` · en Electron: `npx nx serve app-pos-desktop`

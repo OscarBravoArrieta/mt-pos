@@ -11,6 +11,7 @@ import {
 import { readOutboxEvent } from './outbox';
 import {
   lastLocalSeqIn,
+  applyStaleClearance,
   markStaleBase,
   recordServerProgress,
 } from './stale-base';
@@ -193,6 +194,13 @@ export class SyncWorker {
         tx,
         response.lastReceivedSeq,
         response.serverTime,
+      );
+      // ¿Soporte la desbloqueó? Después de los resultados: ve las detecciones
+      // y las respuestas de esta misma respuesta.
+      await applyStaleClearance(
+        tx,
+        response.lastReceivedSeq,
+        response.staleClearedAt,
       );
     }, BACKGROUND_TRANSACTION);
     return { ...EMPTY, sent: events.length, ...counts };

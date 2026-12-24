@@ -33,6 +33,11 @@ module.exports = {
           entryName: 'set-tenant-status',
           entryPath: './src/set-tenant-status.ts',
         },
+        // Desbloquear una caja marcada como base vieja (soporte).
+        {
+          entryName: 'clear-stale-base',
+          entryPath: './src/clear-stale-base.ts',
+        },
         // Conciliar StockBalance con la suma de movimientos.
         {
           entryName: 'reconcile-stock',

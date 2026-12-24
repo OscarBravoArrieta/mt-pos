@@ -15,6 +15,11 @@ export const SYNC_CAPABILITIES = [
   'lastReceivedSeq',
   /** `pairDevice` acepta `lastLocalSeq` y rechaza una base desactualizada. */
   'pairingLastLocalSeq',
+  /**
+   * `syncPush` y `syncPull` devuelven `staleClearedAt`: soporte desbloqueó
+   * una caja marcada como base vieja.
+   */
+  'staleBaseClearance',
 ] as const;
 
 export type SyncCapability = (typeof SYNC_CAPABILITIES)[number];

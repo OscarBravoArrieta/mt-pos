@@ -70,7 +70,11 @@ export class SyncResolver {
     await this.assertCanSync();
     const response = await this.sync.push(input);
     // Después de procesar el lote: incluye lo que acaba de llegar.
-    return { ...response, lastReceivedSeq: await this.lastReceivedSeq() };
+    return {
+      ...response,
+      lastReceivedSeq: await this.lastReceivedSeq(),
+      staleClearedAt: this.staleClearedAt(),
+    };
   }
 
   /**
@@ -88,7 +92,26 @@ export class SyncResolver {
     }
     await this.assertCanSync();
     const response = await this.pullService.pull(input);
-    return { ...response, lastReceivedSeq: await this.lastReceivedSeq() };
+    return {
+      ...response,
+      lastReceivedSeq: await this.lastReceivedSeq(),
+      staleClearedAt: this.staleClearedAt(),
+    };
+  }
+
+  /**
+   * Último desbloqueo de base vieja por soporte, de la lectura que hizo
+   * `assertCanSync` (docs/specs/protocolo-sync.md, «Base restaurada»).
+   */
+  private staleClearedAt(): string | null {
+    return (
+      this.access
+        .staleClearance(
+          this.cls.get<string>(TENANT_ID_KEY),
+          this.cls.get<string>(DEVICE_ID_KEY),
+        )
+        ?.toISOString() ?? null
+    );
   }
 
   /**

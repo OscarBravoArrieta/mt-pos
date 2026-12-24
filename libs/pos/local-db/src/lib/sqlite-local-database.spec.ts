@@ -63,10 +63,10 @@ describe('migraciones locales', () => {
     const driver = raw as unknown as SqliteDriver;
     configureConnection(driver);
     expect(runLocalMigrations(driver, loadLocalMigrations())).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
     ]);
     expect(raw.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 12,
+      user_version: 13,
     });
     expect(tables(raw)).toEqual(
       expect.arrayContaining([
@@ -97,7 +97,7 @@ describe('migraciones locales', () => {
       all.filter((m) => m.version <= 11),
     );
     expect(tables(raw)).not.toContain('pending_charge');
-    expect(runLocalMigrations(driver, all)).toEqual([12]);
+    expect(runLocalMigrations(driver, all)).toEqual([12, 13]);
     expect(tables(raw)).toContain('pending_charge');
   });
 
@@ -117,7 +117,7 @@ describe('migraciones locales', () => {
       .run('0193a3e0-0000-7000-8000-000000000001', 500);
 
     expect(runLocalMigrations(driver, all)).toEqual([
-      5, 6, 7, 8, 9, 10, 11, 12,
+      5, 6, 7, 8, 9, 10, 11, 12, 13,
     ]);
     expect(
       raw.prepare('SELECT last_pulled_version AS v FROM sync_state').get(),
@@ -139,7 +139,7 @@ describe('migraciones locales', () => {
       )
       .run('0193a3e0-0000-7000-8000-000000000001', 700);
 
-    expect(runLocalMigrations(driver, all)).toEqual([6, 7, 8, 9, 10, 11, 12]);
+    expect(runLocalMigrations(driver, all)).toEqual([6, 7, 8, 9, 10, 11, 12, 13]);
     expect(
       raw.prepare('SELECT last_pulled_version AS v FROM sync_state').get(),
     ).toEqual({ v: 0 });
@@ -160,7 +160,7 @@ describe('migraciones locales', () => {
       )
       .run('0193a3e0-0000-7000-8000-000000000001', 900);
 
-    expect(runLocalMigrations(driver, all)).toEqual([7, 8, 9, 10, 11, 12]);
+    expect(runLocalMigrations(driver, all)).toEqual([7, 8, 9, 10, 11, 12, 13]);
     expect(
       raw.prepare('SELECT last_pulled_version AS v FROM sync_state').get(),
     ).toEqual({ v: 0 });
@@ -181,7 +181,7 @@ describe('migraciones locales', () => {
       )
       .run('0193a3e0-0000-7000-8000-000000000001', 900);
 
-    expect(runLocalMigrations(driver, all)).toEqual([8, 9, 10, 11, 12]);
+    expect(runLocalMigrations(driver, all)).toEqual([8, 9, 10, 11, 12, 13]);
     expect(
       raw
         .prepare(
@@ -222,7 +222,7 @@ describe('migraciones locales', () => {
             '0193a3e0-0000-7000-8000-000000000003',
           );
       }
-      expect(runLocalMigrations(driver, all)).toEqual([9, 10, 11, 12]);
+      expect(runLocalMigrations(driver, all)).toEqual([9, 10, 11, 12, 13]);
       return raw.prepare('SELECT initial_pull_at FROM sync_state').get();
     };
     // Vendía antes de la actualización: sigue vendiendo, aun sin red.
@@ -256,7 +256,7 @@ describe('migraciones locales', () => {
         '0193a3e0-0000-7000-8000-000000000003',
       );
     expect(runLocalMigrations(driver, all)).toEqual([
-      5, 6, 7, 8, 9, 10, 11, 12,
+      5, 6, 7, 8, 9, 10, 11, 12, 13,
     ]);
     // La 5 pidió recargar desde 0: no vende hasta completar la recarga.
     expect(
@@ -292,7 +292,7 @@ describe('migraciones locales', () => {
           '0193a3e0-0000-7000-8000-000000000002',
           '0193a3e0-0000-7000-8000-000000000003',
         );
-      expect(runLocalMigrations(driver, all)).toEqual([11, 12]);
+      expect(runLocalMigrations(driver, all)).toEqual([11, 12, 13]);
       return (
         raw
           .prepare('SELECT scale_formats_pending_since AS p FROM sync_state')
@@ -310,9 +310,9 @@ describe('migraciones locales', () => {
     await configureConnectionAsync(driver);
     expect(
       await runLocalMigrationsAsync(driver, loadLocalMigrations()),
-    ).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    ).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
     expect(raw.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 12,
+      user_version: 13,
     });
     expect(
       await runLocalMigrationsAsync(driver, loadLocalMigrations()),
@@ -322,13 +322,13 @@ describe('migraciones locales', () => {
       runLocalMigrationsAsync(driver, [
         ...loadLocalMigrations(),
         {
-          version: 13,
+          version: 14,
           sql: 'CREATE TABLE x (a); INSERT INTO nada VALUES (1);',
         },
       ]),
     ).rejects.toThrow('nada');
     expect(raw.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 12,
+      user_version: 13,
     });
     expect(tables(raw)).not.toContain('x');
   });

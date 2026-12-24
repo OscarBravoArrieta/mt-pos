@@ -95,4 +95,23 @@ describe('DeviceAccessGate', () => {
     await expect(check()).resolves.toBe('OK');
     expect(lookups()).toBe(2);
   });
+
+  it('guarda el último desbloqueo de base vieja con el acceso y lo ve en el siguiente vencimiento', async () => {
+    const { gate, check, set, advance } = setup();
+    await check();
+    expect(gate.staleClearance(TENANT, DEVICE)).toBeNull();
+    const cleared = new Date('2026-12-14T15:00:10Z');
+    set({ staleClearedAt: cleared });
+    await check();
+    // Todavía del caché.
+    expect(gate.staleClearance(TENANT, DEVICE)).toBeNull();
+    advance(DEVICE_ACCESS_TTL_MS);
+    await check();
+    expect(gate.staleClearance(TENANT, DEVICE)).toEqual(cleared);
+    // Una caja revocada no la recibe.
+    set({ revokedAt: new Date() });
+    advance(DEVICE_ACCESS_TTL_MS);
+    await expect(check()).resolves.toBe('REVOKED');
+    expect(gate.staleClearance(TENANT, DEVICE)).toBeNull();
+  });
 });

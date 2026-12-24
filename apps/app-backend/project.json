@@ -88,6 +88,14 @@
         "cwd": "{workspaceRoot}"
       }
     },
+    "clear-stale-base": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["build"],
+      "options": {
+        "command": "node dist/apps/app-backend/clear-stale-base.js",
+        "cwd": "{workspaceRoot}"
+      }
+    },
     "compact-change-log": {
       "executor": "nx:run-commands",
       "dependsOn": ["build"],

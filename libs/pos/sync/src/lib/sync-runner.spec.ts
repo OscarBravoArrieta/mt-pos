@@ -45,14 +45,16 @@ function fakeServer(
     };
     if (reply instanceof Error) throw reply;
     const status = reply.status ?? 200;
-    // Como GraphQL: lastReceivedSeq solo vuelve si la consulta lo pidió.
-    const body = query.includes('lastReceivedSeq')
-      ? reply.body
-      : JSON.parse(
-          JSON.stringify(reply.body, (key, value: unknown) =>
-            key === 'lastReceivedSeq' ? undefined : value,
-          ),
-        );
+    // Como GraphQL: los campos opcionales solo vuelven si la consulta los
+    // pidió.
+    const body = JSON.parse(
+      JSON.stringify(reply.body, (key, value: unknown) =>
+        (key === 'lastReceivedSeq' || key === 'staleClearedAt') &&
+        !query.includes(key)
+          ? undefined
+          : value,
+      ),
+    );
     return { ok: status < 400, status, json: async () => body };
   };
   return { fetch, calls };
@@ -69,7 +71,11 @@ const ONLINE = {
         syncServerInfo: {
           serverTime: clockNow.toISOString(),
           serverProtocolMin: 1,
-          capabilities: ['lastReceivedSeq', 'pairingLastLocalSeq'],
+          capabilities: [
+            'lastReceivedSeq',
+            'pairingLastLocalSeq',
+            'staleBaseClearance',
+          ],
         },
       },
     },
@@ -943,6 +949,169 @@ describe('SyncRunner', () => {
     await sell(db, 1);
     await runner.runNow();
     expect((await runner.status()).problem).toBe('stale-local-data');
+  });
+
+  describe('desbloqueo por soporte (clear-stale-base)', () => {
+    /**
+     * Servidor que responde LOCAL_SEQ_REUSED mientras `reused` y, si hay
+     * `clearedAt`, lo devuelve con `lastReceivedSeq` en push y pull.
+     */
+    function staleServer() {
+      const state: {
+        reused: boolean;
+        clearedAt: string | null;
+        /** Lo que ve el push si su caché del gate va atrás del pull. */
+        pushClearedAt?: string | null;
+        received: string;
+        sentAfterClear: string[];
+      } = { reused: true, clearedAt: null, received: '1', sentAfterClear: [] };
+      const extra = (push = false) => ({
+        lastReceivedSeq: state.received,
+        staleClearedAt:
+          push && state.pushClearedAt !== undefined
+            ? state.pushClearedAt
+            : state.clearedAt,
+      });
+      const ctx = setup({
+        ...ONLINE,
+        SyncPush: (variables: {
+          input: { events: { eventId: string }[] };
+        }): Reply => {
+          if (!state.reused) {
+            state.sentAfterClear.push(
+              ...variables.input.events.map((e) => e.eventId),
+            );
+          }
+          return {
+            body: {
+              data: {
+                syncPush: {
+                  serverTime: clockNow.toISOString(),
+                  serverProtocolMin: 1,
+                  results: variables.input.events.map((e) =>
+                    state.reused
+                      ? {
+                          eventId: e.eventId,
+                          status: 'CONFLICT',
+                          error: 'LOCAL_SEQ_REUSED',
+                        }
+                      : { eventId: e.eventId, status: 'APPLIED', error: null },
+                  ),
+                  ...extra(true),
+                },
+              },
+            },
+          };
+        },
+        SyncPull: (variables: never) => {
+          const reply = ONLINE.SyncPull(variables);
+          if (reply instanceof Error) return reply;
+          const body = reply.body as { data: { syncPull: object } };
+          return {
+            body: { data: { syncPull: { ...body.data.syncPull, ...extra() } } },
+          };
+        },
+      });
+      return { ...ctx, state };
+    }
+
+    it('desbloqueo posterior a la marca: vuelve a vender y reenvía lo que estaba en revisión', async () => {
+      const { db, runner, state } = staleServer();
+      await sell(db, 1);
+      await runner.runNow();
+      expect(await runner.status()).toMatchObject({
+        problem: 'stale-local-data',
+        needsReview: 1,
+      });
+      // Soporte revisa: era el mismo evento (falso positivo) y desbloquea.
+      advance(60_000);
+      state.reused = false;
+      state.clearedAt = clockNow.toISOString();
+      advance(1_000);
+      await runner.runNow();
+      await runner.runNow();
+      expect(await runner.status()).toMatchObject({
+        problem: null,
+        pending: 0,
+        needsReview: 0,
+      });
+      expect(state.sentAfterClear).toHaveLength(1);
+    });
+
+    it('si el reenvío vuelve a chocar, la caja se marca de nuevo', async () => {
+      const { db, runner, state } = staleServer();
+      await sell(db, 1);
+      await runner.runNow();
+      advance(60_000);
+      // Desbloqueada, pero sí era otro evento: el servidor sigue en conflicto.
+      state.clearedAt = clockNow.toISOString();
+      advance(1_000);
+      await runner.runNow();
+      // Reencolada pero sin respuesta del servidor: sigue sin vender.
+      expect(await runner.status()).toMatchObject({
+        problem: 'stale-local-data',
+        needsReview: 0,
+      });
+      advance(15_000);
+      await runner.runNow();
+      expect(await runner.status()).toMatchObject({
+        problem: 'stale-local-data',
+        needsReview: 1,
+      });
+      // Y ya no se reencola: la detección es posterior al desbloqueo.
+      advance(15_000);
+      await runner.runNow();
+      expect((await runner.status()).needsReview).toBe(1);
+    });
+
+    it('una detección nueva en el push no la borra el desbloqueo que trae el pull del mismo ciclo', async () => {
+      const { db, runner, state } = staleServer();
+      await sell(db, 1);
+      await runner.runNow();
+      advance(60_000);
+      // Soporte desbloquea; el push del ciclo aún ve el caché viejo del
+      // servidor y trae otro LOCAL_SEQ_REUSED, el pull ya ve el desbloqueo.
+      state.clearedAt = clockNow.toISOString();
+      state.pushClearedAt = null;
+      advance(1_000);
+      // Dos ventas nuevas: tres eventos en revisión.
+      await sell(db, 2);
+      await runner.runNow();
+      expect(await runner.status()).toMatchObject({
+        problem: 'stale-local-data',
+        needsReview: 3,
+      });
+    });
+
+    it('un push que trae el desbloqueo y un LOCAL_SEQ_REUSED nuevo queda marcado', async () => {
+      const { db, runner, state } = staleServer();
+      await sell(db, 1);
+      await runner.runNow();
+      advance(60_000);
+      state.clearedAt = clockNow.toISOString();
+      advance(1_000);
+      await sell(db, 2);
+      await runner.runNow();
+      expect((await runner.status()).problem).toBe('stale-local-data');
+    });
+
+    it('un desbloqueo anterior a la marca, o con la base atrás, no la borra', async () => {
+      const { db, runner, state } = staleServer();
+      state.clearedAt = new Date(clockNow.getTime() - 1_000).toISOString();
+      await sell(db, 1);
+      await runner.runNow();
+      state.reused = false;
+      advance(60_000);
+      await runner.runNow();
+      expect((await runner.status()).problem).toBe('stale-local-data');
+
+      // Desbloqueo nuevo, pero el servidor recibió más de lo que tiene la base.
+      state.clearedAt = clockNow.toISOString();
+      state.received = '40';
+      advance(1_000);
+      await runner.runNow();
+      expect((await runner.status()).problem).toBe('stale-local-data');
+    });
   });
 
   it('otro conflicto (no LOCAL_SEQ_REUSED) solo aparta el evento para revisión', async () => {

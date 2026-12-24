@@ -46,7 +46,7 @@ import {
   type LocalDatabase,
   type LocalTransaction,
 } from './local-database';
-import { recordServerProgress } from './stale-base';
+import { applyStaleClearance, recordServerProgress } from './stale-base';
 
 /** Quien consulta `syncPull` (el transporte GraphQL, o un doble). */
 export interface SyncPuller {
@@ -90,6 +90,8 @@ export async function pullChanges(
       const version = await applyPullPage(tx, terminalId, page);
       // ¿La base local va atrás de lo que el servidor ya recibió? (regla 6)
       await recordServerProgress(tx, page.lastReceivedSeq, page.serverTime);
+      // ¿Soporte la desbloqueó? Después de medir: ve la detección de esta página.
+      await applyStaleClearance(tx, page.lastReceivedSeq, page.staleClearedAt);
       return version;
     }, BACKGROUND_TRANSACTION);
     pages++;

@@ -21,6 +21,11 @@
  * - `credential-unreadable`: la credencial existe pero este equipo no la
  *   puede leer (otra llave del sistema, archivo dañado). El servidor no la
  *   rechazó: el problema es local. Se empareja de nuevo con `--replace`.
+ * - `credential-busy`: el archivo de la credencial existe pero no se pudo
+ *   leer ahora (antivirus, copia de seguridad). Se reintenta solo.
+ * - `credential-blocked`: como `credential-busy`, pero lleva minutos así:
+ *   hay que revisar el antivirus o los permisos del archivo. Emparejar no lo
+ *   arregla, así que no se ofrece.
  * - `suspended`: el comercio está suspendido; el sync espera a que se
  *   reactive. La credencial se conserva.
  * - `auth`: el servidor rechazó el token por otra razón; se reintenta.
@@ -37,6 +42,8 @@ export type SyncProblem =
   | 'not-paired'
   | 'pairing-required'
   | 'credential-unreadable'
+  | 'credential-busy'
+  | 'credential-blocked'
   | 'suspended'
   | 'auth'
   | 'offline'

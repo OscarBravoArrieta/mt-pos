@@ -27,6 +27,12 @@
  *   rechazada: no se vuelve a pedir token con ella en cada ciclo. Con la base
  *   marcada como vieja (`stale_since`) no se prueba: emparejar de nuevo pasa
  *   por la verificación de `lastLocalSeq` y esta prueba no.
+ * - Si el archivo de la credencial existe pero no se pudo leer
+ *   (`CredentialBusyError`: antivirus, copia de seguridad), el estado es
+ *   `credential-busy` y se reintenta en el ciclo normal. Si sigue así
+ *   `BUSY_NOTICE_AFTER_MS` (2 min), pasa a `credential-blocked` (revisar el
+ *   antivirus o los permisos). Ninguno ofrece emparejar: solo descifrado
+ *   fallido o archivo dañado es `credential-unreadable`.
  * - Las esperas largas (`authBackoffMs` y las de la rechazada) llevan ±20 %
  *   al azar: tras un rechazo masivo, las cajas no vuelven todas a la vez.
  * - Si el comercio está suspendido (`TENANT_SUSPENDED`), espera lo mismo y
@@ -92,6 +98,20 @@ export interface SyncRunnerOptions {
   readonly schedule: (run: () => void, ms: number) => { cancel(): void };
 }
 
+/**
+ * Tiempo con el archivo de la credencial ocupado (fallo pasajero) antes de
+ * cambiar «se reintentará sola» por el aviso de revisar el antivirus o los
+ * permisos (`credential-blocked`). Un bloqueo del antivirus dura segundos.
+ * Ninguno de los dos ofrece emparejar: emparejar no arregla un archivo que
+ * no se deja leer (ni escribir) y gastaría un código de `--replace`.
+ *
+ * Se mide desde el primer ciclo que lo encontró ocupado. Un
+ * `CREDENTIAL_BUSY` en la lectura del token no cuenta: la del ciclo sí leyó
+ * el archivo. Si el bloqueo coincidiera siempre con la del token, el aviso
+ * quedaría en `credential-busy`, que tampoco pide gastar nada.
+ */
+export const BUSY_NOTICE_AFTER_MS = 2 * 60_000;
+
 export class SyncRunner {
   private readonly session: DeviceSession;
   private readonly now: () => Date;
@@ -120,6 +140,11 @@ export class SyncRunner {
    */
   private rejectedSinceMs: number | null = null;
   private nextRejectedAttemptMs = 0;
+  /**
+   * Desde cuándo los ciclos encuentran el archivo de la credencial ocupado
+   * (fallo pasajero); `null` si el último lo leyó.
+   */
+  private busySinceMs: number | null = null;
 
   constructor(private readonly options: SyncRunnerOptions) {
     this.now = options.now ?? (() => new Date());
@@ -210,12 +235,18 @@ export class SyncRunner {
     const problem = state?.stale_since
       ? 'stale-local-data'
       : read.status === 'unreadable'
-        ? 'credential-unreadable'
+        ? this.unreadableProblem(read.transient)
         : credential === null
           ? this.rejected || enrolled
             ? 'pairing-required'
             : 'not-paired'
-          : this.problem;
+          : // La credencial ya se lee: un aviso de ilegible del último ciclo
+            // quedó viejo (no se repite hasta el próximo ciclo).
+            this.problem === 'credential-busy' ||
+              this.problem === 'credential-blocked' ||
+              this.problem === 'credential-unreadable'
+            ? null
+            : this.problem;
     return {
       paired: credential !== null,
       enrolled,
@@ -290,6 +321,10 @@ export class SyncRunner {
     let wait = this.intervalMs;
     try {
       const read = await readCredential(this.options.store);
+      this.busySinceMs =
+        read.status === 'unreadable' && read.transient
+          ? (this.busySinceMs ?? this.now().getTime())
+          : null;
       let credential = read.status === 'ok' ? read.credential : null;
       // Negada y sin apartar (archivo bloqueado): cuenta como rechazada. Se
       // reintenta apartarla, sin red.
@@ -314,7 +349,7 @@ export class SyncRunner {
       if (!credential) {
         this.problem =
           read.status === 'unreadable'
-            ? 'credential-unreadable'
+            ? this.unreadableProblem(read.transient)
             : this.rejected
               ? 'pairing-required'
               : 'not-paired';
@@ -454,16 +489,29 @@ export class SyncRunner {
       this.problem = 'suspended';
     } else if (code === 'NOT_PAIRED') {
       this.problem = this.rejected ? 'pairing-required' : 'not-paired';
-    } else if (code === 'CREDENTIAL_UNREADABLE') {
-      // Falló entre la lectura del ciclo y la del token: puede ser pasajero
-      // (archivo ocupado). Se reintenta en el ciclo normal, sin esperar más.
-      this.problem = 'credential-unreadable';
+    } else if (code === 'CREDENTIAL_UNREADABLE' || code === 'CREDENTIAL_BUSY') {
+      // Falló entre la lectura del ciclo, que sí la leyó, y la del token. Se
+      // reintenta en el ciclo normal, sin esperar más.
+      this.problem = this.unreadableProblem(code === 'CREDENTIAL_BUSY');
       return this.intervalMs;
     } else {
       this.problem = 'auth';
       this.session.invalidate();
     }
     return this.spread(this.authBackoffMs);
+  }
+
+  /**
+   * Un fallo pasajero al leer el archivo es `credential-busy` y, pasados
+   * `BUSY_NOTICE_AFTER_MS`, `credential-blocked`. Si no se pudo descifrar o
+   * está dañado, `credential-unreadable` (emparejar de nuevo).
+   */
+  private unreadableProblem(transient: boolean): SyncProblem {
+    if (!transient) return 'credential-unreadable';
+    return this.busySinceMs !== null &&
+      this.now().getTime() - this.busySinceMs >= BUSY_NOTICE_AFTER_MS
+      ? 'credential-blocked'
+      : 'credential-busy';
   }
 
   /**

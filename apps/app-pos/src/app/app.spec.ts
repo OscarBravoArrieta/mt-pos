@@ -80,6 +80,39 @@ describe('App', () => {
     expect(status?.querySelector('a')?.getAttribute('href')).toBe('/emparejar');
   });
 
+  it('credencial ocupada por un momento: avisa que se reintentará, sin pedir soporte ni emparejar', async () => {
+    const bridge = new FakeSyncBridge();
+    bridge.current = syncStatus({
+      paired: false,
+      terminalId: null,
+      problem: 'credential-busy',
+    });
+    const fixture = await render(bridge);
+
+    const status = (fixture.nativeElement as HTMLElement).querySelector(
+      'pos-sync-indicator [role="status"]',
+    );
+    expect(status?.textContent).toContain('Se reintentará sola');
+    expect(status?.textContent).not.toContain('soporte');
+    expect(status?.querySelector('a')).toBeNull();
+  });
+
+  it('credencial ocupada por minutos: pide revisar el antivirus, sin enlace a emparejar', async () => {
+    const bridge = new FakeSyncBridge();
+    bridge.current = syncStatus({
+      paired: false,
+      terminalId: null,
+      problem: 'credential-blocked',
+    });
+    const fixture = await render(bridge);
+
+    const status = (fixture.nativeElement as HTMLElement).querySelector(
+      'pos-sync-indicator [role="status"]',
+    );
+    expect(status?.textContent).toContain('Revise el antivirus');
+    expect(status?.querySelector('a')).toBeNull();
+  });
+
   it('recién emparejada avisa que descarga sus datos', async () => {
     const bridge = new FakeSyncBridge();
     bridge.current = syncStatus({ enrolled: false, ready: false });

@@ -8,6 +8,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { CredentialBusyError, readCredential } from '@mt-pos/pos-sync';
 import type { SecretStorage } from '../local-db/database-key';
 import {
   DeviceCredentialUnreadableError,
@@ -151,6 +152,11 @@ describe('SafeStorageDeviceCredentialStore', () => {
     await expect(store.load()).rejects.toBeInstanceOf(
       DeviceCredentialUnreadableError,
     );
+    // No se arregla esperando: la caja pide soporte de inmediato.
+    expect(await readCredential(store)).toEqual({
+      status: 'unreadable',
+      transient: false,
+    });
   });
 
   it('un JSON dañado tras descifrar también es ilegible', async () => {
@@ -187,14 +193,44 @@ describe('SafeStorageDeviceCredentialStore', () => {
     expect(writes).toBe(2);
   });
 
-  it('un error de disco que no es «no existe» es ilegible, y no deja restaurar la rechazada', async () => {
+  it('archivo bloqueado (EBUSY): es pasajero y no se aparta', async () => {
+    await store.save(credential);
+    let locked = true;
+    const busy = new SafeStorageDeviceCredentialStore(
+      file,
+      fakeStorage(),
+      (path) => {
+        if (locked && path === file) {
+          throw Object.assign(new Error('resource busy'), { code: 'EBUSY' });
+        }
+        return readFileSync(path);
+      },
+    );
+    await expect(busy.load()).rejects.toBeInstanceOf(CredentialBusyError);
+    expect(await readCredential(busy)).toEqual({
+      status: 'unreadable',
+      transient: true,
+    });
+    // No la puede leer: no la aparta aunque el secreto sea el negado.
+    await busy.reject(credential.deviceSecret);
+    expect(existsSync(`${file}.rejected`)).toBe(false);
+    locked = false;
+    await expect(busy.load()).resolves.toEqual(credential);
+  });
+
+  it('un error de disco que no es «no existe» ni un bloqueo es ilegible, y no deja restaurar la rechazada', async () => {
     await store.save(credential);
     await store.reject(credential.deviceSecret);
-    // Un directorio en lugar del archivo: leerlo falla con EISDIR, no ENOENT.
+    // Un directorio en lugar del archivo: leerlo falla con EISDIR, que no se
+    // arregla esperando.
     mkdirSync(file);
     await expect(store.load()).rejects.toBeInstanceOf(
       DeviceCredentialUnreadableError,
     );
+    expect(await readCredential(store)).toEqual({
+      status: 'unreadable',
+      transient: false,
+    });
     await expect(store.restoreRejected(credential.deviceSecret)).resolves.toBe(
       false,
     );

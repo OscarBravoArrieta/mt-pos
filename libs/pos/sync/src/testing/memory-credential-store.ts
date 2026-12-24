@@ -2,9 +2,10 @@
  * `DeviceCredentialStore` en memoria para las pruebas, con sus dos espacios:
  * la credencial activa (`value`) y la rechazada (`rejectedValue`).
  */
-import type {
-  DeviceCredential,
-  DeviceCredentialStore,
+import {
+  CredentialBusyError,
+  type DeviceCredential,
+  type DeviceCredentialStore,
 } from '../lib/device-session';
 
 export class MemoryCredentialStore implements DeviceCredentialStore {
@@ -19,8 +20,15 @@ export class MemoryCredentialStore implements DeviceCredentialStore {
    */
   unreadable = false;
 
+  /**
+   * Simula un archivo que existe pero no se deja leer por un momento
+   * (antivirus): `load` lanza `CredentialBusyError` mientras siga en `true`.
+   */
+  busy = false;
+
   async load(): Promise<DeviceCredential | null> {
     if (this.unreadable) throw new Error('no se puede descifrar');
+    if (this.busy) throw new CredentialBusyError('archivo ocupado');
     return this.value;
   }
 
@@ -32,7 +40,7 @@ export class MemoryCredentialStore implements DeviceCredentialStore {
 
   async reject(expectedSecret: string): Promise<void> {
     // Como los reales: una activa ilegible no se aparta.
-    if (this.unreadable) return;
+    if (this.unreadable || this.busy) return;
     if (this.value?.deviceSecret !== expectedSecret) return;
     this.rejectedValue = this.value;
     this.value = null;
@@ -46,6 +54,7 @@ export class MemoryCredentialStore implements DeviceCredentialStore {
     // Como los reales: una activa ilegible sigue existiendo y no se pisa.
     if (
       this.unreadable ||
+      this.busy ||
       this.value ||
       this.rejectedValue?.deviceSecret !== expectedSecret
     ) {

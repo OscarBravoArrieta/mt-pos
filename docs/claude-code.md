@@ -24,12 +24,12 @@ Los números de la última columna son las reglas de `CLAUDE.md`.
 
 Trabajan con su propio contexto, así que no llenan la conversación principal. Son ideales para revisar contra reglas. Se definen en `.claude/agents/` y conviene darles herramientas de solo lectura: revisan e informan, no editan.
 
-| Subagente                   | Qué revisa                                                                                                                                                                            | Reglas    |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
-| `revisor-fiscal`            | Cambios en `shared/fiscal-co` y `shared/tax`: cálculo del CUDE, tarifas con vigencia, que nada salga de `FiscalGateway`. Es el más valioso: un error aquí es un problema con la DIAN. | 9 y 10    |
-| `guardian-offline`          | Que no haya llamadas de red en el camino de la venta, outbox en la misma transacción, hechos inmutables, stock como movimientos, consecutivos por terminal                            | 1 a 6     |
-| `revisor-migraciones`       | Patrón expand/contract, compatibilidad con cajas de versión anterior, aplicación en oleadas                                                                                           | 12        |
-| `revisor-tenancy-seguridad` | `PrismaClient` globales, providers `Scope.REQUEST`, secretos, permisos CASL faltantes                                                                                                 | 7, 8 y 13 |
+| Subagente                   | Qué revisa                                                                                                                                                                                                                                                                                                                                                                                                  | Reglas    |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
+| `revisor-fiscal`            | Cambios en `shared/fiscal-co` y `shared/tax`: cálculo del CUDE, tarifas con vigencia, que nada salga de `FiscalGateway`. Es el más valioso: un error aquí es un problema con la DIAN.                                                                                                                                                                                                                       | 9 y 10    |
+| `guardian-offline`          | Que no haya llamadas de red en el camino de la venta, outbox en la misma transacción, hechos inmutables, stock como movimientos, consecutivos por terminal                                                                                                                                                                                                                                                  | 1 a 6     |
+| `revisor-migraciones`       | Migraciones del tenant, del plano de control y locales de la caja (`LOCAL_MIGRATION_FILES`): patrón expand/contract, compatibilidad con cajas de versión anterior y con backends anteriores (capacidades de `syncServerInfo`), aplicación en oleadas (bloqueos largos, `NOT VALID`, checksums, `TENANT_DATA_CHECKS`), orden de despliegue migración/backend y que `schema.prisma` coincida con la migración | 12        |
+| `revisor-tenancy-seguridad` | `PrismaClient` globales, providers `Scope.REQUEST`, secretos, permisos CASL faltantes                                                                                                                                                                                                                                                                                                                       | 7, 8 y 13 |
 
 ## Skills: procedimientos que se repiten
 
@@ -69,7 +69,7 @@ No armarlo todo de una vez. Para la primera semana en Claude Code:
 
 El resto se agrega cuando una instrucción empiece a repetirse: esa es la señal de que debe convertirse en skill o en hook.
 
-## Estado de la configuración (30 nov 2026)
+## Estado de la configuración (24 dic 2026)
 
 Los hooks se registran en `.claude/settings.json`. Sus scripts están en `.claude/hooks/`, en Node, para que funcionen igual en Git Bash, PowerShell y Linux.
 
@@ -83,5 +83,6 @@ Los subagentes están en `.claude/agents/`. Solo tienen herramientas de lectura 
 
 - `revisor-fiscal`: reglas 9 y 10, y `docs/specs/motor-impuestos.md`.
 - `guardian-offline`: reglas 1 a 6, `docs/arquitectura.md` §2, `docs/specs/protocolo-sync.md`, `docs/specs/dispositivos.md` e `docs/specs/inventario.md`.
+- `revisor-migraciones`: regla 12, `docs/specs/tenancy.md` («Migraciones a cientos de bases»), `docs/specs/protocolo-sync.md` («Capacidades del servidor»), el job de `libs/backend/tenancy/src/lib/migrations/` y `libs/pos/local-db/src/lib/migrations.ts`. Toma como casos de referencia las migraciones `20261223120000_numbering_range_fixed` (tenant), `20261224120000_stale_base_clearance` (plano de control) y la local `013-pos-stale-last-detection.sql`.
 
 Para revisar, activar o desactivar los hooks: `/hooks` en Claude Code.

@@ -423,7 +423,11 @@ function toChange(
         entityId,
         data: {
           name: user.name,
-          pinHash: user.pinHash,
+          // Sin rol en esta sucursal no entra a esta caja: su hash no viaja,
+          // y así hay menos PIN que probar si alguien se lleva la base
+          // (revisión del PR #27). Asignarle un rol anota de nuevo al
+          // usuario en la bitácora y el hash llega en el siguiente pull.
+          pinHash: roleIds.length > 0 ? user.pinHash : null,
           roleIds,
           active: user.active,
         },

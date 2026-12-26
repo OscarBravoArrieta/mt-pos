@@ -8,8 +8,9 @@
  *   duplica el tiempo. Un PIN correcto reinicia los intentos y los bloqueos:
  *   quien adivina nunca acierta, así que su espera sigue creciendo.
  * - Los permisos son las reglas de CASL de sus roles en esta sucursal, que
- *   llegaron por syncPull. Un rol con reglas que la caja no entiende se
- *   ignora: mejor un permiso de menos que uno de más.
+ *   llegaron por syncPull. Un permiso que la caja no entiende se ignora; una
+ *   prohibición que no entiende le niega todo (`rulesFromRoles`).
+ * - Solo aparece y entra quien tiene algún rol activo en esta sucursal.
  *
  * Riesgo aceptado: un PIN cambiado o borrado en el servidor sigue sirviendo
  * en una caja sin red hasta su próximo syncPull.
@@ -18,12 +19,11 @@ import {
   canOn,
   createAppAbility,
   interpolateRules,
-  InvalidRuleError,
-  parseRules,
+  rulesFromRoles,
   verifyPin,
   type Action,
   type AppAbility,
-  type AppRule,
+  type RoleRulesSource,
   type Subject,
 } from '@mt-pos/shared-authz';
 import type { LocalDatabase, LocalTransaction } from '@mt-pos/pos-sync';
@@ -63,15 +63,24 @@ export interface SessionClock {
   readonly now: () => Date;
 }
 
+/**
+ * Condición SQL: el usuario `u` tiene algún rol activo en esta sucursal. Sin
+ * roles (otra sucursal, o la caja recargando tras cambiar de sucursal) no
+ * entra a la caja.
+ */
+const HAS_ACTIVE_ROLE = `EXISTS (
+  SELECT 1 FROM pos_user_role ur JOIN pos_role r ON r.id = ur.role_id
+   WHERE ur.user_id = u.id AND r.active = 1)`;
+
 /** Usuarios que pueden entrar a esta caja, por nombre. */
 export async function listPosUsers(
   db: LocalDatabase,
 ): Promise<readonly PosUserOption[]> {
   return db.transaction((tx) =>
     tx.query<{ id: string; name: string }>(
-      `SELECT id, name FROM pos_user
-        WHERE active = 1 AND pin_hash IS NOT NULL
-        ORDER BY name, id`,
+      `SELECT u.id, u.name FROM pos_user u
+        WHERE u.active = 1 AND u.pin_hash IS NOT NULL AND ${HAS_ACTIVE_ROLE}
+        ORDER BY u.name, u.id`,
       [],
     ),
   );
@@ -125,27 +134,26 @@ export async function loadAbility(
   tx: LocalTransaction,
   userId: string,
 ): Promise<AppAbility> {
-  const roles = await tx.query<{ rules: string }>(
-    `SELECT r.rules FROM pos_user u
+  const roles = await tx.query<{ id: string; rules: string }>(
+    `SELECT r.id, r.rules FROM pos_user u
        JOIN pos_user_role ur ON ur.user_id = u.id
        JOIN pos_role r ON r.id = ur.role_id
       WHERE u.id = ? AND u.active = 1 AND r.active = 1
       ORDER BY r.id`,
     [userId],
   );
-  const rules: AppRule[] = [];
-  for (const role of roles) {
+  const sources: RoleRulesSource[] = roles.map((role) => {
     try {
-      rules.push(...parseRules(JSON.parse(role.rules)));
+      return { id: role.id, rules: JSON.parse(role.rules) as unknown };
     } catch (error) {
-      if (!(
-        error instanceof InvalidRuleError || error instanceof SyntaxError
-      )) {
-        throw error;
-      }
-      // Rol con reglas que esta versión no entiende: se ignora.
+      if (!(error instanceof SyntaxError)) throw error;
+      // JSON ilegible: no se sabe qué prohibía, `rulesFromRoles` niega todo.
+      return { id: role.id, rules: null };
     }
-  }
+  });
+  // Regla por regla: un `can` desconocido se descarta; un `cannot`
+  // desconocido niega todo (ver `rulesFromRoles`).
+  const { rules } = rulesFromRoles(sources);
   return createAppAbility(interpolateRules(rules, { user: { id: userId } }));
 }
 
@@ -170,7 +178,12 @@ async function checkPin(
       name: string;
       pin_hash: string | null;
       active: number;
-    }>('SELECT name, pin_hash, active FROM pos_user WHERE id = ?', [userId]);
+      has_role: number;
+    }>(
+      `SELECT u.name, u.pin_hash, u.active, ${HAS_ACTIVE_ROLE} AS has_role
+         FROM pos_user u WHERE u.id = ?`,
+      [userId],
+    );
     const [a] = await tx.query<AttemptRow>(
       'SELECT failures, lockouts, locked_until FROM pin_attempt WHERE user_id = ?',
       [userId],
@@ -186,6 +199,12 @@ async function checkPin(
       'El usuario no tiene PIN: póngalo en app-admin',
     );
   }
+  if (user.has_role !== 1) {
+    throw new SignInError(
+      'NOT_ALLOWED',
+      'El usuario no tiene rol en esta sucursal',
+    );
+  }
   const now = clock.now();
   if (
     attempt?.locked_until &&
@@ -197,9 +216,28 @@ async function checkPin(
   }
 
   if (await verifyPin(pin, user.pin_hash)) {
-    await db.transaction((tx) =>
-      tx.execute('DELETE FROM pin_attempt WHERE user_id = ?', [userId]),
-    );
+    // Otro intento en paralelo pudo bloquear mientras se calculaba el hash:
+    // el acierto no entra ni borra ese bloqueo. Si no, varios intentos al
+    // tiempo probarían más de MAX_PIN_FAILURES PIN por bloqueo.
+    const lockedUntil = await db.transaction(async (tx) => {
+      const [current] = await tx.query<{ locked_until: string | null }>(
+        'SELECT locked_until FROM pin_attempt WHERE user_id = ?',
+        [userId],
+      );
+      if (
+        current?.locked_until &&
+        Date.parse(current.locked_until) > now.getTime()
+      ) {
+        return current.locked_until;
+      }
+      await tx.execute('DELETE FROM pin_attempt WHERE user_id = ?', [userId]);
+      return null;
+    });
+    if (lockedUntil) {
+      throw new SignInError('LOCKED', 'Usuario bloqueado por intentos fallidos', {
+        lockedUntil,
+      });
+    }
     return { name: user.name };
   }
 

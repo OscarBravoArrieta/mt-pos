@@ -20,7 +20,9 @@
  *   vuelve a empezar desde 0 para traer los de la sucursal nueva.
  * - Usuarios → `pos_user` (con el hash del PIN) y sus roles de la sucursal →
  *   `pos_user_role`; roles con sus reglas de CASL → `pos_role`. Lo borrado
- *   queda inactivo: hay ventas que referencian al cajero.
+ *   queda inactivo: hay ventas que referencian al cajero. Si la terminal
+ *   cambia de sucursal, se quitan todos los roles hasta que la recarga
+ *   traiga los de la nueva.
  * - Rangos DIAN → `numbering_cursor`. Un rango nuevo abre su cursor; uno que
  *   ya existe solo cambia tope, vigencia y estado. El número siguiente lo
  *   consume solo la caja (regla 6).
@@ -239,6 +241,10 @@ async function applyTerminal(
   if (!current || current.branch_id === data.branchId) return false;
   // Otra sucursal: sus formatos de báscula no son los de esta caja.
   await tx.execute('DELETE FROM scale_label_format', []);
+  // Ni los roles de cada usuario, que son por sucursal (revisión del PR #27):
+  // nadie vende con los permisos de la sucursal anterior. Hasta que la
+  // recarga desde 0 traiga los de la nueva, nadie entra ni vende.
+  await tx.execute('DELETE FROM pos_user_role', []);
   return true;
 }
 

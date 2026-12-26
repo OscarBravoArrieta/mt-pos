@@ -90,12 +90,11 @@ const codeOf = async (run: Promise<unknown>) => {
 };
 
 describe('listPosUsers', () => {
-  it('lista por nombre a quienes pueden entrar: activos y con PIN', async () => {
+  it('lista por nombre a quienes pueden entrar: activos, con PIN y con rol', async () => {
     const { db } = setup();
     expect(await listPosUsers(db)).toEqual([
       { id: ANA, name: 'Ana Cajera' },
       { id: LUIS, name: 'Luis Supervisor' },
-      { id: SIN_ROL, name: 'Sin rol' },
     ]);
   });
 });
@@ -179,15 +178,34 @@ describe('signIn', () => {
     });
   });
 
-  it('un usuario sin rol entra, pero no puede vender', async () => {
-    const { db, clock } = setup();
-    const session = await signIn(db, clock, SIN_ROL, '482913');
-    expect(
-      canOn(session.ability, 'create', 'Sale', { cashierId: SIN_ROL }),
-    ).toBe(false);
+  it('un usuario sin rol activo en la sucursal no entra, y no gasta intentos', async () => {
+    const { db, raw, clock } = setup();
+    expect(await codeOf(signIn(db, clock, SIN_ROL, '482913'))).toBe(
+      'NOT_ALLOWED',
+    );
+    raw.prepare('UPDATE pos_role SET active = 0').run();
+    expect(await codeOf(signIn(db, clock, ANA, '482913'))).toBe('NOT_ALLOWED');
+    expect(raw.prepare('SELECT * FROM pin_attempt').all()).toEqual([]);
   });
 
-  it('un rol con reglas que la caja no entiende se ignora', async () => {
+  it('un PIN correcto en paralelo no entra ni borra el bloqueo que fijaron los errados', async () => {
+    const { db, raw, clock } = setup();
+    // Los 6 pasan el chequeo inicial antes de que alguno escriba; el
+    // acierto termina después de que los 5 errados bloquearan.
+    const wrong = Array.from({ length: 5 }, () =>
+      codeOf(signIn(db, clock, ANA, '000001')),
+    );
+    const right = codeOf(signIn(db, clock, ANA, '482913'));
+    const codes = await Promise.all([...wrong, right]);
+    expect(codes.at(-1)).toBe('LOCKED');
+    expect(
+      raw.prepare('SELECT locked_until FROM pin_attempt WHERE user_id = ?').get(
+        ANA,
+      ),
+    ).toEqual({ locked_until: '2026-12-14T15:05:00.000Z' });
+  });
+
+  it('un permiso que la caja no entiende se ignora; lo demás del rol sirve', async () => {
     const { db, raw, clock } = setup();
     raw
       .prepare('INSERT INTO pos_role (id, name, rules) VALUES (?, ?, ?)')
@@ -204,6 +222,28 @@ describe('signIn', () => {
     expect(canOn(session.ability, 'create', 'Sale', { cashierId: ANA })).toBe(
       true,
     );
+  });
+
+  it('una prohibición que la caja no entiende le niega todo', async () => {
+    const { db, raw, clock } = setup();
+    raw
+      .prepare('INSERT INTO pos_role (id, name, rules) VALUES (?, ?, ?)')
+      .run(
+        'rol-limitado',
+        'limitado',
+        JSON.stringify([
+          { action: 'fly', subject: 'Sale', inverted: true },
+          { action: 'read', subject: 'Report' },
+        ]),
+      );
+    raw
+      .prepare('INSERT INTO pos_user_role (user_id, role_id) VALUES (?, ?)')
+      .run(LUIS, 'rol-limitado');
+    const session = await signIn(db, clock, LUIS, '305871');
+    expect(canOn(session.ability, 'create', 'Sale', { cashierId: LUIS })).toBe(
+      false,
+    );
+    expect(canOn(session.ability, 'read', 'Report', {})).toBe(false);
   });
 });
 

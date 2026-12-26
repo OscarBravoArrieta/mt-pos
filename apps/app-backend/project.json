@@ -32,6 +32,13 @@
         }
       }
     },
+    "migrate-control-plane": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "prisma migrate deploy --config libs/backend/tenancy/prisma/control-plane/prisma.config.ts",
+        "cwd": "{workspaceRoot}"
+      }
+    },
     "migrate-tenants": {
       "executor": "nx:run-commands",
       "dependsOn": ["build"],

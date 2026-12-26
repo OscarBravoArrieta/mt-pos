@@ -46,25 +46,35 @@ export interface AccessTokenProvider {
 }
 
 /**
- * `lastReceivedSeq` solo se pide si el servidor lo anunció: un backend
- * anterior rechazaría la consulta entera por un campo que no conoce.
+ * Campos opcionales de `syncPush`/`syncPull`, según lo que el servidor
+ * anunció: un backend anterior rechazaría la consulta entera por un campo
+ * que no conoce.
  */
-const syncPushMutation = (lastReceivedSeq: boolean) =>
+interface OptionalFields {
+  readonly lastReceivedSeq: boolean;
+  readonly staleClearedAt: boolean;
+}
+
+const optionalFields = (fields: OptionalFields) =>
+  (fields.lastReceivedSeq ? '\n    lastReceivedSeq' : '') +
+  (fields.staleClearedAt ? '\n    staleClearedAt' : '');
+
+const syncPushMutation = (fields: OptionalFields) =>
   `mutation SyncPush($input: SyncPushInput!) {
   syncPush(input: $input) {
     serverTime
     serverProtocolMin
-    results { eventId status error }${lastReceivedSeq ? '\n    lastReceivedSeq' : ''}
+    results { eventId status error }${optionalFields(fields)}
   }
 }`;
 
-const syncPullQuery = (lastReceivedSeq: boolean) =>
+const syncPullQuery = (fields: OptionalFields) =>
   `query SyncPull($input: SyncPullInput!) {
   syncPull(input: $input) {
     serverTime
     toVersion
     hasMore
-    changes { version entity entityId data }${lastReceivedSeq ? '\n    lastReceivedSeq' : ''}
+    changes { version entity entityId data }${optionalFields(fields)}
   }
 }`;
 
@@ -99,7 +109,10 @@ export function createGraphqlSyncTransport(
 ): SyncTransport & SyncPuller {
   const { auth, headers = {} } = options;
   let capabilities: readonly string[] = [];
-  const receivesSeq = () => hasCapability({ capabilities }, 'lastReceivedSeq');
+  const fields = (): OptionalFields => ({
+    lastReceivedSeq: hasCapability({ capabilities }, 'lastReceivedSeq'),
+    staleClearedAt: hasCapability({ capabilities }, 'staleBaseClearance'),
+  });
 
   async function authorized<T>(
     query: string,
@@ -132,13 +145,13 @@ export function createGraphqlSyncTransport(
   return {
     push: (input) =>
       authorized<SyncPushResponse>(
-        syncPushMutation(receivesSeq()),
+        syncPushMutation(fields()),
         { input },
         'syncPush',
       ),
     pull: (input) =>
       authorized<SyncPullResponse>(
-        syncPullQuery(receivesSeq()),
+        syncPullQuery(fields()),
         { input },
         'syncPull',
       ),

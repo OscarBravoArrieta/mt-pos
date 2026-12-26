@@ -79,6 +79,7 @@ export class SyncPushResultObject implements SyncPushResponse {
   @Field(() => Int) serverProtocolMin!: number;
   @Field(() => [SyncEventResultObject]) results!: SyncEventResultObject[];
   @Field(() => String, { nullable: true }) lastReceivedSeq?: string | null;
+  @Field(() => String, { nullable: true }) staleClearedAt?: string | null;
 }
 
 @ObjectType('SyncServerInfo')

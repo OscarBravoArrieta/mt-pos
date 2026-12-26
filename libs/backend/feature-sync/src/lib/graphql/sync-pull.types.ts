@@ -28,4 +28,5 @@ export class SyncPullResultObject {
   @Field() hasMore!: boolean;
   @Field(() => [SyncChangeObject]) changes!: SyncChangeObject[];
   @Field(() => String, { nullable: true }) lastReceivedSeq?: string | null;
+  @Field(() => String, { nullable: true }) staleClearedAt?: string | null;
 }

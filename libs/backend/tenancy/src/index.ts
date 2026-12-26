@@ -99,6 +99,14 @@ export {
   type TenantStatusReport,
 } from './lib/tenant-status/tenant-status';
 export { setTenantStatusFromEnv } from './lib/tenant-status/run-from-env';
+// Desbloquear una caja marcada como base vieja: el comando `clear-stale-base`.
+export {
+  ClearStaleBaseError,
+  type ClearStaleBaseErrorCode,
+  type ClearStaleBaseInput,
+  type ClearStaleBaseReport,
+} from './lib/stale-base/clear-stale-base';
+export { clearStaleBaseFromEnv } from './lib/stale-base/run-from-env';
 // Base de un comercio para comandos de soporte (p. ej. reconcile-stock).
 export {
   forEachTenantDatabaseFromEnv,

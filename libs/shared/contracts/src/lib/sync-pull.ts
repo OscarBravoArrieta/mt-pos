@@ -32,6 +32,14 @@ export interface SyncPullResponse {
    * vender (regla 6). Una caja de una versión anterior lo ignora.
    */
   readonly lastReceivedSeq?: string | null;
+  /**
+   * Hora (ISO, del servidor) del último desbloqueo de base vieja que hizo
+   * soporte para esta terminal (`app-backend:clear-stale-base`), o `null`.
+   * La caja borra su marca `stale_since` si es anterior y ya no va atrás de
+   * `lastReceivedSeq`. Solo se pide si el servidor anuncia
+   * `staleBaseClearance`.
+   */
+  readonly staleClearedAt?: string | null;
 }
 
 /** Terminal de la caja: sucursal y bodega de la que descuenta. */

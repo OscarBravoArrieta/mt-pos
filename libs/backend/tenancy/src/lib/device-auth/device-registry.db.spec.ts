@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createControlPlanePrisma } from '../control-plane-prisma';
+import { PrismaStaleBaseClearanceStore } from '../stale-base/clear-stale-base';
 import { PrismaDeviceRegistry } from './device-registry';
 
 const envFile = join(import.meta.dirname, '../../../../../../.env');
@@ -190,6 +191,84 @@ describe.skipIf(!hasDatabase)(
       // La caja vuelve con su base local: presenta su terminal.
       const results = await raceRedeems(hashA, hashB, terminal);
       await expectOneWinner(terminal, hashA, hashB, results);
+    });
+
+    it('desbloqueo de base vieja: hora de la base, nunca en una caja revocada, y emparejar de nuevo lo borra', async () => {
+      const terminal = randomUUID();
+      await controlPlane.deviceRegistration.create({
+        data: {
+          id: terminal,
+          tenantId,
+          name: 'Caja prueba',
+          platform: 'windows',
+          credentialHash: 'credencial',
+          registeredBy: randomUUID(),
+        },
+      });
+      const clearances = new PrismaStaleBaseClearanceStore(controlPlane);
+      const operator = randomUUID();
+      const before = Date.now();
+      const cleared = await clearances.clear({
+        tenantId,
+        deviceId: terminal,
+        clearedBy: operator,
+        reason: 'Falso positivo',
+      });
+      expect(cleared.outcome).toBe('CLEARED');
+      const clearedAt =
+        cleared.outcome === 'CLEARED' ? cleared.clearedAt : new Date(0);
+      // La pone la base (UTC); el reloj del equipo puede diferir un poco.
+      expect(Math.abs(clearedAt.getTime() - before)).toBeLessThan(60_000);
+      await expect(registry.findDevice(terminal)).resolves.toMatchObject({
+        staleClearedAt: clearedAt,
+      });
+      expect(
+        await controlPlane.deviceRegistration.findUnique({
+          where: { id: terminal },
+          select: { staleClearedBy: true, staleClearReason: true },
+        }),
+      ).toEqual({ staleClearedBy: operator, staleClearReason: 'Falso positivo' });
+
+      // Otro tenant: no la encuentra.
+      await expect(
+        clearances.clear({
+          tenantId: randomUUID(),
+          deviceId: terminal,
+          clearedBy: operator,
+          reason: 'x',
+        }),
+      ).resolves.toEqual({ outcome: 'NOT_FOUND' });
+
+      // Revocada: no se desbloquea; al emparejarla de nuevo, el desbloqueo
+      // anterior no se hereda.
+      await controlPlane.deviceRegistration.update({
+        where: { id: terminal },
+        data: { revokedAt: new Date() },
+      });
+      await expect(
+        clearances.clear({
+          tenantId,
+          deviceId: terminal,
+          clearedBy: operator,
+          reason: 'x',
+        }),
+      ).resolves.toEqual({ outcome: 'REVOKED' });
+      const hash = `h-${randomUUID()}`;
+      await controlPlane.devicePairingCode.create({ data: code(terminal, hash) });
+      await expect(
+        registry.redeemPairingCode({
+          codeHash: hash,
+          credentialHash: 'credencial-nueva',
+          platform: 'windows',
+          appVersion: '0.1.0',
+          expectedTerminalId: terminal,
+          now: new Date(),
+        }),
+      ).resolves.toMatchObject({ outcome: 'PAIRED' });
+      await expect(registry.findDevice(terminal)).resolves.toMatchObject({
+        staleClearedAt: null,
+        revokedAt: null,
+      });
     });
 
     it('dos emisiones simultáneas para la misma terminal dejan un solo código vivo', async () => {

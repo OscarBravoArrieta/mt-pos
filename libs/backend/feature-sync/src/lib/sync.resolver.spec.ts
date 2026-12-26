@@ -18,7 +18,11 @@ const DEVICE = '0193a5c2-8c2f-7d4b-8e3a-5f6b7c8d9e0f';
 const TENANT = '0193a5c2-7b1e-7c3a-9d2f-4e5a6b7c8d9e';
 const OTHER = '0193a5c2-0000-7000-8000-000000000000';
 
-function setup(access: DeviceAccess = 'OK', received: bigint | null = 41n) {
+function setup(
+  access: DeviceAccess = 'OK',
+  received: bigint | null = 41n,
+  staleClearedAt: Date | null = null,
+) {
   const pushed: SyncPushInput[] = [];
   const sync = {
     push: async (input: SyncPushInput) => {
@@ -47,6 +51,8 @@ function setup(access: DeviceAccess = 'OK', received: bigint | null = 41n) {
       checked.push([tenantId, deviceId]);
       return access;
     },
+    staleClearance: (tenantId: string, deviceId: string) =>
+      tenantId === TENANT && deviceId === DEVICE ? staleClearedAt : null,
   } as unknown as DeviceAccessGate;
   const progress = {
     lastConfirmedSeq: async (tenantId: string, deviceId: string) =>
@@ -80,6 +86,7 @@ describe('SyncResolver.syncServerInfo', () => {
     expect(info.capabilities).toEqual([
       'lastReceivedSeq',
       'pairingLastLocalSeq',
+      'staleBaseClearance',
     ]);
   });
 });
@@ -179,5 +186,25 @@ describe('SyncResolver: lastReceivedSeq', () => {
       lastReceivedSeq: null,
     });
     expect(pushed).toHaveLength(1);
+  });
+});
+
+describe('SyncResolver: staleClearedAt', () => {
+  it('push y pull devuelven el último desbloqueo de base vieja de la terminal', async () => {
+    const cleared = new Date('2026-12-24T15:00:00.123Z');
+    const { resolver } = setup('OK', 41n, cleared);
+    await expect(resolver.syncPush(batch(DEVICE))).resolves.toMatchObject({
+      staleClearedAt: '2026-12-24T15:00:00.123Z',
+    });
+    await expect(resolver.syncPull(pullInput(DEVICE))).resolves.toMatchObject({
+      staleClearedAt: '2026-12-24T15:00:00.123Z',
+    });
+  });
+
+  it('null si soporte nunca la desbloqueó', async () => {
+    const { resolver } = setup();
+    await expect(resolver.syncPull(pullInput(DEVICE))).resolves.toMatchObject({
+      staleClearedAt: null,
+    });
   });
 });

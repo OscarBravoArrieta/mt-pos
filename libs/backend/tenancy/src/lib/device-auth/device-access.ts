@@ -20,6 +20,10 @@
  * - `TENANT_SUSPENDED`: el comercio está suspendido. La caja sigue vendiendo
  *   sin red; sus eventos esperan en el outbox hasta que se reactive.
  *
+ * De paso guarda el último desbloqueo de base vieja por soporte
+ * (`staleClearedAt`), que `syncPush` y `syncPull` devuelven a la caja
+ * (`staleClearance`). Llega con el mismo retraso que una reactivación.
+ *
  * Nunca está en el camino de la venta (regla 1).
  */
 import type { DeviceRegistry } from './device-registry';
@@ -34,7 +38,11 @@ const MAX_ENTRIES = 10_000;
 export class DeviceAccessGate {
   private readonly cache = new Map<
     string,
-    { readonly access: DeviceAccess; readonly expiresAtMs: number }
+    {
+      readonly access: DeviceAccess;
+      readonly staleClearedAt: Date | null;
+      readonly expiresAtMs: number;
+    }
   >();
 
   constructor(
@@ -50,31 +58,44 @@ export class DeviceAccessGate {
     const cached = this.cache.get(key);
     if (cached && cached.expiresAtMs > nowMs) return cached.access;
 
-    const access = await this.lookup(tenantId, deviceId);
+    const { access, staleClearedAt } = await this.lookup(tenantId, deviceId);
     if (access === 'REVOKED') {
       this.cache.delete(key);
       return access;
     }
     if (this.cache.size >= MAX_ENTRIES) this.prune(nowMs);
-    this.cache.set(key, { access, expiresAtMs: nowMs + this.ttlMs });
+    this.cache.set(key, {
+      access,
+      staleClearedAt,
+      expiresAtMs: nowMs + this.ttlMs,
+    });
     return access;
+  }
+
+  /**
+   * Último desbloqueo de base vieja de la caja, según la lectura de `check`
+   * (llamarlo después). `null` si no hay o si `check` no la dejó pasar.
+   */
+  staleClearance(tenantId: string, deviceId: string): Date | null {
+    return this.cache.get(`${tenantId}:${deviceId}`)?.staleClearedAt ?? null;
   }
 
   private async lookup(
     tenantId: string,
     deviceId: string,
-  ): Promise<DeviceAccess> {
+  ): Promise<{ access: DeviceAccess; staleClearedAt: Date | null }> {
     const device = await this.registry.findDevice(deviceId);
     if (!device || device.tenantId !== tenantId || device.revokedAt !== null) {
-      return 'REVOKED';
+      return { access: 'REVOKED', staleClearedAt: null };
     }
+    const staleClearedAt = device.staleClearedAt ?? null;
     switch (device.tenantStatus) {
       case 'ACTIVE':
-        return 'OK';
+        return { access: 'OK', staleClearedAt };
       case 'SUSPENDED':
-        return 'TENANT_SUSPENDED';
+        return { access: 'TENANT_SUSPENDED', staleClearedAt };
       default:
-        return 'REVOKED';
+        return { access: 'REVOKED', staleClearedAt: null };
     }
   }
 

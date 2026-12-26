@@ -21,6 +21,8 @@ export interface DeviceRecord {
   readonly credentialHash: string;
   readonly revokedAt: Date | null;
   readonly tenantStatus: TenantStatus;
+  /** Último desbloqueo de base vieja por soporte (`clear-stale-base`). */
+  readonly staleClearedAt?: Date | null;
 }
 
 export interface NewPairingCode {
@@ -185,6 +187,7 @@ export class PrismaDeviceRegistry extends DeviceRegistry {
         tenantId: true,
         credentialHash: true,
         revokedAt: true,
+        staleClearedAt: true,
         tenant: { select: { status: true } },
       },
     });
@@ -195,6 +198,7 @@ export class PrismaDeviceRegistry extends DeviceRegistry {
           credentialHash: row.credentialHash,
           revokedAt: row.revokedAt,
           tenantStatus: row.tenant.status,
+          staleClearedAt: row.staleClearedAt,
         }
       : null;
   }
@@ -293,6 +297,11 @@ export class PrismaDeviceRegistry extends DeviceRegistry {
           revokedAt: null,
           revokedBy: null,
           revokeReason: null,
+          // Cada emparejamiento es una caja nueva para soporte: un desbloqueo
+          // de base vieja anterior no se hereda (clear-stale-base).
+          staleClearedAt: null,
+          staleClearedBy: null,
+          staleClearReason: null,
         };
         // Sin registro, `create`: si otro canje de la misma terminal (con otro
         // código) se confirma antes, la llave única lo rechaza en vez de pisar

@@ -218,21 +218,27 @@ model UserActivation {
 /// Caja, tableta o KDS registrado. El id es el mismo Terminal.id de la base
 /// del tenant. El token del dispositivo va en el JWT como deviceId.
 model DeviceRegistration {
-  id              String    @id @db.Uuid
-  tenantId        String    @db.Uuid
-  tenant          Tenant    @relation(fields: [tenantId], references: [id])
-  name            String
-  platform        String // windows, android, ios
-  credentialHash  String // secreto de dispositivo (o huella de su clave pública)
-  appVersion      String?
-  protocolVersion Int?
-  registeredBy    String    @db.Uuid
-  registeredAt    DateTime  @default(now())
-  lastSeenAt      DateTime?
-  revokedAt       DateTime?
+  id               String    @id @db.Uuid
+  tenantId         String    @db.Uuid
+  tenant           Tenant    @relation(fields: [tenantId], references: [id])
+  name             String
+  platform         String // windows, android, ios
+  credentialHash   String // secreto de dispositivo (o huella de su clave pública)
+  appVersion       String?
+  protocolVersion  Int?
+  registeredBy     String    @db.Uuid
+  registeredAt     DateTime  @default(now())
+  lastSeenAt       DateTime?
+  revokedAt        DateTime?
   /// PlatformUser que la revocó (`app-backend:revoke-device`).
-  revokedBy       String?   @db.Uuid
-  revokeReason    String?
+  revokedBy        String?   @db.Uuid
+  revokeReason     String?
+  /// Último desbloqueo de base vieja por soporte (`app-backend:clear-stale-base`):
+  /// la caja borra su marca `stale_since` si es anterior a esta hora.
+  staleClearedAt   DateTime?
+  /// PlatformUser de soporte que lo hizo.
+  staleClearedBy   String?   @db.Uuid
+  staleClearReason String?
 
   @@index([tenantId])
 }

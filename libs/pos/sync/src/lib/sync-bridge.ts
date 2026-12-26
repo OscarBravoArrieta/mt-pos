@@ -45,10 +45,15 @@ export type SyncProblem =
 export interface SyncStatus {
   readonly paired: boolean;
   /**
-   * La caja ya recibió su terminal por syncPull (`terminal_config`): puede
-   * vender. Una caja recién emparejada lo está tras su primer pull.
+   * La caja ya recibió su terminal por syncPull (`terminal_config`). Una caja
+   * enrolada sin credencial la perdió: se empareja de nuevo con su base.
    */
   readonly enrolled: boolean;
+  /**
+   * Enrolada y con su primera descarga completa (`initial_pull_at`): puede
+   * vender. Mientras tanto la interfaz muestra «Descargando sus datos…».
+   */
+  readonly ready: boolean;
   /** Terminal de la credencial, o `null` sin emparejar. */
   readonly terminalId: string | null;
   /** Eventos por enviar o sin confirmar (PENDING y SENT). */

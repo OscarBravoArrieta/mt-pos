@@ -163,8 +163,9 @@ export class SyncRunner {
         last_sync_at: string | null;
         online: number | null;
         stale_since: string | null;
+        initial_pull_at: string | null;
       }>(
-        'SELECT last_sync_at, online, stale_since FROM sync_state WHERE id = 1',
+        'SELECT last_sync_at, online, stale_since, initial_pull_at FROM sync_state WHERE id = 1',
         [],
       ),
     );
@@ -191,6 +192,7 @@ export class SyncRunner {
     return {
       paired: credential !== null,
       enrolled,
+      ready: enrolled && state?.initial_pull_at != null,
       terminalId: credential?.deviceId ?? null,
       pending: Number(counts?.pending ?? 0),
       needsReview: Number(counts?.review ?? 0),

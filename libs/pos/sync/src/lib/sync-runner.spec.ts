@@ -211,7 +211,12 @@ describe('SyncRunner', () => {
   it('emparejada y con red: envía el outbox y queda sin problemas', async () => {
     const { db, runner, server, timer } = setup(ONLINE);
     await sell(db, 3);
-    expect(await runner.status()).toMatchObject({ pending: 3, problem: null });
+    expect(await runner.status()).toMatchObject({
+      pending: 3,
+      problem: null,
+      enrolled: false,
+      ready: false,
+    });
     runner.start();
     expect(timer.last().ms).toBe(0);
     await runner.runNow();
@@ -224,6 +229,7 @@ describe('SyncRunner', () => {
     expect(await runner.status()).toEqual({
       paired: true,
       enrolled: true,
+      ready: true,
       terminalId: DEVICE,
       pending: 0,
       needsReview: 0,

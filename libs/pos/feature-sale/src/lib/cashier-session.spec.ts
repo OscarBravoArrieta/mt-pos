@@ -259,7 +259,7 @@ describe('completeSale exige un cajero con permiso', () => {
       );
     raw
       .prepare(
-        'INSERT INTO sync_state (id, terminal_id, online, clock_skew_ms) VALUES (1, ?, 1, 0)',
+        "INSERT INTO sync_state (id, terminal_id, online, clock_skew_ms, initial_pull_at) VALUES (1, ?, 1, 0, '2026-12-01T00:00:00.000Z')",
       )
       .run('0193a3e0-0000-7000-8000-00000000d201');
   }

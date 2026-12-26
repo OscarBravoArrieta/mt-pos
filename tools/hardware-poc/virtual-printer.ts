@@ -96,6 +96,9 @@ export function preview(ticket: DecodedTicket, width: number): string {
   const body = ticket.lines.map((l) => `|${l.padEnd(width)}|`);
   const extras = [
     ...ticket.qrPrinted.map((q) => `QR: ${q}`),
+    ...ticket.rasterImages.map(
+      (i) => `Imagen: ${i.widthDots} × ${i.height} puntos`,
+    ),
     `Cortes: ${ticket.cuts} · Pulsos de cajón: ${ticket.drawerPulses} · Bytes desconocidos: ${ticket.unknown.length}`,
   ];
   return [border, ...body, border, ...extras].join('\n');

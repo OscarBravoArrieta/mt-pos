@@ -3,6 +3,7 @@
 export * from './lib/text-encoding';
 export * from './lib/printer-profile';
 export * from './lib/escpos';
+export * from './lib/raster-qr';
 export * from './lib/layout';
 export * from './lib/receipt';
 export * from './lib/hardware-port';

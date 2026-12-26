@@ -2,7 +2,7 @@
 
 POS SaaS para Colombia: minimercados, tiendas, droguerías y restaurantes. Debe vender, imprimir y facturar sin internet, y sincronizar al volver la red.
 Arquitectura completa y el porqué de cada decisión: `docs/arquitectura.md`. Léelo antes de diseñar un módulo nuevo.
-El detalle de cada módulo está en `docs/specs/`: `protocolo-sync.md`, `dispositivos.md`, `tenancy.md`, `permisos.md`, `inventario.md` y `motor-impuestos.md`. Una decisión nueva va en la spec de su módulo; `docs/arquitectura.md` queda como visión general.
+El detalle de cada módulo está en `docs/specs/`: `protocolo-sync.md`, `dispositivos.md`, `tenancy.md`, `permisos.md`, `inventario.md`, `motor-impuestos.md` y `hardware.md`. Una decisión nueva va en la spec de su módulo; `docs/arquitectura.md` queda como visión general.
 
 ## Estado actual
 

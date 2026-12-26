@@ -100,7 +100,7 @@ Corregido en esta fase:
 Reglas para el flujo de venta (se aplican cuando se construya la venta):
 
 - Se imprime después de confirmar la transacción SQLite de la venta, fuera de ella, y la venta no espera el resultado.
-- Ningún estado de la venta depende de la impresión. Si el tiquete no sale, se reimprime desde el historial. Si no hay QR nativo, el CUDE va como texto.
+- Ningún estado de la venta depende de la impresión. Si el tiquete no sale, se reimprime desde el historial. Si la impresora no tiene QR nativo, el QR sale como imagen ráster (`docs/specs/hardware.md` §3).
 
 ## 5. Pendiente
 
@@ -112,7 +112,7 @@ Reglas para el flujo de venta (se aplican cuando se construya la venta):
 - [ ] **Fase 3: Android.**
   - Red por TCP.
   - Bluetooth clásico (SPP): hay que revisar los plugins de Capacitor 8 o escribir uno en Kotlin dentro de `app-pos-mobile`.
-- [ ] **QR en imagen ráster** para impresoras sin QR nativo. Necesita una librería que genere QR; la versión se verifica antes de proponerla.
+- [x] **QR en imagen ráster** para impresoras sin QR nativo (26 dic 2026): `GS v 0` con la matriz de `qrcode-generator` 2.0.4. Diseño en `docs/specs/hardware.md` §3. Falta confirmarlo con los equipos de la lista corta.
 - [ ] **Estado de la impresora** con `DLE EOT` (hallazgo 1).
 - [ ] **Cola de impresión persistente con reintentos** y configuración de impresoras en la base local, con su pantalla (§3).
 - [ ] **Registro de cada apertura del cajón sin venta**, con usuario y motivo, y el permiso correspondiente (§3).

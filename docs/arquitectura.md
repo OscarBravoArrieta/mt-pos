@@ -140,7 +140,7 @@ La app Angular nunca habla con un dispositivo directamente. Llama a `HardwarePor
 
 **Decisiones concretas.**
 
-- **Los bytes ESC/POS se generan en una librería compartida**, no en el driver. Una plantilla del tiquete produce bytes para 58 u 80 mm, con página de códigos para tildes y ñ, y el QR fiscal con el comando nativo de la impresora (o imagen ráster si no lo soporta). El adaptador solo envía bytes.
+- **Los bytes ESC/POS se generan en una librería compartida**, no en el driver. Una plantilla del tiquete produce bytes para 58 u 80 mm, con página de códigos para tildes y ñ, y el QR fiscal con el comando nativo de la impresora (o imagen ráster si no lo soporta). El adaptador solo envía bytes. Detalle en `docs/specs/hardware.md`.
 - **El cajón se abre con un pulso desde la impresora.** Es la conexión más común y evita un driver adicional. Cada apertura sin venta queda registrada con usuario y motivo, y requiere permiso.
 - **El lector se trata como teclado.** Se detecta por una ráfaga de teclas muy rápida terminada en Enter, así funciona en cualquier pantalla sin configuración.
 - **Las básculas de etiqueta se soportan desde el MVP**: el código de barras que imprime la báscula trae el PLU y el peso o precio. Funciona en todas las plataformas sin driver. La báscula conectada por cable queda para la fase 2.

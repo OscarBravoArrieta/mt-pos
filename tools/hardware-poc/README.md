@@ -24,15 +24,15 @@ Termina con `PRUEBA SUPERADA` (código 0) o `PRUEBA FALLIDA` (código 1). No nec
 npx tsx --tsconfig tsconfig.base.json tools/hardware-poc/virtual-printer.ts [puerto=9100] [columnas=48]
 ```
 
-Escucha como una impresora de red y muestra cada tiquete como texto, con el contenido del QR, los cortes, los pulsos de cajón y los bytes que no reconoce.
+Escucha como una impresora de red y muestra cada tiquete como texto, con el contenido del QR nativo, el tamaño de las imágenes (QR ráster), los cortes, los pulsos de cajón y los bytes que no reconoce.
 
 ## Imprimir el tiquete de ejemplo
 
 ```bash
-npx tsx --tsconfig tsconfig.base.json tools/hardware-poc/print-sample.ts <host> [puerto=9100] [generic-80mm|generic-58mm] [--cajon]
+npx tsx --tsconfig tsconfig.base.json tools/hardware-poc/print-sample.ts <host> [puerto=9100] [perfil] [--cajon]
 ```
 
-Funciona igual con una impresora de red real y con la impresora virtual. `--cajon` agrega el pulso del cajón.
+Perfiles: `generic-80mm` (por defecto), `generic-58mm`, `generic-80mm-raster-qr` y `generic-58mm-raster-qr`; los dos últimos imprimen el QR como imagen, para impresoras sin QR nativo. Funciona igual con una impresora de red real y con la impresora virtual. `--cajon` agrega el pulso del cajón.
 
 ## Configuración de impresoras en el escritorio
 

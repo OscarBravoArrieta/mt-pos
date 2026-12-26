@@ -12,10 +12,16 @@ export interface PrinterProfile {
   readonly charsPerLine: number;
   readonly codePage: CodePage;
   /**
-   * `native`: QR con `GS ( k` (la mayoría de impresoras desde 2015).
-   * `none`: la impresora no lo soporta; el QR en imagen ráster está pendiente.
+   * Ancho imprimible en puntos (a 203 dpi: 384 en 58 mm, 576 en 80 mm). Se
+   * usa para el QR en imagen; se confirma al certificar cada equipo.
    */
-  readonly qr: 'native' | 'none';
+  readonly printableDots: number;
+  /**
+   * `native`: QR con `GS ( k` (la mayoría de impresoras desde 2015).
+   * `raster`: la impresora no tiene QR propio; se imprime como imagen `GS v 0`.
+   * `none`: sin QR; el tiquete con QR no se puede imprimir en ella.
+   */
+  readonly qr: 'native' | 'raster' | 'none';
   readonly cut: 'partial' | 'full' | 'none';
   /** Pulso del cajón por el conector RJ11 de la impresora. */
   readonly drawer: {
@@ -32,6 +38,7 @@ export const GENERIC_80MM: PrinterProfile = {
   id: 'generic-80mm',
   paperWidthMm: 80,
   charsPerLine: 48,
+  printableDots: 576,
   codePage: { name: 'cp858', escTable: 19 },
   qr: 'native',
   cut: 'partial',
@@ -44,4 +51,19 @@ export const GENERIC_58MM: PrinterProfile = {
   id: 'generic-58mm',
   paperWidthMm: 58,
   charsPerLine: 32,
+  printableDots: 384,
+};
+
+/** Genérico de 80 mm sin QR nativo: el QR va como imagen ráster. */
+export const GENERIC_80MM_RASTER_QR: PrinterProfile = {
+  ...GENERIC_80MM,
+  id: 'generic-80mm-raster-qr',
+  qr: 'raster',
+};
+
+/** Genérico de 58 mm sin QR nativo: el QR va como imagen ráster. */
+export const GENERIC_58MM_RASTER_QR: PrinterProfile = {
+  ...GENERIC_58MM,
+  id: 'generic-58mm-raster-qr',
+  qr: 'raster',
 };

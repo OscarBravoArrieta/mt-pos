@@ -8,6 +8,7 @@ import {
   SignInError,
 } from '@mt-pos/pos-feature-sale';
 import { SYSTEM_ROLES } from '@mt-pos/shared-authz';
+import { newId } from '@mt-pos/shared-domain';
 import {
   DeviceSession,
   SyncWorker,
@@ -228,6 +229,7 @@ export class Caja {
       this.local.db,
       { terminalId: this.setup.terminalId, now: () => new Date() },
       {
+        saleId: newId(),
         cashierId: this.setup.cashierId,
         lines: [
           { variantId: this.setup.variant.id, quantity: String(quantity) },
@@ -248,6 +250,7 @@ export class Caja {
       this.local.db,
       { terminalId: this.setup.terminalId, now: () => new Date() },
       {
+        saleId: newId(),
         cashierId: this.setup.cashierId,
         lines: [
           { variantId: taxed.gaseosaVariantId, quantity: '1' },
@@ -274,6 +277,7 @@ export class Caja {
       this.local.db,
       { terminalId: this.setup.terminalId, now: () => new Date() },
       {
+        saleId: newId(),
         cashierId: this.setup.cashierId,
         lines,
         payment: { paymentMethodId: this.setup.paymentMethod.id },

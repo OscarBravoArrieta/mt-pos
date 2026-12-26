@@ -97,6 +97,7 @@ async function run(): Promise<Check[]> {
   const sales = await Promise.all(
     [1, 2, 3, 4, 5].map(() =>
       completeSale(local.db, ctx, {
+        saleId: newId(),
         cashierId: newId(),
         lines: [{ variantId: VARIANT, quantity: '1' }],
         payment: { paymentMethodId: CASH },

@@ -407,6 +407,21 @@ El backend en ejecución usa `ControlPlaneTenantResolver` con el tenant del JWT 
 5. **Venta.** La venta nunca pide token ni red (regla 1). El cajero entra con su PIN local (`User.pinHash`; ver «Usuarios con PIN en la caja»).
    - Si el token falta o el servidor lo rechaza, los eventos quedan en el outbox y se reenvían. Es un error de tipo `auth`: no marca la caja offline.
    - Si el servidor rechaza el secreto (`DEVICE_AUTH_FAILED`), la caja borra la credencial y hay que emparejarla de nuevo, sin perder nada del outbox.
+   - **Ventas idempotentes (decidido el 16 dic 2026).** Si la pantalla pierde la respuesta después del COMMIT (WebView recargado, ventana reiniciada, app cerrada por Android), un reintento no puede crear otra venta con otro consecutivo DIAN: las ventas no se borran (regla 2).
+     - Quien cobra genera el `saleId` (UUIDv7, regla 3) **antes** de cobrar y lo pasa a `completeSale` (`libs/pos/feature-sale`). Un id que no sea UUIDv7 se rechaza con `INVALID_INPUT`.
+     - `completeSale` busca primero ese `saleId`, antes de los chequeos de reloj, base vieja y permisos: una venta que ya existe es un hecho.
+       - Si existe con el mismo pedido (cajero, líneas por variante y cantidad decimal en el mismo orden, medio de pago y valor recibido), la devuelve con `replayed: true` sin consumir consecutivo ni escribir evento.
+       - Si existe con otro pedido, falla con `SALE_ID_CONFLICT` y no escribe nada.
+     - `findCompletedSale(db, saleId)` consulta, sin escribir, si un cobro se confirmó. No hay migración: la comparación usa `sale`, `sale_line` y `sale_payment`.
+     - **Contrato de la pantalla de venta** (aún no existe; vale para escritorio y Android):
+       - Antes de llamar a `completeSale`, guarda el cobro en curso (su `saleId`) en `localStorage`, que sobrevive a una recarga y a un reinicio.
+       - Al arrancar, si hay un cobro en curso, consulta `findCompletedSale`: si existe, muestra la venta confirmada con su número, total y cambio; si no, el cobro no ocurrió y se reintenta con el mismo `saleId`.
+       - Al mostrar el resultado, borra el cobro en curso.
+       - Con `replayed: true` muestra el total y el cambio que devuelve `completeSale`, nunca los de su carrito: entre los dos intentos pudo llegar un precio nuevo.
+       - `SALE_ID_CONFLICT` significa que la venta original existe con otro contenido (p. ej. el carrito se editó después de cobrar). La pantalla la muestra con `findCompletedSale` y nunca genera otro `saleId` por su cuenta: lo que falte se cobra como venta nueva solo si el cajero lo decide.
+       - Si la caja está bloqueada por base vieja (`STALE_LOCAL_DATA`) y `findCompletedSale` no encuentra el cobro en curso, el resultado es **desconocido**, no «no ocurrió»: la venta pudo quedar en la base que se perdió y ya estar en el servidor. La pantalla pide consultar a soporte antes de cobrar en otra caja.
+       - El puente de venta (IPC en Electron, `window` en Android), cuando exista, lleva el `saleId`.
+     - Pendiente para la fase de hardware y fiscal: si una venta `replayed` reimprime el tiquete y cómo se marca la copia.
 
 6. **Sync en la caja de escritorio (decidido el 11 dic 2026).** El proceso principal de Electron abre la base local cifrada y corre `SyncRunner` (`libs/pos/sync`) en segundo plano. Cada 15 s mide el reloj y, si la caja está emparejada, vacía el outbox y pide los cambios de `syncPull`. El primer pull enrola la caja. Nunca bloquea una venta.
    - La dirección del servidor sale de `POS_BACKEND_URL` en desarrollo. La caja instalada solo lee `backend.json` (`{ "graphqlUrl": "…" }`) en su carpeta de datos, así que una variable de entorno no puede redirigirla. Solo HTTPS, salvo `localhost`.
@@ -424,7 +439,7 @@ El backend en ejecución usa `ControlPlaneTenantResolver` con el tenant del JWT 
      - Límites: el ciclo corre con la app en primer plano. `minifyEnabled` sigue apagado hasta probar R8 con los plugins.
      - Pendientes de la revisión del 15 dic 2026:
        - Si el COMMIT falla en Android (disco lleno), el plugin puede dejar la conexión con la transacción a medias y cada venta siguiente fallaría hasta reiniciar la app. Falta reabrir la conexión ante ese error.
-       - Si el WebView se recarga entre el COMMIT y la respuesta, la pantalla pierde el resultado y un reintento sería otra venta (doble cobro). La pantalla de venta debe mostrar al arrancar la última venta confirmada; después, `completeSale` idempotente por un `saleId` generado antes de cobrar.
+       - ~~Doble cobro si el WebView se recarga entre el COMMIT y la respuesta.~~ Resuelto el 16 dic 2026 con las ventas idempotentes (punto 5).
        - Medir en un equipo de gama baja cuánto tarda aplicar una página de `syncPull`: cada sentencia cruza el puente de Capacitor y la transacción tiene 10 s.
        - Android usa el journal por defecto (sin WAL), con una sola conexión.
 

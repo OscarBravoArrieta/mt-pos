@@ -9,10 +9,11 @@ import {
 import { SYSTEM_ROLES } from '@mt-pos/shared-authz';
 import { readOutboxEvent } from '@mt-pos/pos-sync';
 import type { SaleCompletedPayload } from '@mt-pos/shared-contracts';
-import { isUuidV7 } from '@mt-pos/shared-domain';
+import { isUuidV7, newId } from '@mt-pos/shared-domain';
 import {
   SaleError,
   completeSale,
+  findCompletedSale,
   type CompleteSaleInput,
 } from './complete-sale';
 
@@ -83,6 +84,7 @@ function enroll(
 }
 
 const buyWater = (quantity = '1', tendered?: string): CompleteSaleInput => ({
+  saleId: newId(),
   cashierId: CASHIER,
   lines: [{ variantId: WATER, quantity }],
   payment: { paymentMethodId: CASH, tendered },
@@ -482,6 +484,7 @@ describe('completeSale con impuestos', () => {
     lines: [string, string][],
     tendered?: string,
   ): CompleteSaleInput => ({
+    saleId: newId(),
     cashierId: CASHIER,
     lines: lines.map(([variantId, quantity]) => ({ variantId, quantity })),
     payment: { paymentMethodId: CASH, tendered },
@@ -776,5 +779,211 @@ describe('completeSale con impuestos', () => {
       completeSale(db, ctx, buy([[BOLSA, '1']])),
     ).rejects.toMatchObject({ code: 'TAX_EXCEEDS_PRICE' });
     expect(count(raw, 'sale')).toBe(0);
+  });
+});
+
+// Ventas idempotentes (docs/arquitectura.md §5): un reintento tras perder la
+// respuesta no puede crear otra venta con otro consecutivo DIAN.
+describe('completeSale idempotente por saleId', () => {
+  const nextNumber = (raw: DatabaseSync) =>
+    (
+      raw.prepare('SELECT next_number FROM numbering_cursor').get() as {
+        next_number: number;
+      }
+    ).next_number;
+
+  it('un reintento con el mismo saleId devuelve la venta sin escribir nada', async () => {
+    const { db, raw } = openNodeLocalDatabase();
+    enroll(raw);
+    const input = buyWater('2', '5000');
+    const first = await completeSale(db, ctx, input);
+    const again = await completeSale(db, ctx, input);
+
+    expect(first.replayed).toBe(false);
+    expect(first.saleId).toBe(input.saleId);
+    expect(again).toEqual({ ...first, replayed: true });
+    expect(count(raw, 'sale')).toBe(1);
+    expect(count(raw, 'sale_line')).toBe(1);
+    expect(count(raw, 'sale_payment')).toBe(1);
+    expect(count(raw, 'outbox')).toBe(1);
+    expect(nextNumber(raw)).toBe(2);
+    // La venta siguiente toma el consecutivo que sigue, sin hueco.
+    expect((await completeSale(db, ctx, buyWater())).documentNumber).toBe(
+      'CJ12',
+    );
+  });
+
+  it('dos llamadas simultáneas con el mismo saleId dejan una sola venta', async () => {
+    const { db, raw } = openNodeLocalDatabase();
+    enroll(raw);
+    const input = buyWater();
+    const results = await Promise.all([
+      completeSale(db, ctx, input),
+      completeSale(db, ctx, input),
+    ]);
+
+    expect(results.map((r) => r.replayed).sort()).toEqual([false, true]);
+    expect(new Set(results.map((r) => r.documentNumber))).toEqual(
+      new Set(['CJ11']),
+    );
+    expect(count(raw, 'sale')).toBe(1);
+    expect(count(raw, 'outbox')).toBe(1);
+  });
+
+  it('cantidades y valor recibido equivalentes cuentan como el mismo pedido', async () => {
+    const { db, raw } = openNodeLocalDatabase();
+    enroll(raw);
+    const input = buyWater('2');
+    const first = await completeSale(db, ctx, input);
+    const again = await completeSale(db, ctx, {
+      ...input,
+      lines: [{ variantId: WATER, quantity: '2.000' }],
+      // Sin valor recibido se tomó el total exacto.
+      payment: { paymentMethodId: CASH, tendered: '4000.00' },
+    });
+
+    expect(again).toEqual({ ...first, replayed: true });
+    expect(count(raw, 'sale')).toBe(1);
+  });
+
+  it.each<[string, (input: CompleteSaleInput) => CompleteSaleInput]>([
+    [
+      'otra cantidad',
+      (i) => ({ ...i, lines: [{ variantId: WATER, quantity: '3' }] }),
+    ],
+    [
+      'otra línea más',
+      (i) => ({
+        ...i,
+        lines: [...i.lines, { variantId: WATER, quantity: '1' }],
+      }),
+    ],
+    [
+      'otro valor recibido',
+      (i) => ({ ...i, payment: { paymentMethodId: CASH, tendered: '10000' } }),
+    ],
+    [
+      'otro medio de pago',
+      (i) => ({ ...i, payment: { paymentMethodId: CARD } }),
+    ],
+    [
+      'otro cajero',
+      (i) => ({ ...i, cashierId: '0193a3e0-0000-7000-8000-00000000c0b1' }),
+    ],
+  ])(
+    'el mismo saleId con %s falla con SALE_ID_CONFLICT y no escribe nada',
+    async (_name, change) => {
+      const { db, raw } = openNodeLocalDatabase();
+      enroll(raw);
+      const input = buyWater('2', '5000');
+      await completeSale(db, ctx, input);
+
+      await expect(completeSale(db, ctx, change(input))).rejects.toMatchObject({
+        code: 'SALE_ID_CONFLICT',
+      });
+      expect(count(raw, 'sale')).toBe(1);
+      expect(count(raw, 'outbox')).toBe(1);
+      expect(nextNumber(raw)).toBe(2);
+    },
+  );
+
+  it('el reintento devuelve la venta aunque el reloj ya no permita vender', async () => {
+    const { db, raw } = openNodeLocalDatabase();
+    enroll(raw);
+    const input = buyWater();
+    const first = await completeSale(db, ctx, input);
+    raw
+      .prepare('UPDATE sync_state SET clock_skew_ms = ? WHERE id = 1')
+      .run(60 * 60 * 1000);
+
+    await expect(completeSale(db, ctx, buyWater())).rejects.toMatchObject({
+      code: 'CLOCK_SKEW',
+    });
+    expect(await completeSale(db, ctx, input)).toEqual({
+      ...first,
+      replayed: true,
+    });
+  });
+
+  it('el reintento devuelve la venta aunque la base quedó marcada como copia vieja', async () => {
+    const { db, raw } = openNodeLocalDatabase();
+    enroll(raw);
+    const input = buyWater();
+    const first = await completeSale(db, ctx, input);
+    raw
+      .prepare('UPDATE sync_state SET stale_since = ? WHERE id = 1')
+      .run('2026-12-01T16:00:00.000Z');
+
+    await expect(completeSale(db, ctx, buyWater())).rejects.toMatchObject({
+      code: 'STALE_LOCAL_DATA',
+    });
+    expect(await completeSale(db, ctx, input)).toEqual({
+      ...first,
+      replayed: true,
+    });
+    expect(count(raw, 'sale')).toBe(1);
+  });
+
+  it('el reintento devuelve la venta aunque el cajero ya no pueda vender', async () => {
+    const { db, raw } = openNodeLocalDatabase();
+    enroll(raw);
+    const input = buyWater();
+    const first = await completeSale(db, ctx, input);
+    raw.prepare('UPDATE pos_user SET active = 0 WHERE id = ?').run(CASHIER);
+
+    await expect(completeSale(db, ctx, buyWater())).rejects.toMatchObject({
+      code: 'CASHIER_NOT_ALLOWED',
+    });
+    expect(await completeSale(db, ctx, input)).toEqual({
+      ...first,
+      replayed: true,
+    });
+  });
+
+  it('omitir el valor recibido no es el mismo pedido si antes se dio con cambio', async () => {
+    const { db, raw } = openNodeLocalDatabase();
+    enroll(raw);
+    const input = buyWater('1', '5000');
+    await completeSale(db, ctx, input);
+
+    await expect(
+      completeSale(db, ctx, {
+        ...input,
+        payment: { paymentMethodId: CASH },
+      }),
+    ).rejects.toMatchObject({ code: 'SALE_ID_CONFLICT' });
+    expect(count(raw, 'sale')).toBe(1);
+  });
+
+  it.each([
+    ['un UUID v4', '0193a3e0-0000-4000-8000-00000000c0ff'],
+    ['un texto', 'venta-1'],
+    ['vacío', ''],
+  ])(
+    'un saleId que es %s se rechaza sin escribir nada',
+    async (_name, saleId) => {
+      const { db, raw } = openNodeLocalDatabase();
+      enroll(raw);
+      await expect(
+        completeSale(db, ctx, { ...buyWater(), saleId }),
+      ).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+      expect(count(raw, 'sale')).toBe(0);
+      expect(nextNumber(raw)).toBe(1);
+    },
+  );
+
+  it('findCompletedSale dice si un cobro en el aire se confirmó', async () => {
+    const { db, raw } = openNodeLocalDatabase();
+    enroll(raw);
+    const input = buyWater('2', '5000');
+    const sale = await completeSale(db, ctx, input);
+
+    expect({
+      ...(await findCompletedSale(db, input.saleId)),
+      replayed: false,
+    }).toEqual(sale);
+    expect(await findCompletedSale(db, newId())).toBeNull();
+    expect(await findCompletedSale(db, 'no-es-un-id')).toBeNull();
+    expect(count(raw, 'sale')).toBe(1);
   });
 });

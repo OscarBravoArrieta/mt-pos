@@ -3,8 +3,10 @@
 export {
   SaleError,
   completeSale,
+  findCompletedSale,
   type CompleteSaleInput,
   type CompletedSale,
+  type ConfirmedSale,
   type SaleContext,
   type SaleErrorCode,
   type SaleLineInput,

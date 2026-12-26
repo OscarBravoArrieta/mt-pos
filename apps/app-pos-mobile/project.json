@@ -35,7 +35,7 @@
         "cwd": "{workspaceRoot}",
         "commands": [
           "npx nx run app-pos-mobile:cap-sync:development",
-          "cd apps/app-pos-mobile/android && gradlew assembleDebug"
+          "node apps/app-pos-mobile/scripts/gradlew.mjs assembleDebug"
         ]
       }
     },

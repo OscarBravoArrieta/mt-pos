@@ -5,12 +5,20 @@
  * leer la base local para comprobar. No exponen la credencial ni el token.
  */
 import type { MobileRuntime } from '@mt-pos/pos-mobile-runtime';
-import { completeSale, type CompletedSale } from '@mt-pos/pos-feature-sale';
+import {
+  completeSale,
+  findCompletedSale,
+  type CompletedSale,
+  type ConfirmedSale,
+} from '@mt-pos/pos-feature-sale';
+import { newId } from '@mt-pos/shared-domain';
 import { appendToOutbox, type SqlValue } from '@mt-pos/pos-sync';
 
 export const E2E_HOOKS_KEY = '__mtPosE2e';
 
 export interface E2eSaleInput {
+  /** Para probar un reintento; sin él, se genera uno como lo hará la pantalla. */
+  readonly saleId?: string;
   readonly cashierId: string;
   readonly variantId: string;
   readonly paymentMethodId: string;
@@ -19,6 +27,8 @@ export interface E2eSaleInput {
 
 export interface E2eHooks {
   sell(input: E2eSaleInput): Promise<CompletedSale>;
+  /** La consulta que hará la pantalla al arrancar con un cobro en el aire. */
+  findSale(saleId: string): Promise<ConfirmedSale | null>;
   query(sql: string, params?: SqlValue[]): Promise<readonly unknown[]>;
   /**
    * Toma el consecutivo y escribe un evento en el outbox, y luego falla:
@@ -49,12 +59,14 @@ export function exposeE2eHooks(runtime: MobileRuntime): void {
         db,
         { terminalId: config.terminal_id, now: () => new Date() },
         {
+          saleId: input.saleId ?? newId(),
           cashierId: input.cashierId,
           lines: [{ variantId: input.variantId, quantity: input.quantity }],
           payment: { paymentMethodId: input.paymentMethodId },
         },
       );
     },
+    findSale: async (saleId) => findCompletedSale(await database(), saleId),
     query: async (sql, params = []) => {
       const db = await database();
       return db.transaction((tx) => tx.query(sql, params));

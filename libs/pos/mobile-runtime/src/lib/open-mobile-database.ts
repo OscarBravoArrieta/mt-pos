@@ -14,26 +14,29 @@
 import {
   AsyncSqliteLocalDatabase,
   LOCAL_MIGRATION_FILES,
-  configureConnectionAsync,
   runLocalMigrationsAsync,
 } from '@mt-pos/pos-local-db';
 import {
   CapacitorSQLite,
   SQLiteConnection,
-  type SQLiteDBConnection,
 } from '@capacitor-community/sqlite';
 import { capacitorSqliteDriver } from './capacitor-sqlite-driver';
+import {
+  MOBILE_DATABASE_NAME,
+  MobileDatabaseError,
+  connectMobileDatabase,
+  reopenMobileDatabase,
+  type MobileSqliteConnection,
+} from './mobile-connection';
 
-/** Nombre de la base en el plugin (archivo `cajaSQLite.db`). */
-export const MOBILE_DATABASE_NAME = 'caja';
+export {
+  MOBILE_DATABASE_NAME,
+  MobileDatabaseError,
+} from './mobile-connection';
 
 export interface MobileLocalDatabase {
   readonly db: AsyncSqliteLocalDatabase;
   close(): Promise<void>;
-}
-
-export class MobileDatabaseError extends Error {
-  override readonly name = 'MobileDatabaseError';
 }
 
 /** 32 bytes aleatorios en hexadecimal (WebCrypto del WebView). */
@@ -65,9 +68,6 @@ export async function openMobileLocalDatabase(options: {
   await sqlite.checkConnectionsConsistency().catch((error: unknown) => {
     console.warn('[local-db] no se verificaron las conexiones nativas', error);
   });
-  const create = () =>
-    sqlite.createConnection(MOBILE_DATABASE_NAME, true, 'secret', 1, false);
-
   const migrations = await Promise.all(
     LOCAL_MIGRATION_FILES.map(async ({ version, file }) => ({
       version,
@@ -75,48 +75,13 @@ export async function openMobileLocalDatabase(options: {
     })),
   );
 
-  /**
-   * Conexión abierta, con la llave verificada y los PRAGMA de la conexión.
-   * Si la nativa quedó registrada («already exists»), se cierra (con
-   * rollback de lo que tuviera abierto) y se intenta una vez más.
-   */
-  const connect = async (): Promise<SQLiteDBConnection> => {
-    let opened: SQLiteDBConnection;
-    try {
-      opened = await create();
-    } catch {
-      await sqlite
-        .closeConnection(MOBILE_DATABASE_NAME, false)
-        .catch(() => undefined);
-      opened = await create();
-    }
-    await opened.open();
-    const plain = capacitorSqliteDriver(opened);
-    // Con una llave equivocada, la primera lectura falla.
-    await plain.all('SELECT count(*) AS n FROM sqlite_master', []);
-    await configureConnectionAsync(plain);
-    return opened;
-  };
-
-  let connection: SQLiteDBConnection | null = null;
+  let connection: MobileSqliteConnection | null = null;
   try {
-    connection = await connect();
+    connection = await connectMobileDatabase(sqlite);
     const driver = capacitorSqliteDriver(connection, {
       // Conexión dañada tras un COMMIT fallido: se cierra (el plugin deshace
       // lo abierto) y se abre otra igual.
-      reopen: async (reason) => {
-        // El mensaje de SQLite no lleva datos de la venta ni la llave.
-        console.warn(
-          reason.cause === 'commit-failed'
-            ? '[local-db] se reabre la conexión tras un COMMIT fallido'
-            : '[local-db] se reabre la conexión: el BEGIN falló',
-          reason.error instanceof Error ? reason.error.message : '',
-        );
-        await sqlite
-          .closeConnection(MOBILE_DATABASE_NAME, false)
-          .catch(() => undefined);
-        return connect();
-      },
+      reopen: (reason, signal) => reopenMobileDatabase(sqlite, reason, signal),
     });
     await runLocalMigrationsAsync(driver, migrations);
     // Sin rastreador de contexto: el WebView no tiene AsyncLocalStorage. Una

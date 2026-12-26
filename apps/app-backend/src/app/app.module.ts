@@ -1,6 +1,8 @@
 import { ApolloDriver, type ApolloDriverConfig } from '@nestjs/apollo';
 import { Module } from '@nestjs/common';
 import { GraphQLModule } from '@nestjs/graphql';
+import { ThrottlerModule } from '@nestjs/throttler';
+import { AuthModule } from '@mt-pos/backend-feature-auth';
 import { SyncModule } from '@mt-pos/backend-feature-sync';
 import { TenancyModule } from '@mt-pos/backend-tenancy';
 import { AppController } from './app.controller';
@@ -19,6 +21,12 @@ import { AppService } from './app.service';
       // Sin stack traces ni detalles internos en las respuestas de error.
       includeStacktraceInErrorResponses: false,
     }),
+    // Límite de intentos por IP: lo aplican solo los guards de autenticación
+    // (`/api/auth/*`, `pairDevice`, `deviceToken`), cada uno con su límite.
+    ThrottlerModule.forRoot({
+      throttlers: [{ name: 'default', ttl: 60_000, limit: 10 }],
+    }),
+    AuthModule,
     SyncModule,
   ],
   controllers: [AppController],

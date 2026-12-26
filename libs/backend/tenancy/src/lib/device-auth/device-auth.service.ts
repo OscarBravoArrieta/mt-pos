@@ -7,7 +7,8 @@
  * 2. `pair`: la caja canjea el código y recibe `deviceId` y un secreto de 32
  *    bytes; el plano de control guarda solo su SHA-256.
  * 3. `issueToken`: con red, la caja cambia el secreto por un JWT de 15 minutos.
- * 4. `verifyAccessToken`: el guard lo valida en cada petición.
+ * 4. `verifyAccessToken`: valida un token de caja (el guard global usa
+ *    `AccessTokenSigner.verifyAny`, que acepta también tokens de usuario).
  *
  * Un dispositivo revocado o un tenant CANCELLED (o PROVISIONING) no reciben
  * token: dejan de sincronizar a más tardar cuando vence el que tienen.
@@ -33,9 +34,9 @@ import {
 import { type DeviceRegistry, isUuid } from './device-registry';
 import {
   type DeviceTokenClaims,
-  type DeviceTokenSigner,
-  InvalidDeviceTokenError,
-} from './device-token';
+  type AccessTokenSigner,
+  InvalidAccessTokenError,
+} from '../access-token';
 
 /** Tenants cuyas cajas reciben token. El bloqueo de SUSPENDED lo hace el sync. */
 const TOKEN_STATUSES: readonly TenantStatus[] = ['ACTIVE', 'SUSPENDED'];
@@ -177,7 +178,7 @@ export async function issuePairingCode(
 export class DeviceAuthService {
   constructor(
     private readonly registry: DeviceRegistry,
-    private readonly signer: DeviceTokenSigner,
+    private readonly signer: AccessTokenSigner,
     private readonly clock: () => Date = () => new Date(),
   ) {}
 
@@ -262,7 +263,7 @@ export class DeviceAuthService {
     try {
       return await this.signer.verify(token, this.clock());
     } catch (error) {
-      if (error instanceof InvalidDeviceTokenError) {
+      if (error instanceof InvalidAccessTokenError) {
         throw new DeviceAuthError('UNAUTHENTICATED', error.message);
       }
       throw error;

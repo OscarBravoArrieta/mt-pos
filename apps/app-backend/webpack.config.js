@@ -24,6 +24,8 @@ module.exports = {
         },
         // Código de emparejamiento de una caja (autenticación del dispositivo).
         { entryName: 'pair-device', entryPath: './src/pair-device.ts' },
+        // Invitación de una persona a app-admin (enlace de activación).
+        { entryName: 'invite-user', entryPath: './src/invite-user.ts' },
       ],
       tsConfig: './tsconfig.app.json',
       assets: ['./src/assets'],

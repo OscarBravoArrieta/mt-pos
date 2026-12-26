@@ -1,10 +1,12 @@
 import { Route } from '@angular/router';
 import { Error404Component, TaLayoutComponent } from '@mt-pos/shared-tailadmin';
+import { authGuard } from './auth/auth.guard';
 
 export const appRoutes: Route[] = [
   {
     path: '',
     component: TaLayoutComponent,
+    canActivate: [authGuard],
     children: [
       {
         path: '',
@@ -19,6 +21,20 @@ export const appRoutes: Route[] = [
     title: $localize`:Título de la pestaña@@admin.title.signIn:Ingresar · MT Administración`,
     loadComponent: () =>
       import('./pages/sign-in/sign-in-page').then((m) => m.SignInPage),
+  },
+  {
+    path: 'ingresar/comercio',
+    title: $localize`:Título de la pestaña@@admin.title.chooseTenant:Elegir comercio · MT Administración`,
+    loadComponent: () =>
+      import('./pages/choose-tenant/choose-tenant-page').then(
+        (m) => m.ChooseTenantPage,
+      ),
+  },
+  {
+    path: 'activar',
+    title: $localize`:Título de la pestaña@@admin.title.activate:Activar cuenta · MT Administración`,
+    loadComponent: () =>
+      import('./pages/activate/activate-page').then((m) => m.ActivatePage),
   },
   {
     path: '**',

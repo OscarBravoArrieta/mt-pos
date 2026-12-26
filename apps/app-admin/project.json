@@ -67,6 +67,9 @@
         "signal": true
       },
       "executor": "@angular/build:dev-server",
+      "options": {
+        "proxyConfig": "apps/app-admin/proxy.conf.json"
+      },
       "defaultConfiguration": "development",
       "configurations": {
         "production": {

@@ -16,7 +16,7 @@ import {
   type TenantRecord,
 } from './device-registry';
 import { hashSecret } from './device-secrets';
-import { DeviceTokenSigner } from './device-token';
+import { AccessTokenSigner } from '../access-token';
 
 const TENANT = '0193a5c2-7b1e-7c3a-9d2f-4e5a6b7c8d9e';
 const TERMINAL = '0193a5c2-8c2f-7d4b-8e3a-5f6b7c8d9e0f';
@@ -105,7 +105,7 @@ function setup() {
   let now = new Date('2026-12-09T15:00:00Z');
   const clock = () => now;
   const registry = new InMemoryRegistry();
-  const signer = new DeviceTokenSigner(
+  const signer = new AccessTokenSigner(
     new Map([['k1', generateKeyPairSync('ed25519').privateKey]]),
     'k1',
   );

@@ -26,5 +26,7 @@ export class SignInContentComponent {
   @Input() className = '';
   /** La app lo pone en `true` mientras valida las credenciales. */
   @Input() submitting = false;
+  /** Error del ingreso (credenciales, red…), ya traducido por la app. */
+  @Input() errorMessage: string | null = null;
   @Output() readonly signIn = new EventEmitter<SignInFormData>();
 }

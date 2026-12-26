@@ -14,16 +14,18 @@ import {
   createControlPlanePrisma,
 } from './control-plane-prisma';
 import { ControlPlaneTenantResolver } from './control-plane-tenant.resolver';
-import { DeviceAuthGuard } from './device-auth/device-auth.guard';
+import { AccessTokenSigner, accessTokenSignerFromEnv } from './access-token';
+import { ACCESS_TOKEN_SIGNER, AccessTokenGuard } from './access-token.guard';
 import { DeviceAuthService } from './device-auth/device-auth.service';
 import { PrismaDeviceRegistry } from './device-auth/device-registry';
-import { deviceTokenSignerFromEnv } from './device-auth/device-token';
 import { TenantConnectionResolver } from './tenant-connection';
 import { PrismaTenantDirectory } from './tenant-directory';
 import {
   TENANT_CLIENT_CACHE_OPTIONS,
   TenantPrismaService,
 } from './tenant-prisma.service';
+import { UserAuthService } from './user-auth/user-auth.service';
+import { PrismaUserRegistry } from './user-auth/user-registry';
 
 const CONTROL_PLANE_PRISMA = Symbol('CONTROL_PLANE_PRISMA');
 
@@ -44,14 +46,16 @@ class ControlPlaneShutdown implements OnModuleDestroy {
  * Tenancy del backend (docs/arquitectura.md §5, «Resolución del tenant por
  * petición»):
  *
- * 1. `DeviceAuthGuard` (global) valida el JWT de la caja y pone el tenant y
- *    el dispositivo en el contexto de nestjs-cls (regla 8). Lo marcado con
- *    `@Public()` no exige token.
- * 2. `TenantPrismaService` entrega el cliente de la base de ese tenant; la
+ * 1. `AccessTokenGuard` (global) valida el JWT de la caja o de la persona y
+ *    pone el tenant, y el dispositivo o el usuario, en el contexto de
+ *    nestjs-cls (regla 8). Lo marcado con `@Public()` no exige token.
+ * 2. `DeviceAuthService` empareja cajas y les da token; `UserAuthService`
+ *    hace el login de app-admin. Ambos firman con el mismo `AccessTokenSigner`.
+ * 3. `TenantPrismaService` entrega el cliente de la base de ese tenant; la
  *    cadena sale del plano de control (`ControlPlaneTenantResolver`).
  *
  * Variables: CONTROL_PLANE_DATABASE_URL, TENANT_SECRETS_KEYS,
- * TENANT_SECRETS_ACTIVE_KEY, DEVICE_TOKEN_KEYS y DEVICE_TOKEN_ACTIVE_KEY.
+ * TENANT_SECRETS_ACTIVE_KEY, ACCESS_TOKEN_KEYS y ACCESS_TOKEN_ACTIVE_KEY.
  */
 @Global()
 @Module({
@@ -81,16 +85,28 @@ class ControlPlaneShutdown implements OnModuleDestroy {
         ),
     },
     {
-      provide: DeviceAuthService,
-      inject: [CONTROL_PLANE_PRISMA],
-      useFactory: (controlPlane: ControlPlanePrismaClient) =>
-        new DeviceAuthService(
-          new PrismaDeviceRegistry(controlPlane),
-          deviceTokenSignerFromEnv(process.env),
-        ),
+      provide: ACCESS_TOKEN_SIGNER,
+      useFactory: () => accessTokenSignerFromEnv(process.env),
     },
-    { provide: APP_GUARD, useClass: DeviceAuthGuard },
+    {
+      provide: DeviceAuthService,
+      inject: [CONTROL_PLANE_PRISMA, ACCESS_TOKEN_SIGNER],
+      useFactory: (
+        controlPlane: ControlPlanePrismaClient,
+        signer: AccessTokenSigner,
+      ) =>
+        new DeviceAuthService(new PrismaDeviceRegistry(controlPlane), signer),
+    },
+    {
+      provide: UserAuthService,
+      inject: [CONTROL_PLANE_PRISMA, ACCESS_TOKEN_SIGNER],
+      useFactory: (
+        controlPlane: ControlPlanePrismaClient,
+        signer: AccessTokenSigner,
+      ) => new UserAuthService(new PrismaUserRegistry(controlPlane), signer),
+    },
+    { provide: APP_GUARD, useClass: AccessTokenGuard },
   ],
-  exports: [TenantPrismaService, DeviceAuthService],
+  exports: [TenantPrismaService, DeviceAuthService, UserAuthService],
 })
 export class TenancyModule {}

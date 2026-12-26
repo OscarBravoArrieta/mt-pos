@@ -91,16 +91,25 @@ function parse(stored: string): Parsed | null {
 
 /**
  * `false` si no coincide o si lo guardado no es un hash (p. ej. `!` de un
- * usuario invitado que aún no activa su cuenta).
+ * usuario invitado que aún no activa su cuenta, o nada si el correo no
+ * existe). En esos casos calcula scrypt igual contra el hash de relleno: el
+ * tiempo de respuesta no revela qué correos tienen cuenta ni cuáles tienen
+ * una invitación pendiente.
  */
 export async function verifyPassword(
   password: string,
   stored: string,
 ): Promise<boolean> {
   const parsed = parse(stored);
-  if (!parsed || typeof password !== 'string') return false;
-  const key = await derive(password, parsed.salt, parsed.params);
-  return timingSafeEqual(key, parsed.key);
+  const usable = parsed !== null && typeof password === 'string';
+  const target = usable ? parsed : parse(await dummyPasswordHash());
+  if (!target) throw new Error('El hash de relleno no es válido');
+  const key = await derive(
+    typeof password === 'string' ? password : '',
+    target.salt,
+    target.params,
+  );
+  return usable && timingSafeEqual(key, target.key);
 }
 
 export function needsRehash(
@@ -119,8 +128,8 @@ export function needsRehash(
 let dummy: Promise<string> | null = null;
 
 /**
- * Hash de relleno para un correo que no existe: se verifica igual, para que
- * el tiempo de respuesta no revele qué correos tienen cuenta.
+ * Hash de relleno: `verifyPassword` lo usa cuando no hay un hash utilizable,
+ * para que el tiempo de respuesta no revele qué correos tienen cuenta.
  */
 export function dummyPasswordHash(): Promise<string> {
   dummy ??= hashPassword(randomBytes(16).toString('base64url'));

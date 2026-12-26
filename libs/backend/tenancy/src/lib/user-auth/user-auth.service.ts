@@ -6,10 +6,13 @@
  *   errada y cuenta sin activar responden igual y tardan lo mismo.
  * - Token de acceso: JWT de 15 minutos para un comercio (`signUser`).
  * - Refresh token: 32 bytes opacos; se guarda su SHA-256. Rota en cada uso.
- *   Si llega uno ya rotado (copia robada), se revoca toda la sesión. Excepción:
- *   dos pestañas que refrescan a la vez (el segundo llega dentro de
- *   `ROTATION_GRACE_MS`) reciben `INVALID_SESSION` sin revocar: el navegador
- *   ya tiene la cookie nueva y reintenta.
+ *   Si llega uno ya rotado cuyo sucesor ya se usó (copia robada), se revoca
+ *   toda la sesión. Excepciones:
+ *   - Dos pestañas que refrescan a la vez (el segundo llega dentro de
+ *     `ROTATION_GRACE_MS`) reciben `INVALID_SESSION` sin revocar: el navegador
+ *     ya tiene la cookie nueva y reintenta.
+ *   - Respuesta perdida: si nadie usó el sucesor, se anula y se emite otro
+ *     desde el token presentado. Presentar después el anulado revoca todo.
  * - Con «mantener la sesión», 30 días renovables; si no, 12 horas desde el
  *   ingreso, sin renovar.
  */
@@ -25,7 +28,6 @@ import type { TenantStatus } from '../../generated/control-plane/client';
 import type { AccessTokenSigner } from '../access-token';
 import { hashSecret } from '../device-auth/device-secrets';
 import {
-  dummyPasswordHash,
   hashPassword,
   isAcceptablePassword,
   needsRehash,
@@ -90,9 +92,11 @@ export class UserAuthService {
       typeof request.email === 'string'
         ? await this.registry.findUserByEmail(request.email)
         : null;
-    // Siempre se verifica un hash, aunque el correo no exista: mismo tiempo.
-    const stored = user?.passwordHash ?? (await dummyPasswordHash());
-    const valid = await verifyPassword(request.password, stored);
+    // Sin cuenta o sin activar, verifyPassword calcula igual: mismo tiempo.
+    const valid = await verifyPassword(
+      request.password,
+      user?.passwordHash ?? '',
+    );
     if (!user || !valid) {
       throw new UserAuthError(
         'INVALID_CREDENTIALS',
@@ -143,8 +147,7 @@ export class UserAuthService {
     password: string,
   ): Promise<boolean> {
     const user = await this.registry.findUser(platformUserId);
-    const stored = user?.passwordHash ?? (await dummyPasswordHash());
-    const valid = await verifyPassword(password, stored);
+    const valid = await verifyPassword(password, user?.passwordHash ?? '');
     return Boolean(user) && valid;
   }
 
@@ -200,7 +203,7 @@ export class UserAuthService {
     tenantFor: (current: RefreshTokenRecord) => string | null,
   ): Promise<AuthResult> {
     const now = this.clock();
-    const current = await this.validRefresh(refreshToken, now);
+    const { current, reissue } = await this.validRefresh(refreshToken, now);
     const user = await this.registry.findUser(current.userId);
     if (!user) {
       throw new UserAuthError('INVALID_SESSION', 'La persona ya no existe');
@@ -229,11 +232,14 @@ export class UserAuthService {
         ? new Date(now.getTime() + PERSISTENT_SESSION_MS)
         : current.expiresAt,
     });
-    const rotated = await this.registry.rotateRefreshToken(
-      current.id,
-      next.record,
-      now,
-    );
+    const rotated = reissue
+      ? await this.registry.reissueRefreshToken(
+          reissue.presentedId,
+          current.id,
+          next.record,
+          now,
+        )
+      : await this.registry.rotateRefreshToken(current.id, next.record, now);
     if (!rotated) {
       // Otra petición lo rotó entre la lectura y ahora (dos pestañas).
       throw new UserAuthError('INVALID_SESSION', 'Rotación concurrente');
@@ -244,10 +250,18 @@ export class UserAuthService {
     };
   }
 
+  /**
+   * El token con el que se sigue la sesión. Si llega uno ya rotado cuyo
+   * sucesor nadie ha usado, la respuesta de la rotación se perdió: se sigue
+   * desde ese sucesor y `reissue` dice qué token se presentó.
+   */
   private async validRefresh(
     refreshToken: string,
     now: Date,
-  ): Promise<RefreshTokenRecord> {
+  ): Promise<{
+    readonly current: RefreshTokenRecord;
+    readonly reissue: { readonly presentedId: string } | null;
+  }> {
     if (typeof refreshToken !== 'string' || refreshToken.length === 0) {
       throw new UserAuthError('INVALID_SESSION', 'Sin refresh token');
     }
@@ -261,20 +275,38 @@ export class UserAuthService {
       const recentlyRotated =
         record.replacedById !== null &&
         now.getTime() - record.revokedAt.getTime() < ROTATION_GRACE_MS;
-      if (!recentlyRotated) {
-        // Reutilización de un token ya rotado o revocado: posible robo.
-        await this.registry.revokeFamily(record.familyId, now);
+      if (recentlyRotated) {
+        // Otra pestaña lo acaba de rotar: el navegador ya tiene la cookie nueva.
         throw new UserAuthError(
           'INVALID_SESSION',
-          `Reutilización de refresh token; sesión ${record.familyId} revocada`,
+          'Refresh token recién rotado',
         );
       }
-      throw new UserAuthError('INVALID_SESSION', 'Refresh token recién rotado');
+      const successor =
+        record.replacedById === null
+          ? null
+          : await this.registry.findRefreshTokenById(record.replacedById);
+      if (
+        successor !== null &&
+        successor.familyId === record.familyId &&
+        successor.revokedAt === null &&
+        successor.expiresAt > now
+      ) {
+        // Nadie usó el sucesor: la respuesta que lo llevaba no llegó.
+        return { current: successor, reissue: { presentedId: record.id } };
+      }
+      // Reutilización de un token cuyo sucesor ya se usó, o de uno anulado o
+      // revocado: hay dos copias de la sesión (posible robo).
+      await this.registry.revokeFamily(record.familyId, now);
+      throw new UserAuthError(
+        'INVALID_SESSION',
+        `Reutilización de refresh token; sesión ${record.familyId} revocada`,
+      );
     }
     if (record.expiresAt <= now) {
       throw new UserAuthError('INVALID_SESSION', 'Refresh token vencido');
     }
-    return record;
+    return { current: record, reissue: null };
   }
 
   private async allowedMemberships(

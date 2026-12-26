@@ -74,6 +74,20 @@ export abstract class UserRegistry {
     next: NewRefreshToken,
     now: Date,
   ): Promise<boolean>;
+  abstract findRefreshTokenById(id: string): Promise<RefreshTokenRecord | null>;
+  /**
+   * Recupera una respuesta perdida: `presentedId` ya se rotó a `unusedId`, que
+   * nadie ha usado. Anula `unusedId` (revocado, sin sucesor) y vuelve a rotar
+   * `presentedId` hacia `next`. Si alguien presenta después `unusedId`, es una
+   * copia: se revoca la familia. `false` si otra petición usó o anuló
+   * `unusedId` antes.
+   */
+  abstract reissueRefreshToken(
+    presentedId: string,
+    unusedId: string,
+    next: NewRefreshToken,
+    now: Date,
+  ): Promise<boolean>;
   abstract revokeFamily(familyId: string, now: Date): Promise<void>;
   abstract revokeAllForUser(userId: string, now: Date): Promise<void>;
 
@@ -143,11 +157,19 @@ export class PrismaUserRegistry extends UserRegistry {
     });
   }
 
-  async findRefreshToken(
-    tokenHash: string,
+  findRefreshToken(tokenHash: string): Promise<RefreshTokenRecord | null> {
+    return this.findRefreshTokenWhere({ tokenHash });
+  }
+
+  findRefreshTokenById(id: string): Promise<RefreshTokenRecord | null> {
+    return this.findRefreshTokenWhere({ id });
+  }
+
+  private async findRefreshTokenWhere(
+    where: { tokenHash: string } | { id: string },
   ): Promise<RefreshTokenRecord | null> {
     const row = await this.controlPlane.refreshToken.findUnique({
-      where: { tokenHash },
+      where,
       select: {
         id: true,
         userId: true,
@@ -181,6 +203,35 @@ export class PrismaUserRegistry extends UserRegistry {
       await tx.refreshToken.create({ data: next });
       return true;
     });
+  }
+
+  async reissueRefreshToken(
+    presentedId: string,
+    unusedId: string,
+    next: NewRefreshToken,
+    now: Date,
+  ): Promise<boolean> {
+    try {
+      return await this.controlPlane.$transaction(async (tx) => {
+        // Bloquea la fila del token sin usar: una rotación o recuperación
+        // simultánea de la misma familia queda en fila y luego no la encuentra.
+        const unused = await tx.refreshToken.updateMany({
+          where: { id: unusedId, revokedAt: null, replacedById: null },
+          data: { revokedAt: now },
+        });
+        if (unused.count !== 1) return false;
+        await tx.refreshToken.create({ data: next });
+        const presented = await tx.refreshToken.updateMany({
+          where: { id: presentedId, replacedById: unusedId },
+          data: { replacedById: next.id },
+        });
+        if (presented.count !== 1) throw new ReissueAborted();
+        return true;
+      });
+    } catch (error) {
+      if (error instanceof ReissueAborted) return false;
+      throw error;
+    }
   }
 
   async revokeFamily(familyId: string, now: Date): Promise<void> {
@@ -238,3 +289,6 @@ export class PrismaUserRegistry extends UserRegistry {
 export function normalizeEmail(email: string): string {
   return typeof email === 'string' ? email.trim().toLowerCase() : '';
 }
+
+/** Deshace la transacción de `reissueRefreshToken` (otra petición se adelantó). */
+class ReissueAborted extends Error {}

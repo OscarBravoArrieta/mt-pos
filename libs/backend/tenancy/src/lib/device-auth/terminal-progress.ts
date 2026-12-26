@@ -8,6 +8,14 @@
  */
 import type { TenantPrismaService } from '../tenant-prisma.service';
 
+/**
+ * Inicio de `SyncConflict.reason` de un evento que declaró otra terminal
+ * (`syncPush` lo guarda como `${code}: ${detalle}`). Esos conflictos no son
+ * progreso de la terminal declarada. Una prueba de integración de syncPush
+ * amarra el formato a esta constante.
+ */
+export const TERMINAL_MISMATCH_REASON_PREFIX = 'TERMINAL_MISMATCH';
+
 export abstract class TerminalProgress {
   /** `null` si el servidor no ha recibido nada de esa terminal. */
   abstract lastConfirmedSeq(
@@ -39,7 +47,7 @@ export class PrismaTerminalProgress extends TerminalProgress {
       prisma.syncConflict.aggregate({
         where: {
           terminalId,
-          NOT: { reason: { startsWith: 'TERMINAL_MISMATCH' } },
+          NOT: { reason: { startsWith: TERMINAL_MISMATCH_REASON_PREFIX } },
         },
         _max: { localSeq: true },
       }),

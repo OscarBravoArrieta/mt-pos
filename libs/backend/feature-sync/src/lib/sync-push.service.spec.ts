@@ -9,6 +9,7 @@ import {
   POC_TENANT_ID,
   TenantPrismaService,
   type TenantPrismaClient,
+  TERMINAL_MISMATCH_REASON_PREFIX,
 } from '@mt-pos/backend-tenancy';
 import { newId } from '@mt-pos/shared-domain';
 import type { SyncEvent, SyncPushRequest } from '@mt-pos/shared-contracts';
@@ -180,6 +181,19 @@ describe.skipIf(!hasDatabase)('syncPush contra la base real', () => {
       error: 'TERMINAL_MISMATCH',
     });
     expect(await salesOf(event)).toBe(0);
+    // Al emparejar, `TerminalProgress` excluye estos conflictos por el inicio
+    // de `reason`: si el formato cambia, una caja legítima quedaría rechazada
+    // como base vieja (revisión del PR #29).
+    const conflicts = await prisma.syncConflict.findMany({
+      where: { eventId: event.eventId },
+      select: { reason: true },
+    });
+    expect(conflicts.length).toBeGreaterThan(0);
+    for (const { reason } of conflicts) {
+      expect(reason.startsWith(`${TERMINAL_MISMATCH_REASON_PREFIX}:`)).toBe(
+        true,
+      );
+    }
   });
 
   it('consecutivo repetido: la venta y el inventario se aplican; el documento fiscal queda como incidencia', async () => {

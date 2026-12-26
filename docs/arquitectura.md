@@ -353,6 +353,7 @@ Se mantiene la base de datos por cliente, implementada como un proyecto de Neon 
   - El id de la llave permite rotar sin cortar el servicio: se agrega la llave nueva, se vuelven a cifrar las cadenas y se retira la vieja.
   - El cifrado va atado al tenant y al tipo de cadena (datos autenticados): una cadena copiada a otro tenant no descifra.
 - **Quién descifra:** solo `libs/backend/tenancy` (regla 7). Ningún error ni log lleva la cadena (regla 13).
+- **Errores hacia el cliente:** GraphQL responde con su mensaje y su código solo los errores que el código lanza a propósito (`GraphQLError`, las `HttpException` de Nest) y los de la consulta misma. Cualquier otro (Prisma, `pg`, un `TypeError`) sale como `INTERNAL_SERVER_ERROR` con un mensaje genérico (`formatGraphqlError`, en `apps/app-backend`): su mensaje puede traer el host de la base, y `pairDevice` y `deviceToken` son públicas. El detalle queda en el log del servidor.
 - **Job de migraciones:** es un comando del backend que corre en cualquier máquina. La región (la de Neon) se fija al desplegar, no en el código.
 
 **Resolución del tenant por petición.**

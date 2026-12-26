@@ -226,7 +226,7 @@ export async function completeSale(
     }
 
     const [method] = await tx.query<{ id: string; allows_change: number }>(
-      'SELECT id, allows_change FROM payment_method WHERE id = ?',
+      'SELECT id, allows_change FROM payment_method WHERE id = ? AND active = 1',
       [input.payment.paymentMethodId],
     );
     if (!method) {
@@ -257,7 +257,7 @@ export async function completeSale(
       `UPDATE numbering_cursor SET next_number = next_number + 1
         WHERE numbering_range_id = (
           SELECT numbering_range_id FROM numbering_cursor
-           WHERE document_type = ? AND next_number <= range_to
+           WHERE document_type = ? AND active = 1 AND next_number <= range_to
              AND (valid_from IS NULL OR valid_from <= ?) AND valid_to >= ?
            ORDER BY valid_to, numbering_range_id LIMIT 1)
         RETURNING next_number - 1 AS number, prefix, numbering_range_id`,

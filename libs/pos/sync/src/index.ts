@@ -51,3 +51,11 @@ export {
   type SyncStatus,
 } from './lib/sync-bridge';
 export { SyncRunner, type SyncRunnerOptions } from './lib/sync-runner';
+export {
+  applyPullPage,
+  lastPulledVersion,
+  pullChanges,
+  TerminalMismatchError,
+  type PullResult,
+  type SyncPuller,
+} from './lib/sync-pull';

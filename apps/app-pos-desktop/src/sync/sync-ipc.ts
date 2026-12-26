@@ -44,6 +44,7 @@ export function unavailableSync(
   return {
     status: async () => ({
       paired: false,
+      enrolled: false,
       terminalId: null,
       pending: 0,
       needsReview: 0,

@@ -35,10 +35,10 @@ describe('migraciones locales', () => {
     const driver = raw as unknown as SqliteDriver;
     configureConnection(driver);
     expect(runLocalMigrations(driver, loadLocalMigrations())).toEqual([
-      1, 2, 3,
+      1, 2, 3, 4,
     ]);
     expect(raw.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 3,
+      user_version: 4,
     });
     expect(tables(raw)).toEqual(
       expect.arrayContaining([

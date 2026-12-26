@@ -44,3 +44,15 @@ export {
   type SaleCompletedPayment,
   type SaleCompletedTax,
 } from './lib/events/sale-completed';
+export {
+  SYNC_PULL_DEFAULT_LIMIT,
+  SYNC_PULL_MAX_LIMIT,
+  type NumberingRangeData,
+  type PaymentMethodData,
+  type ProductVariantData,
+  type SyncChange,
+  type SyncEntity,
+  type SyncPullRequest,
+  type SyncPullResponse,
+  type TerminalData,
+} from './lib/sync-pull';

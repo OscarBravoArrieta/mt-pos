@@ -1,0 +1,321 @@
+import type {
+  SyncChange,
+  SyncPullRequest,
+  SyncPullResponse,
+} from '@mt-pos/shared-contracts';
+import {
+  applyPullPage,
+  lastPulledVersion,
+  pullChanges,
+  TerminalMismatchError,
+  type SyncPuller,
+} from './sync-pull';
+import { openTestDatabase } from '../testing/test-database';
+
+const TERMINAL = '0193a5c2-8c2f-7d4b-8e3a-5f6b7c8d9e0f';
+const BRANCH = '0193a3e0-0000-7000-8000-00000000b001';
+const WAREHOUSE = '0193a3e0-0000-7000-8000-00000000b002';
+const VARIANT = '0193a3e0-0000-7000-8000-00000000b005';
+const METHOD = '0193a3e0-0000-7000-8000-00000000b006';
+const RANGE = '0193a3e0-0000-7000-8000-00000000c001';
+
+const terminal = (version: string): SyncChange => ({
+  version,
+  entity: 'Terminal',
+  entityId: TERMINAL,
+  data: { branchId: BRANCH, warehouseId: WAREHOUSE, active: true },
+});
+const variant = (
+  version: string,
+  patch: Partial<{ sku: string; price: string; active: boolean }> = {},
+  id = VARIANT,
+): SyncChange => ({
+  version,
+  entity: 'ProductVariant',
+  entityId: id,
+  data: {
+    sku: 'AGUA-600',
+    name: 'Agua 600 ml',
+    price: '2000.00',
+    priceIncludesTax: true,
+    active: true,
+    ...patch,
+  },
+});
+const method = (version: string, active = true): SyncChange => ({
+  version,
+  entity: 'PaymentMethod',
+  entityId: METHOD,
+  data: {
+    code: 'CASH',
+    name: 'Efectivo',
+    type: 'CASH',
+    allowsChange: true,
+    active,
+  },
+});
+const range = (
+  version: string,
+  patch: Partial<{ rangeTo: number; nextNumber: number; active: boolean }> = {},
+): SyncChange => ({
+  version,
+  entity: 'NumberingRange',
+  entityId: RANGE,
+  data: {
+    documentType: 'POS_EQUIVALENT',
+    prefix: 'CJ1',
+    rangeFrom: 1,
+    rangeTo: 1000,
+    nextNumber: 1,
+    validFrom: '2026-01-01',
+    validTo: '2027-12-31',
+    active: true,
+    ...patch,
+  },
+});
+
+const page = (
+  toVersion: string,
+  changes: SyncChange[],
+  hasMore = false,
+): SyncPullResponse => ({
+  serverTime: '2026-12-11T15:00:00.000Z',
+  toVersion,
+  hasMore,
+  changes,
+});
+
+/** Servidor simulado: entrega las páginas en orden y anota lo pedido. */
+function fakePuller(pages: SyncPullResponse[]) {
+  const requests: SyncPullRequest[] = [];
+  const puller: SyncPuller = {
+    pull: async (request) => {
+      requests.push(request);
+      const next = pages.shift();
+      if (!next) throw new Error('sin más páginas');
+      return next;
+    },
+  };
+  return { puller, requests };
+}
+
+function setup() {
+  const { db } = openTestDatabase();
+  const query = <T extends Record<string, unknown>>(sql: string) =>
+    db.transaction((tx) => tx.query<T & Record<string, never>>(sql, []));
+  return { db, query };
+}
+
+describe('pullChanges', () => {
+  it('la carga inicial enrola la caja y guarda la versión', async () => {
+    const { db, query } = setup();
+    const { puller, requests } = fakePuller([
+      page('4', [terminal('1'), variant('2'), method('3')], true),
+      page('5', [range('5')]),
+    ]);
+
+    const result = await pullChanges(db, puller, TERMINAL);
+
+    expect(result).toEqual({ pages: 2, changes: 4, toVersion: '5' });
+    expect(requests.map((r) => r.sinceVersion)).toEqual(['0', '4']);
+    expect(requests.every((r) => r.terminalId === TERMINAL)).toBe(true);
+    expect(await query('SELECT * FROM terminal_config')).toEqual([
+      {
+        id: 1,
+        terminal_id: TERMINAL,
+        branch_id: BRANCH,
+        warehouse_id: WAREHOUSE,
+      },
+    ]);
+    expect(
+      await query(
+        'SELECT sku, price, price_includes_tax, active FROM catalog_variant',
+      ),
+    ).toEqual([
+      { sku: 'AGUA-600', price: '2000.00', price_includes_tax: 1, active: 1 },
+    ]);
+    expect(
+      await query('SELECT code, allows_change, active FROM payment_method'),
+    ).toEqual([{ code: 'CASH', allows_change: 1, active: 1 }]);
+    expect(
+      await query(
+        'SELECT prefix, range_to, next_number, valid_from, valid_to, active FROM numbering_cursor',
+      ),
+    ).toEqual([
+      {
+        prefix: 'CJ1',
+        range_to: 1000,
+        next_number: 1,
+        valid_from: '2026-01-01',
+        valid_to: '2027-12-31',
+        active: 1,
+      },
+    ]);
+    expect(await lastPulledVersion(db)).toBe('5');
+  });
+
+  it('sigue desde la última versión aplicada', async () => {
+    const { db } = setup();
+    await pullChanges(
+      db,
+      fakePuller([page('7', [terminal('7')])]).puller,
+      TERMINAL,
+    );
+    const { puller, requests } = fakePuller([page('7', [])]);
+    await pullChanges(db, puller, TERMINAL);
+    expect(requests[0]?.sinceVersion).toBe('7');
+  });
+
+  it('nunca retrocede el consecutivo que consumió la caja (regla 6)', async () => {
+    const { db, query } = setup();
+    await pullChanges(
+      db,
+      fakePuller([page('1', [range('1')])]).puller,
+      TERMINAL,
+    );
+    await db.transaction((tx) =>
+      tx.execute('UPDATE numbering_cursor SET next_number = 42', []),
+    );
+
+    // El servidor amplía el rango y trae un nextNumber viejo: solo cambia el tope.
+    await pullChanges(
+      db,
+      fakePuller([page('2', [range('2', { rangeTo: 5000, nextNumber: 1 })])])
+        .puller,
+      TERMINAL,
+    );
+
+    expect(
+      await query('SELECT range_to, next_number FROM numbering_cursor'),
+    ).toEqual([{ range_to: 5000, next_number: 42 }]);
+  });
+
+  it('lo borrado o de otra terminal queda inactivo, nunca se borra', async () => {
+    const { db, query } = setup();
+    await pullChanges(
+      db,
+      fakePuller([page('3', [variant('1'), method('2'), range('3')])]).puller,
+      TERMINAL,
+    );
+    await pullChanges(
+      db,
+      fakePuller([
+        page('6', [
+          {
+            version: '4',
+            entity: 'ProductVariant',
+            entityId: VARIANT,
+            data: null,
+          },
+          method('5', false),
+          {
+            version: '6',
+            entity: 'NumberingRange',
+            entityId: RANGE,
+            data: null,
+          },
+        ]),
+      ]).puller,
+      TERMINAL,
+    );
+
+    expect(await query('SELECT active FROM catalog_variant')).toEqual([
+      { active: 0 },
+    ]);
+    expect(await query('SELECT active FROM payment_method')).toEqual([
+      { active: 0 },
+    ]);
+    expect(await query('SELECT active FROM numbering_cursor')).toEqual([
+      { active: 0 },
+    ]);
+  });
+
+  it('un SKU que pasa a otra variante no choca', async () => {
+    const { db, query } = setup();
+    const other = '0193a3e0-0000-7000-8000-00000000b099';
+    await pullChanges(
+      db,
+      fakePuller([page('1', [variant('1')])]).puller,
+      TERMINAL,
+    );
+
+    await pullChanges(
+      db,
+      fakePuller([page('2', [variant('2', { sku: 'AGUA-600' }, other)])])
+        .puller,
+      TERMINAL,
+    );
+
+    expect(
+      await query('SELECT id, sku, active FROM catalog_variant ORDER BY id'),
+    ).toEqual([
+      { id: VARIANT, sku: `~${VARIANT}`, active: 0 },
+      { id: other, sku: 'AGUA-600', active: 1 },
+    ]);
+  });
+
+  it('si la página falla a mitad, no queda nada a medias', async () => {
+    const { db, query } = setup();
+    const broken = {
+      ...range('2'),
+      data: { ...(range('2').data as object), rangeTo: null },
+    } as unknown as SyncChange;
+
+    await expect(
+      pullChanges(
+        db,
+        fakePuller([page('2', [variant('1'), broken])]).puller,
+        TERMINAL,
+      ),
+    ).rejects.toThrow();
+
+    expect(await query('SELECT * FROM catalog_variant')).toEqual([]);
+    expect(await lastPulledVersion(db)).toBe('0');
+  });
+
+  it('no mezcla la base de otra terminal', async () => {
+    const { db } = setup();
+    await pullChanges(
+      db,
+      fakePuller([page('1', [terminal('1')])]).puller,
+      TERMINAL,
+    );
+    const otherTerminal = '0193a5c2-0000-7000-8000-000000000001';
+
+    await expect(
+      db.transaction((tx) =>
+        applyPullPage(
+          tx,
+          otherTerminal,
+          page('2', [
+            { ...terminal('2'), entityId: otherTerminal } as SyncChange,
+          ]),
+        ),
+      ),
+    ).rejects.toThrow(TerminalMismatchError);
+  });
+
+  it('ignora la terminal de otra caja y las entidades desconocidas', async () => {
+    const { db, query } = setup();
+    await pullChanges(
+      db,
+      fakePuller([
+        page('2', [
+          {
+            ...terminal('1'),
+            entityId: '0193a5c2-0000-7000-8000-000000000001',
+          },
+          {
+            version: '2',
+            entity: 'Customer',
+            entityId: 'x',
+            data: {},
+          } as unknown as SyncChange,
+        ]),
+      ]).puller,
+      TERMINAL,
+    );
+    expect(await query('SELECT * FROM terminal_config')).toEqual([]);
+    expect(await lastPulledVersion(db)).toBe('2');
+  });
+});

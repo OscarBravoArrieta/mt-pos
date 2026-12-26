@@ -1,5 +1,6 @@
 // Dos cajas de escritorio contra el backend real: Electron, base cifrada,
-// credencial en safeStorage y el arranque del sync de app-pos-desktop. Cierra
+// credencial en safeStorage y el arranque del sync de app-pos-desktop. Las
+// cajas empiezan vacías y se enrolan por syncPull. Cierra
 // la salvedad «Cajas Electron» de docs/pruebas-de-concepto/offline.md.
 //
 // Uso (desde la raíz, con .env configurado; ver .env.example):
@@ -7,7 +8,7 @@
 //   npx tsx --tsconfig tsconfig.base.json tools/offline-poc/desktop-sync.ts
 // Variables opcionales: SALES (5 por tanda), PORT (3402).
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -95,8 +96,18 @@ function withoutRunAsNode(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return copy;
 }
 
-/** Corre una caja en su propio proceso de Electron y devuelve sus comprobaciones. */
-function runCaja(name: string, setup: CajaSetup, code: string, dir: string) {
+/**
+ * Corre una caja en su propio proceso de Electron y devuelve sus
+ * comprobaciones. Cuando la caja pide el cambio de precio, espera a
+ * `newPrice` y se lo deja en `price.txt`, en la carpeta de la caja.
+ */
+function runCaja(
+  name: string,
+  setup: CajaSetup,
+  code: string,
+  dir: string,
+  onReady: () => Promise<string>,
+) {
   const electron = createRequire(import.meta.url)('electron') as string;
   return new Promise<Check[]>((resolve) => {
     const child = spawn(electron, [BUNDLE], {
@@ -112,7 +123,18 @@ function runCaja(name: string, setup: CajaSetup, code: string, dir: string) {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let out = '';
-    child.stdout.on('data', (d: Buffer) => (out += d.toString()));
+    child.stdout.on('data', (d: Buffer) => {
+      const text = d.toString();
+      out += text;
+      for (const line of text.split(/\r?\n/)) {
+        if (line.startsWith('STEP ')) log(`${name}: ${line.slice(5)}`);
+      }
+      if (text.includes('READY_FOR_PRICE')) {
+        void onReady().then((price) =>
+          writeFileSync(join(dir, 'price.txt'), price),
+        );
+      }
+    });
     child.stderr.on('data', (d: Buffer) => (out += d.toString()));
     child.on('close', () => {
       const line = out.split(/\r?\n/).find((l) => l.startsWith('RESULT '));
@@ -214,10 +236,30 @@ async function main(): Promise<void> {
       }),
     );
 
-    log('Dos cajas Electron: venden, se emparejan y sincronizan…');
+    // Cuando las dos cajas están al día, el precio cambia una vez en el
+    // servidor (como desde app-admin) y cada caja debe recibirlo sola.
+    const newPrice = (Number(variant.price) + 100).toFixed(2);
+    let waiting = cajas.length;
+    let release: (price: string) => void = () => undefined;
+    const priceChanged = new Promise<string>((r) => (release = r));
+    const onReady = async () => {
+      if (--waiting === 0) {
+        await prisma.productVariant.update({
+          where: { id: variant.id },
+          data: { price: newPrice },
+        });
+        log(
+          `Precio cambiado en el servidor: ${variant.price.toFixed(2)} → ${newPrice}`,
+        );
+        release(newPrice);
+      }
+      return priceChanged;
+    };
+
+    log('Dos cajas Electron: se emparejan, se enrolan por syncPull y venden…');
     const started = Date.now();
     const results = await Promise.all(
-      cajas.map((c) => runCaja(c.name, c.setup, c.code, c.dir)),
+      cajas.map((c) => runCaja(c.name, c.setup, c.code, c.dir, onReady)),
     );
     log(`Cajas terminadas en ${((Date.now() - started) / 1000).toFixed(1)} s`);
 
@@ -226,15 +268,25 @@ async function main(): Promise<void> {
     for (const c of cajas) {
       const sales = await prisma.sale.findMany({
         where: { terminalId: c.setup.terminalId },
-        select: { localSeq: true },
+        select: { localSeq: true, lines: { select: { unitPrice: true } } },
         orderBy: { localSeq: 'asc' },
       });
+      const prices = [
+        ...new Set(
+          sales.flatMap((s) => s.lines.map((l) => l.unitPrice.toFixed(2))),
+        ),
+      ];
       const seqs = sales.map((s) => Number(s.localSeq));
       const contiguous = seqs.every((s, i) => i === 0 || s === seqs[i - 1] + 1);
       checks.push({
         name: `${c.name}: el servidor tiene sus ${SALES * 2} ventas`,
         ok: sales.length === SALES * 2 && contiguous,
         detail: `${sales.length} ventas, local_seq ${seqs[0]}…${seqs.at(-1)}`,
+      });
+      checks.push({
+        name: `${c.name}: vendió al precio viejo y luego al nuevo`,
+        ok: prices.length === 2 && prices.includes(newPrice),
+        detail: prices.join(', '),
       });
     }
 

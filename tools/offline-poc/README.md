@@ -56,12 +56,13 @@ npx tsx --tsconfig tsconfig.base.json tools/offline-poc/desktop-sync.ts
 Usa las mismas variables que la simulación. Empaqueta `desktop-sync-caja.ts` con esbuild y lanza dos procesos de Electron, cada uno con su carpeta de datos. Cada caja:
 
 1. Arranca sin servidor configurado y avisa `not-configured`.
-2. Se enrola y, sin emparejar, mide el reloj.
-3. Vende `SALES` veces (5 por defecto), y esas ventas esperan en el outbox.
-4. Rechaza un código falso y se empareja con el de `pair-device`.
-5. Sincroniza sola. Luego se reinicia, vende de nuevo y envía lo pendiente al arrancar.
+2. Sin emparejar, mide el reloj. Como no está enrolada, no puede vender.
+3. Rechaza un código falso y se empareja con el de `pair-device`.
+4. Se enrola sola por `syncPull`: terminal, catálogo, medio de pago y rango DIAN.
+5. Vende `SALES` veces (5 por defecto). Se reinicia y envía lo pendiente.
+6. El orquestador cambia el precio en el servidor cuando las dos cajas están al día. Cada caja lo recibe por `syncPull`, vende de nuevo y envía.
 
-Al final se verifica en el servidor que cada terminal tenga todas sus ventas. El backend usa el puerto `PORT` (3402 por defecto).
+Al final se verifica en el servidor que cada terminal tenga todas sus ventas, unas con el precio viejo y otras con el nuevo. La base de prueba necesita la migración `20261211150000_change_log_triggers`. El backend usa el puerto `PORT` (3402 por defecto).
 
 ## Verificar tipos
 

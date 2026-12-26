@@ -2,9 +2,10 @@
 // (apps/app-pos-desktop/src/sync/desktop-sync.ts). La lanza desktop-sync.ts;
 // no se usa sola.
 //
-// Recorrido: sin emparejar mide el reloj → vende → informa «not-paired» →
-// rechaza un código falso → se empareja con el de pair-device → sincroniza en segundo
-// plano → se reinicia con ventas pendientes y las envía sola al arrancar.
+// Recorrido: sin emparejar mide el reloj y no vende → rechaza un código falso
+// → se empareja con el de pair-device → se enrola por syncPull → vende y
+// envía al reiniciar → recibe un cambio de precio del servidor en segundo
+// plano y vende con él.
 //
 // Entrada por variables: CAJA_DIR, CAJA_SETUP (JSON de CajaSetup sin llave),
 // PAIRING_CODE, POS_BACKEND_URL, SALES. El código no se imprime.
@@ -45,29 +46,67 @@ async function waitFor(
   return last;
 }
 
-/** Vende con una conexión propia mientras el sync está apagado. */
-async function sell(setup: CajaSetup, count: number, enroll: boolean) {
+/** Abre la base de la caja con una conexión propia (como la venta). */
+async function openCaja(setup: CajaSetup): Promise<Caja> {
   const keyHex = await getOrCreateDatabaseKey({
     keyFile: join(DIR, 'caja.key'),
     databaseFile: join(DIR, 'caja.db'),
     storage: safeStorage,
   });
-  const caja = new Caja(
+  return new Caja(
     { ...setup, keyHex, dbPath: join(DIR, 'caja.db') },
     Math.random,
   );
+}
+
+/** Vende `count` veces; devuelve el error de la primera que falle. */
+async function sell(setup: CajaSetup, count: number): Promise<string | null> {
+  const caja = await openCaja(setup);
   try {
-    if (enroll) await caja.enroll();
     for (let i = 0; i < count; i++) await caja.sell(1 + (i % 3));
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
   } finally {
     caja.close();
   }
 }
 
+async function localPrice(setup: CajaSetup): Promise<string | null> {
+  const caja = await openCaja(setup);
+  try {
+    const [row] = await caja.query<{ price: string }>(
+      'SELECT price FROM catalog_variant WHERE id = ?',
+      [setup.variant.id],
+    );
+    return row?.price ?? null;
+  } finally {
+    caja.close();
+  }
+}
+
+/**
+ * Pide al orquestador que cambie el precio en el servidor y espera el nuevo.
+ * El aviso va por un archivo en la carpeta de la caja: el proceso principal
+ * de Electron en Windows no recibe stdin.
+ */
+async function askPriceChange(): Promise<string> {
+  console.log('READY_FOR_PRICE');
+  const file = join(DIR, 'price.txt');
+  for (;;) {
+    if (existsSync(file)) return readFileSync(file, 'utf8').trim();
+    await sleep(100);
+  }
+}
+
 async function run(): Promise<Check[]> {
   const checks: Check[] = [];
-  const add = (name: string, ok: boolean, detail = '') =>
+  const begun = Date.now();
+  // Traza por comprobación (la reenvía el orquestador): dónde se va el tiempo.
+  const add = (name: string, ok: boolean, detail = '') => {
+    console.log(`STEP ${((Date.now() - begun) / 1000).toFixed(1)} s ${name}`);
     checks.push({ name, ok, detail });
+  };
   const setup = JSON.parse(env['CAJA_SETUP'] as string) as CajaSetup;
   const start = (withUrl = true) =>
     startDesktopSync({
@@ -87,30 +126,29 @@ async function run(): Promise<Check[]> {
     unconfigured.problem === 'not-configured',
     JSON.stringify(unconfigured.problem),
   );
-  sync.stop();
+  await sync.stop();
 
-  // 2. Enrolada y sin emparejar: el latido mide el reloj (la venta lo exige).
-  await sell(setup, 0, true);
+  // 2. Instalada y sin emparejar: mide el reloj, pero sin datos no vende.
   sync = await start();
   let status = await waitFor(sync, (s) => s.online);
   add(
-    'Sin emparejar: mide el reloj y pide emparejar',
-    status.online && status.problem === 'not-paired' && !status.paired,
-    `en línea ${status.online}, problema ${status.problem}`,
+    'Sin emparejar: mide el reloj, pide emparejar y no está enrolada',
+    status.online &&
+      status.problem === 'not-paired' &&
+      !status.paired &&
+      !status.enrolled,
+    `en línea ${status.online}, problema ${status.problem}, enrolada ${status.enrolled}`,
   );
-  sync.stop();
-
-  // 3. Vende antes de emparejarse (regla 1): todo queda en el outbox.
-  await sell(setup, SALES, false);
-  sync = await start();
-  status = await waitFor(sync, (s) => s.problem !== null);
+  await sync.stop();
+  const refused = await sell(setup, 1);
   add(
-    'Las ventas sin emparejar esperan en el outbox',
-    status.problem === 'not-paired' && status.pending > 0,
-    `pendientes ${status.pending}`,
+    'Sin enrolar no vende (falta la configuración de la terminal)',
+    refused !== null,
+    refused ?? 'vendió',
   );
 
-  // 4. Un código falso no empareja; el real sí.
+  // 3. Un código falso no empareja; el real sí.
+  sync = await start();
   const wrong = await sync.service.pair('ZZZZ-ZZZZ');
   add(
     'Código falso: INVALID_CODE',
@@ -131,19 +169,24 @@ async function run(): Promise<Check[]> {
         .includes('deviceSecret'),
   );
 
-  // 5. El ciclo en segundo plano envía todo, sin que nadie lo pida.
-  status = await waitFor(sync, (s) => s.pending === 0 && s.problem === null);
+  // 4. El primer pull la enrola: terminal, catálogo, medio de pago y rango.
+  status = await waitFor(sync, (s) => s.enrolled && s.problem === null);
   add(
-    'Sincronizó sola tras emparejarse',
-    status.pending === 0 &&
-      status.problem === null &&
-      status.lastSyncAt !== null,
-    `pendientes ${status.pending}, última ${status.lastSyncAt}`,
+    'Se enroló sola por syncPull',
+    status.enrolled && status.problem === null,
+    `enrolada ${status.enrolled}, problema ${status.problem}`,
   );
-  sync.stop();
+  await sync.stop();
+  const firstPrice = await localPrice(setup);
+  add(
+    'Recibió el catálogo del servidor',
+    firstPrice === setup.variant.price,
+    `precio local ${firstPrice}`,
+  );
 
-  // 6. Se apaga, vende de nuevo y al volver a abrir envía sin pedir código.
-  await sell(setup, SALES, false);
+  // 5. Vende y, al volver a abrir, envía sin pedir código.
+  const soldError = await sell(setup, SALES);
+  add('Vende con los datos recibidos', soldError === null, soldError ?? '');
   sync = await start();
   status = await waitFor(sync, (s) => s.pending === 0 && s.problem === null);
   add(
@@ -151,7 +194,33 @@ async function run(): Promise<Check[]> {
     status.paired && status.pending === 0 && status.problem === null,
     `pendientes ${status.pending}, problema ${status.problem}`,
   );
-  sync.stop();
+
+  // 6. Un cambio de precio en el servidor llega por syncPull en un ciclo.
+  //    La base se lee solo con el sync detenido: better-sqlite3 es síncrono y
+  //    una segunda conexión esperando el bloqueo congelaría el proceso.
+  const newPrice = await askPriceChange();
+  let price: string | null = null;
+  for (let i = 0; i < 20 && price !== newPrice; i++) {
+    await sleep(1_000);
+    await sync.stop();
+    price = await localPrice(setup);
+    if (price !== newPrice) sync = await start();
+  }
+  add(
+    'El cambio de precio del servidor llegó por syncPull',
+    price === newPrice,
+    `${setup.variant.price} → ${price}`,
+  );
+
+  const againError = await sell(setup, SALES);
+  sync = await start();
+  status = await waitFor(sync, (s) => s.pending === 0 && s.problem === null);
+  add(
+    'Vende con el precio nuevo y lo envía',
+    againError === null && status.pending === 0,
+    againError ?? `pendientes ${status.pending}`,
+  );
+  await sync.stop();
   return checks;
 }
 

@@ -33,7 +33,8 @@ export interface DesktopSyncOptions {
 
 export interface DesktopSync {
   readonly service: DesktopSyncService;
-  stop(): void;
+  /** Espera el ciclo en curso y cierra la base local. */
+  stop(): Promise<void>;
 }
 
 export async function startDesktopSync(
@@ -54,7 +55,10 @@ export async function startDesktopSync(
     });
   } catch (error) {
     console.error('[sync] la base local no abrió:', error);
-    return { service: unavailableSync('local-db'), stop: () => undefined };
+    return {
+      service: unavailableSync('local-db'),
+      stop: async () => undefined,
+    };
   }
 
   let url: URL | null;
@@ -71,7 +75,7 @@ export async function startDesktopSync(
   if (!url) {
     return {
       service: unavailableSync('not-configured'),
-      stop: () => local.close(),
+      stop: async () => local.close(),
     };
   }
 
@@ -102,8 +106,8 @@ export async function startDesktopSync(
       status: () => runner.status(),
       pair: (code) => runner.pair(code),
     },
-    stop: () => {
-      runner.stop();
+    stop: async () => {
+      await runner.stop();
       local.close();
     },
   };

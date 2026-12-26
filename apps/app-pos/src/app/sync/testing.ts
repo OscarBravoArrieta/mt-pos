@@ -4,6 +4,7 @@ import { PairingResult, SyncBridge, SyncStatus } from '@mt-pos/pos-sync';
 export function syncStatus(overrides: Partial<SyncStatus> = {}): SyncStatus {
   return {
     paired: true,
+    enrolled: true,
     terminalId: '01a26601-0a0f-77db-bc4d-000000000001',
     pending: 0,
     needsReview: 0,

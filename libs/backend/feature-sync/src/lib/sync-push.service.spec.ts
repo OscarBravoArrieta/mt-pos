@@ -196,6 +196,40 @@ describe.skipIf(!hasDatabase)('syncPush contra la base real', () => {
     }
   });
 
+  it('la cantidad de un movimiento de venta es negativa y de a lo sumo 4 decimales', async () => {
+    const terminal = await createTerminal(prisma, 'Caja prueba cantidades');
+    const withQuantity = (seq: number, quantity: string): SyncEvent => {
+      const event = saleCompletedEvent(terminal, seq, seq);
+      const payload = event.payload as {
+        inventoryMovements: Record<string, unknown>[];
+      };
+      return {
+        ...event,
+        payload: {
+          ...payload,
+          inventoryMovements: payload.inventoryMovements.map((m) => ({
+            ...m,
+            quantity,
+          })),
+        },
+      } as SyncEvent;
+    };
+    const response = await service.push(
+      batch(terminal, [
+        withQuantity(1, '-1.0000'),
+        withQuantity(2, '1'), // subiría el stock
+        withQuantity(3, '-0.0000'),
+        withQuantity(4, '-1.00005'), // Postgres la redondearía
+      ]),
+    );
+    expect(response.results.map((r) => r.error ?? r.status)).toEqual([
+      'APPLIED',
+      'INVALID_PAYLOAD',
+      'INVALID_PAYLOAD',
+      'INVALID_PAYLOAD',
+    ]);
+  });
+
   it('consecutivo repetido: la venta y el inventario se aplican; el documento fiscal queda como incidencia', async () => {
     const terminal = await createTerminal(prisma, 'Caja prueba 7');
     const first = saleCompletedEvent(terminal, 1, 1);

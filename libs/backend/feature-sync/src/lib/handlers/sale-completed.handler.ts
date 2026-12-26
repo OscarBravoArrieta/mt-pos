@@ -404,6 +404,26 @@ function scaled(
   return v;
 }
 
+/**
+ * Cantidad de un movimiento de venta: sale de la bodega, así que es negativa,
+ * y con a lo sumo 4 decimales, la escala de `InventoryMovement.quantity`.
+ * Una positiva subiría el stock; con más decimales, Postgres la redondearía
+ * sin avisar (revisión del PR #33).
+ */
+function saleOutflow(
+  o: Record<string, unknown>,
+  key: string,
+  path: string,
+): string {
+  const v = decimal(o, key, path);
+  if (!v.startsWith('-') || /^-0*(\.0*)?$/.test(v)) {
+    invalid(`${path}.${key} debe ser negativa: una venta saca de la bodega`);
+  }
+  if ((v.split('.')[1]?.length ?? 0) > 4)
+    invalid(`${path}.${key} tiene más de 4 decimales`);
+  return v;
+}
+
 function optScaled(
   o: Record<string, unknown>,
   key: string,
@@ -564,7 +584,7 @@ function parseMovement(value: unknown, path: string): SaleCompletedMovement {
     id: bornInCaja(m, 'id', path),
     warehouseId: ref(m, 'warehouseId', path),
     variantId: ref(m, 'variantId', path),
-    quantity: decimal(m, 'quantity', path),
+    quantity: saleOutflow(m, 'quantity', path),
     unitCost: decimal(m, 'unitCost', path),
     totalCost: decimal(m, 'totalCost', path),
   };

@@ -122,6 +122,21 @@ describe.skipIf(!hasDatabase)('StockBalance contra la base real', () => {
 
   afterAll(() => tenantPrisma.onModuleDestroy());
 
+  it('el único del saldo es NULLS NOT DISTINCT: sin él, cada venta sin lote crearía otra fila', async () => {
+    // Prisma no expresa la cláusula: está editada a mano en la migración
+    // init. Si una migración futura regenera el índice, ni el sync ni la
+    // conciliación darían error (revisión del PR #33).
+    const [index] = await prisma.$queryRaw<
+      { unique: boolean; nullsNotDistinct: boolean }[]
+    >`
+      SELECT i.indisunique AS "unique",
+             i.indnullsnotdistinct AS "nullsNotDistinct"
+      FROM pg_index i
+      JOIN pg_class c ON c.oid = i.indexrelid
+      WHERE c.relname = 'StockBalance_warehouseId_variantId_lotId_key'`;
+    expect(index).toEqual({ unique: true, nullsNotDistinct: true });
+  });
+
   it('dos cajas venden lo mismo a la vez: ninguna pisa a la otra y el saldo sigue a los movimientos', async () => {
     const a = await createTerminal(prisma, 'Caja saldo A');
     const b = await createTerminal(prisma, 'Caja saldo B');

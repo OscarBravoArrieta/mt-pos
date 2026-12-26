@@ -51,7 +51,11 @@ export class SafeStorageDeviceCredentialStore implements DeviceCredentialStore {
     return this.serial(async () => {
       await this.assertSecureBackend();
       // Primero la nueva y luego se descarta la rechazada: un corte en medio
-      // deja las dos, y la activa manda.
+      // deja las dos, y la activa manda. Descartarla es de mejor esfuerzo: la
+      // nueva ya quedó y el código ya se gastó en el servidor; un fallo aquí
+      // (archivo bloqueado) no debe dar el emparejamiento por fallido. Una
+      // rechazada que sobra no estorba: no se restaura con una activa y el
+      // próximo `reject` la reemplaza.
       await this.write(
         this.file,
         JSON.stringify({
@@ -60,7 +64,11 @@ export class SafeStorageDeviceCredentialStore implements DeviceCredentialStore {
           deviceSecret: credential.deviceSecret,
         }),
       );
-      rmSync(this.rejectedFile, { force: true });
+      try {
+        rmSync(this.rejectedFile, { force: true });
+      } catch {
+        // Ver arriba: la activa manda.
+      }
     });
   }
 

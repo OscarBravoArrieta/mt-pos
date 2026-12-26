@@ -231,6 +231,14 @@ export class DeviceSession implements AccessTokenProvider {
    * credencial (p. ej. un emparejamiento) no se guarda.
    */
   private generation = 0;
+  /**
+   * Secreto que el servidor negó y que no se pudo apartar (p. ej. el antivirus
+   * tiene el archivo). Mientras siga siendo la credencial activa no se vuelve
+   * a pedir token con él: solo `recoverRejected`, con su calendario. Sin esto
+   * la caja preguntaría en cada ciclo (15 s) y gastaría el límite de
+   * `deviceToken` que comparte con las demás cajas de la tienda.
+   */
+  private denied: string | null = null;
   private pending: Promise<string> | null = null;
   private readonly refreshMarginMs: number;
 
@@ -250,9 +258,24 @@ export class DeviceSession implements AccessTokenProvider {
     return this.pending;
   }
 
+  /** Olvida el token (y el secreto negado): la credencial cambió. */
   invalidate(): void {
     this.cached = null;
+    this.denied = null;
     this.generation++;
+  }
+
+  /**
+   * `true` si el servidor negó esta credencial y no se pudo apartar: para el
+   * ciclo cuenta como rechazada aunque siga en el espacio activo.
+   */
+  isDenied(credential: DeviceCredential): boolean {
+    return this.denied !== null && credential.deviceSecret === this.denied;
+  }
+
+  /** Vuelve a intentar apartar la credencial negada. No va a la red. */
+  async setAsideDenied(): Promise<void> {
+    if (this.denied !== null) await this.setAside(this.denied);
   }
 
   /**
@@ -264,18 +287,24 @@ export class DeviceSession implements AccessTokenProvider {
    *   terminal que la base local, no va a la red. Una caja que perdió su base
    *   se enrola como terminal nueva (docs/arquitectura.md §2): con la
    *   credencial vieja reiniciaría `local_seq` y los consecutivos.
+   * - Si la negada no se pudo apartar (`isDenied`), prueba esa, que sigue en
+   *   el espacio activo.
    * - Si el servidor la sigue negando, la conserva para otro intento.
    * - Si entretanto la caja se emparejó de nuevo, gana la credencial nueva.
    * - Sin red u otro error: lanza, como `accessToken`.
    */
   async recoverRejected(terminalId: string | null): Promise<boolean> {
     if (terminalId === null) return false;
-    const rejected = await this.options.store.loadRejected();
-    if (!rejected || rejected.deviceId !== terminalId) return false;
+    const read = await readCredential(this.options.store);
+    if (read.status === 'unreadable') return false;
+    const active = read.status === 'ok' ? read.credential : null;
+    if (active && !this.isDenied(active)) return false;
+    const candidate = active ?? (await this.options.store.loadRejected());
+    if (!candidate || candidate.deviceId !== terminalId) return false;
     const generation = this.generation;
     let response: DeviceTokenResponse;
     try {
-      response = await this.exchange(rejected);
+      response = await this.exchange(candidate);
     } catch (error) {
       if (
         error instanceof SyncTransportError &&
@@ -285,8 +314,21 @@ export class DeviceSession implements AccessTokenProvider {
       }
       throw error;
     }
-    // Si entretanto la caja se emparejó, no hay nada que restaurar.
-    if (!(await this.options.store.restoreRejected(rejected.deviceSecret))) {
+    if (active) {
+      // Sigue activa: basta con dejar de tratarla como negada, si entretanto
+      // no cambió.
+      const now = await readCredential(this.options.store);
+      if (
+        now.status !== 'ok' ||
+        now.credential.deviceSecret !== candidate.deviceSecret
+      ) {
+        return false;
+      }
+      this.denied = null;
+    } else if (
+      // Si entretanto la caja se emparejó, no hay nada que restaurar.
+      !(await this.options.store.restoreRejected(candidate.deviceSecret))
+    ) {
       return false;
     }
     this.remember(response, generation);
@@ -310,6 +352,15 @@ export class DeviceSession implements AccessTokenProvider {
       );
     }
     const credential = read.credential;
+    if (this.isDenied(credential)) {
+      // Ya negada y sin apartar: no se pregunta de nuevo (ver `denied`).
+      await this.setAside(credential.deviceSecret);
+      throw new SyncTransportError(
+        'auth',
+        'El servidor rechazó la credencial de la caja',
+        'DEVICE_AUTH_FAILED',
+      );
+    }
     const generation = this.generation;
     let response: DeviceTokenResponse;
     try {
@@ -320,19 +371,35 @@ export class DeviceSession implements AccessTokenProvider {
         error.code === 'DEVICE_AUTH_FAILED'
       ) {
         this.cached = null;
-        // Solo si sigue siendo la rechazada: si entretanto la caja se emparejó
-        // de nuevo, la credencial nueva se conserva. No se borra: queda como
-        // respaldo (`recoverRejected`). Si apartarla falla (p. ej. el
-        // antivirus tiene el archivo), se informa el rechazo igual.
-        try {
-          await this.options.store.reject(credential.deviceSecret);
-        } catch {
-          // El próximo ciclo lo intenta de nuevo.
-        }
+        this.denied = credential.deviceSecret;
+        await this.setAside(credential.deviceSecret);
       }
       throw error;
     }
     return this.remember(response, generation);
+  }
+
+  /**
+   * Aparta la credencial negada, solo si sigue siendo la activa: si entretanto
+   * la caja se emparejó de nuevo, la nueva se conserva. No se borra: queda
+   * como respaldo (`recoverRejected`). Si apartarla falla (p. ej. el antivirus
+   * tiene el archivo), queda en `denied` y se reintenta en el próximo ciclo,
+   * sin volver a la red.
+   */
+  private async setAside(secret: string): Promise<void> {
+    try {
+      await this.options.store.reject(secret);
+    } catch {
+      return;
+    }
+    // `reject` no lanza si no pudo leer la activa (p. ej. bloqueada también
+    // para leer): solo se olvida el secreto si de verdad ya no es la activa.
+    const after = await readCredential(this.options.store);
+    if (after.status === 'unreadable') return;
+    if (after.status === 'ok' && after.credential.deviceSecret === secret) {
+      return;
+    }
+    if (this.denied === secret) this.denied = null;
   }
 
   /** Cambia el secreto por un token (`deviceToken`). */

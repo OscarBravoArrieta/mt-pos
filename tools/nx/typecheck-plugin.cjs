@@ -30,6 +30,11 @@ function typecheckTarget(tsconfigs) {
   return {
     executor: 'nx:run-commands',
     cache: true,
+    // El cliente Prisma generado (backend-tenancy/src/generated) no está en git:
+    // sin esta dependencia, el typecheck de backend-tenancy y de lo que la
+    // importa solo pasa si otra tarea lo generó antes. Nx ignora el target en
+    // los proyectos que no lo tienen.
+    dependsOn: ['prisma-generate', '^prisma-generate'],
     inputs: [
       'default',
       '^production',

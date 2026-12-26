@@ -1,5 +1,5 @@
 /**
- * Compacta la bitácora de syncPull (`docs/arquitectura.md` §2,
+ * Compacta la bitácora de syncPull (`docs/specs/protocolo-sync.md`,
  * «Compactación»): de cada `(entity, entityId, branchId)` deja solo la fila
  * más nueva de `ChangeLog`, entre las de más de 30 días. Ninguna caja
  * necesita recargar.

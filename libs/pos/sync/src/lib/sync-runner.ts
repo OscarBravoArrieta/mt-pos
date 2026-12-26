@@ -22,7 +22,13 @@
  *   `rejectedRetryMs` (5 min) durante `rejectedFastWindowMs` (1 h), y luego
  *   cada `rejectedSlowRetryMs` (30 min), sin límite. Si el servidor la acepta
  *   (el rechazo vino de un backend mal configurado), la caja vuelve sola y
- *   vacía el outbox. Emparejar de nuevo descarta la rechazada.
+ *   vacía el outbox. Emparejar de nuevo descarta la rechazada. Si la
+ *   credencial negada no se pudo apartar (archivo bloqueado), cuenta como
+ *   rechazada: no se vuelve a pedir token con ella en cada ciclo. Con la base
+ *   marcada como vieja (`stale_since`) no se prueba: emparejar de nuevo pasa
+ *   por la verificación de `lastLocalSeq` y esta prueba no.
+ * - Las esperas largas (`authBackoffMs` y las de la rechazada) llevan ±20 %
+ *   al azar: tras un rechazo masivo, las cajas no vuelven todas a la vez.
  * - Si el comercio está suspendido (`TENANT_SUSPENDED`), espera lo mismo y
  *   conserva credencial y token: al reactivarlo, el outbox se vacía solo.
  * - `pair(código)` empareja y dispara un ciclo enseguida.
@@ -77,6 +83,8 @@ export interface SyncRunnerOptions {
   readonly rejectedFastWindowMs?: number;
   /** Entre intentos con la credencial rechazada, después (30 min). */
   readonly rejectedSlowRetryMs?: number;
+  /** Azar en [0, 1) para repartir las esperas largas (`Math.random`). */
+  readonly random?: () => number;
   /**
    * Temporizador del envoltorio (librería agnóstica: sin `setTimeout`
    * global); en pruebas, uno manual.
@@ -92,6 +100,7 @@ export class SyncRunner {
   private readonly rejectedRetryMs: number;
   private readonly rejectedFastWindowMs: number;
   private readonly rejectedSlowRetryMs: number;
+  private readonly random: () => number;
   private readonly schedule: SyncRunnerOptions['schedule'];
 
   private worker: SyncWorker | null = null;
@@ -119,6 +128,7 @@ export class SyncRunner {
     this.rejectedRetryMs = options.rejectedRetryMs ?? 5 * 60_000;
     this.rejectedFastWindowMs = options.rejectedFastWindowMs ?? 60 * 60_000;
     this.rejectedSlowRetryMs = options.rejectedSlowRetryMs ?? 30 * 60_000;
+    this.random = options.random ?? Math.random;
     this.schedule = options.schedule;
     this.session = new DeviceSession({
       endpoint: options.endpoint,
@@ -155,7 +165,11 @@ export class SyncRunner {
 
   async status(): Promise<SyncStatus> {
     const read = await readCredential(this.options.store);
-    const credential = read.status === 'ok' ? read.credential : null;
+    // Negada y sin apartar: para la interfaz es como si no estuviera.
+    const credential =
+      read.status === 'ok' && !this.session.isDenied(read.credential)
+        ? read.credential
+        : null;
     const [counts] = await this.options.db.transaction(
       (tx) =>
         tx.query<{ pending: number; review: number }>(
@@ -277,12 +291,19 @@ export class SyncRunner {
     try {
       const read = await readCredential(this.options.store);
       let credential = read.status === 'ok' ? read.credential : null;
+      // Negada y sin apartar (archivo bloqueado): cuenta como rechazada. Se
+      // reintenta apartarla, sin red.
+      if (credential && this.session.isDenied(credential)) {
+        await this.session.setAsideDenied();
+        credential = null;
+      }
       let worker = this.workerFor(credential?.deviceId ?? null);
       const clock = await worker.checkClock();
       // Una ilegible no se cambia por la rechazada: el archivo sigue ahí y
       // solo emparejar de nuevo lo reemplaza.
       if (
-        read.status === 'missing' &&
+        read.status !== 'unreadable' &&
+        !credential &&
         clock !== 'offline' &&
         (await this.recoverRejected())
       ) {
@@ -367,13 +388,15 @@ export class SyncRunner {
     this.rejectedSinceMs ??= nowMs;
     this.nextRejectedAttemptMs =
       nowMs +
-      (nowMs - this.rejectedSinceMs < this.rejectedFastWindowMs
-        ? this.rejectedRetryMs
-        : this.rejectedSlowRetryMs);
+      this.spread(
+        nowMs - this.rejectedSinceMs < this.rejectedFastWindowMs
+          ? this.rejectedRetryMs
+          : this.rejectedSlowRetryMs,
+      );
     let recovered: boolean;
     try {
       recovered = await this.session.recoverRejected(
-        await this.localTerminalId(),
+        await this.recoverableTerminalId(),
       );
     } catch {
       // Sin red o error del servidor: se reintenta en el próximo turno.
@@ -388,17 +411,30 @@ export class SyncRunner {
     return recovered;
   }
 
-  /** Terminal de la base local (`terminal_config`), o `null` sin enrolar. */
-  private async localTerminalId(): Promise<string | null> {
+  /**
+   * Terminal de la base local (`terminal_config`) con la que se puede probar
+   * la rechazada; `null` sin enrolar o con la base marcada como vieja
+   * (`stale_since`): emparejar verifica `lastLocalSeq` en el servidor, y esta
+   * prueba no. Una copia restaurada no vuelve por aquí.
+   */
+  private async recoverableTerminalId(): Promise<string | null> {
     const [row] = await this.options.db.transaction(
       (tx) =>
-        tx.query<{ terminal_id: string }>(
-          'SELECT terminal_id FROM terminal_config WHERE id = 1',
+        tx.query<{ terminal_id: string; stale_since: string | null }>(
+          `SELECT t.terminal_id, s.stale_since
+           FROM terminal_config t LEFT JOIN sync_state s ON s.id = 1
+           WHERE t.id = 1`,
           [],
         ),
       BACKGROUND_TRANSACTION,
     );
-    return row?.terminal_id ?? null;
+    if (!row || row.stale_since) return null;
+    return row.terminal_id;
+  }
+
+  /** `ms` ±20 % al azar. */
+  private spread(ms: number): number {
+    return Math.round(ms * (0.8 + 0.4 * this.random()));
   }
 
   /** El servidor rechazó la identidad: estado y espera antes de reintentar. */
@@ -411,7 +447,7 @@ export class SyncRunner {
       this.problem = 'pairing-required';
       const nowMs = this.now().getTime();
       this.rejectedSinceMs = nowMs;
-      this.nextRejectedAttemptMs = nowMs + this.rejectedRetryMs;
+      this.nextRejectedAttemptMs = nowMs + this.spread(this.rejectedRetryMs);
       return this.intervalMs;
     } else if (code === 'TENANT_SUSPENDED') {
       // El token sigue sirviendo; no hay que pedir otro.
@@ -427,7 +463,7 @@ export class SyncRunner {
       this.problem = 'auth';
       this.session.invalidate();
     }
-    return this.authBackoffMs;
+    return this.spread(this.authBackoffMs);
   }
 
   /**

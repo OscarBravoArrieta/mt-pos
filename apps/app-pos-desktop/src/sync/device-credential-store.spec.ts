@@ -70,6 +70,16 @@ describe('SafeStorageDeviceCredentialStore', () => {
     expect(await store.loadRejected()).toBeNull();
   });
 
+  it('emparejar no falla si no puede borrar la rechazada: la nueva ya quedó y manda', async () => {
+    // Un directorio en lugar del archivo: `rmSync` sin `recursive` lanza,
+    // como con un archivo bloqueado.
+    mkdirSync(`${file}.rejected`);
+    writeFileSync(join(`${file}.rejected`, 'x'), 'x');
+    await expect(store.save(credential)).resolves.toBeUndefined();
+    expect(await store.load()).toEqual(credential);
+    expect(await store.restoreRejected(credential.deviceSecret)).toBe(false);
+  });
+
   it('solo aparta la activa si su secreto es el rechazado', async () => {
     const fresh = { ...credential, deviceSecret: 'nuevo' };
     await store.save(fresh);

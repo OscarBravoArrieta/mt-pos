@@ -58,7 +58,11 @@ export class SecureStorageDeviceCredentialStore implements DeviceCredentialStore
         );
       }
       // Primero la nueva y luego se descarta la rechazada: un corte en medio
-      // deja las dos, y la activa manda.
+      // deja las dos, y la activa manda. Descartarla es de mejor esfuerzo: la
+      // nueva ya quedó y el código ya se gastó en el servidor; un fallo aquí
+      // no debe dar el emparejamiento por fallido. Una rechazada que sobra no
+      // estorba: no se restaura con una activa y el próximo `reject` la
+      // reemplaza.
       await this.storage.set({
         key: DEVICE_CREDENTIAL_KEY,
         value: JSON.stringify({
@@ -67,7 +71,9 @@ export class SecureStorageDeviceCredentialStore implements DeviceCredentialStore
           deviceSecret: credential.deviceSecret,
         }),
       });
-      await this.remove(DEVICE_CREDENTIAL_REJECTED_KEY);
+      await this.remove(DEVICE_CREDENTIAL_REJECTED_KEY).catch(
+        (): void => undefined,
+      );
     });
   }
 

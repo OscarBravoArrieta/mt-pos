@@ -84,6 +84,23 @@ describe('SecureStorageDeviceCredentialStore', () => {
     expect(await store.load()).toEqual(fresh);
   });
 
+  it('emparejar no falla si no puede borrar la rechazada: la nueva ya quedó y manda', async () => {
+    const { storage, items } = fakeStorage();
+    const store = new SecureStorageDeviceCredentialStore(storage);
+    await store.save(credential);
+    await store.reject(credential.deviceSecret);
+    const remove = storage.remove;
+    storage.remove = async () => {
+      throw new Error('Keystore ocupado');
+    };
+    const fresh = { ...credential, deviceSecret: 'nuevo' };
+    await expect(store.save(fresh)).resolves.toBeUndefined();
+    storage.remove = remove;
+    expect(await store.load()).toEqual(fresh);
+    expect(items.has(DEVICE_CREDENTIAL_REJECTED_KEY)).toBe(true);
+    expect(await store.restoreRejected(credential.deviceSecret)).toBe(false);
+  });
+
   it('emparejar a la vez que se restaura o se aparta la vieja: gana la nueva', async () => {
     const { storage } = fakeStorage();
     const store = new SecureStorageDeviceCredentialStore(storage);

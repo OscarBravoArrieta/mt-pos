@@ -27,7 +27,9 @@ interface Call {
 type Reply = { status?: number; body: unknown } | Error;
 
 /** Servidor simulado: responde según la operación y registra las llamadas. */
-function fakeServer(handlers: Record<string, (call: Call) => Reply>) {
+function fakeServer(
+  handlers: Record<string, (call: Call) => Reply | Promise<Reply>>,
+) {
   const calls: Call[] = [];
   const fetch: FetchLike = async (_url, init) => {
     const { query, variables } = JSON.parse(init.body) as {
@@ -42,7 +44,10 @@ function fakeServer(handlers: Record<string, (call: Call) => Reply>) {
       authorization: init.headers['authorization'],
     };
     calls.push(call);
-    const reply = handlers[operation]?.(call) ?? { status: 500, body: {} };
+    const reply = (await handlers[operation]?.(call)) ?? {
+      status: 500,
+      body: {},
+    };
     if (reply instanceof Error) throw reply;
     const status = reply.status ?? 200;
     return {
@@ -408,6 +413,100 @@ describe('DeviceSession', () => {
     expect(store.value).toEqual(CREDENTIAL);
   });
 
+  describe('credencial negada que no se pudo apartar', () => {
+    /** Almacén cuyo `reject` falla mientras `locked` (archivo bloqueado). */
+    function lockedStore() {
+      const store = new MemoryStore(CREDENTIAL);
+      const reject = store.reject.bind(store);
+      const state = { locked: true };
+      store.reject = async (secret: string) => {
+        if (state.locked) throw new Error('EBUSY');
+        return reject(secret);
+      };
+      return { store, state };
+    }
+
+    it('no vuelve a pedir token con ella: rechaza sin red y reintenta apartarla', async () => {
+      const server = fakeServer({
+        DeviceToken: () => gqlError('DEVICE_AUTH_FAILED'),
+      });
+      const { store, state } = lockedStore();
+      const { session: s } = session(server, store);
+      await expect(s.accessToken()).rejects.toMatchObject({
+        code: 'DEVICE_AUTH_FAILED',
+      });
+      expect(s.isDenied(CREDENTIAL)).toBe(true);
+      await expect(s.accessToken()).rejects.toMatchObject({
+        code: 'DEVICE_AUTH_FAILED',
+      });
+      expect(server.count('DeviceToken')).toBe(1);
+      // Se libera el archivo: la aparta sin ir a la red.
+      state.locked = false;
+      await s.setAsideDenied();
+      expect(store.value).toBeNull();
+      expect(store.rejectedValue).toEqual(CREDENTIAL);
+      expect(s.isDenied(CREDENTIAL)).toBe(false);
+      expect(server.count('DeviceToken')).toBe(1);
+    });
+
+    it('si apartarla no pudo leer la activa, sigue recordando el secreto negado', async () => {
+      const server = fakeServer({
+        DeviceToken: () => gqlError('DEVICE_AUTH_FAILED'),
+      });
+      const { store, state } = lockedStore();
+      const { session: s } = session(server, store);
+      await expect(s.accessToken()).rejects.toMatchObject({
+        code: 'DEVICE_AUTH_FAILED',
+      });
+      // Bloqueado también para leer: `reject` sale sin lanzar y sin apartar.
+      state.locked = false;
+      store.unreadable = true;
+      await s.setAsideDenied();
+      store.unreadable = false;
+      expect(store.value).toEqual(CREDENTIAL);
+      expect(s.isDenied(CREDENTIAL)).toBe(true);
+      await expect(s.accessToken()).rejects.toMatchObject({
+        code: 'DEVICE_AUTH_FAILED',
+      });
+      expect(server.count('DeviceToken')).toBe(1);
+    });
+
+    it('recoverRejected la prueba en su lugar; si el servidor la acepta, vuelve a servir con su token', async () => {
+      let denied = true;
+      const server = fakeServer({
+        DeviceToken: () =>
+          denied
+            ? gqlError('DEVICE_AUTH_FAILED')
+            : tokenReply('t1', '2026-12-09T15:15:00Z'),
+      });
+      const { store } = lockedStore();
+      const { session: s } = session(server, store);
+      await expect(s.accessToken()).rejects.toMatchObject({
+        code: 'DEVICE_AUTH_FAILED',
+      });
+      await expect(s.recoverRejected(DEVICE)).resolves.toBe(false);
+      expect(s.isDenied(CREDENTIAL)).toBe(true);
+      denied = false;
+      await expect(s.recoverRejected(DEVICE)).resolves.toBe(true);
+      expect(s.isDenied(CREDENTIAL)).toBe(false);
+      await expect(s.accessToken()).resolves.toBe('t1');
+      expect(server.count('DeviceToken')).toBe(3);
+    });
+
+    it('emparejar (invalidate) la olvida', async () => {
+      const server = fakeServer({
+        DeviceToken: () => gqlError('DEVICE_AUTH_FAILED'),
+      });
+      const { store } = lockedStore();
+      const { session: s } = session(server, store);
+      await expect(s.accessToken()).rejects.toMatchObject({
+        code: 'DEVICE_AUTH_FAILED',
+      });
+      s.invalidate();
+      expect(s.isDenied(CREDENTIAL)).toBe(false);
+    });
+  });
+
   describe('recoverRejected', () => {
     it('si el servidor acepta de nuevo la rechazada, la activa y deja su token listo', async () => {
       const server = fakeServer({
@@ -466,16 +565,22 @@ describe('DeviceSession', () => {
     it('si la caja se empareja mientras se pide el token de la rechazada, ese token no queda en caché', async () => {
       let n = 0;
       const store = new MemoryStore(null, CREDENTIAL);
+      let s: DeviceSession | null = null;
       const server = fakeServer({
-        DeviceToken: () => tokenReply(`t${++n}`, '2026-12-09T15:15:00Z'),
+        DeviceToken: async () => {
+          if (++n === 1) {
+            // pair(): guarda la nueva e invalida el token mientras el
+            // servidor responde a la rechazada.
+            await store.save({ ...CREDENTIAL, deviceSecret: 'nuevo' });
+            s?.invalidate();
+          }
+          return tokenReply(`t${n}`, '2026-12-09T15:15:00Z');
+        },
       });
-      const { session: s } = session(server, store);
-      const recovering = s.recoverRejected(DEVICE);
-      // pair(): guarda la nueva e invalida el token mientras tanto.
-      await store.save({ ...CREDENTIAL, deviceSecret: 'nuevo' });
-      s.invalidate();
-      await expect(recovering).resolves.toBe(false);
-      await expect(s.accessToken()).resolves.toBe('t2');
+      const created = session(server, store).session;
+      s = created;
+      await expect(created.recoverRejected(DEVICE)).resolves.toBe(false);
+      await expect(created.accessToken()).resolves.toBe('t2');
       expect(server.calls[1].variables).toMatchObject({
         input: { deviceSecret: 'nuevo' },
       });

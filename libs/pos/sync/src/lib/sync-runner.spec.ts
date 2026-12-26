@@ -15,8 +15,11 @@ let clockNow = NOW;
 const advance = (ms: number) => {
   clockNow = new Date(clockNow.getTime() + ms);
 };
+/** Azar de las esperas largas; 0,5 las deja exactas. */
+let random = 0.5;
 beforeEach(() => {
   clockNow = NOW;
+  random = 0.5;
 });
 
 type Reply = { status?: number; body: unknown } | Error;
@@ -202,6 +205,8 @@ function setup(
     platform: 'windows',
     appVersion: '0.1.0',
     now: () => clockNow,
+    // A la mitad: las esperas largas quedan exactas (sin el ±20 %).
+    random: () => random,
     schedule: timer.schedule,
   });
   return { db, store, server, timer, runner };
@@ -379,6 +384,123 @@ describe('SyncRunner', () => {
     advance(30 * 60_000);
     await runner.runNow();
     expect(tokenCalls()).toBe(base + 14);
+  });
+
+  /** Como `enrolledThenRevoked`, pero el almacén no puede apartar la negada. */
+  async function enrolledThenRevokedLocked() {
+    let revoked = false;
+    let locked = true;
+    const ctx = setup({
+      ...ONLINE,
+      DeviceToken: () =>
+        revoked ? gqlError('DEVICE_AUTH_FAILED') : ONLINE.DeviceToken(),
+      SyncPush: (variables: never) =>
+        revoked ? gqlError('UNAUTHENTICATED') : ONLINE.SyncPush(variables),
+    });
+    const reject = ctx.store.reject.bind(ctx.store);
+    ctx.store.reject = async (secret: string) => {
+      if (locked) throw new Error('EBUSY');
+      return reject(secret);
+    };
+    await ctx.runner.runNow();
+    revoked = true;
+    await sell(ctx.db, 2);
+    await ctx.runner.runNow();
+    expect(ctx.store.rejectedValue).toBeNull();
+    return {
+      ...ctx,
+      tokenCalls: () =>
+        ctx.server.calls.filter((c) => c === 'DeviceToken').length,
+      fix: () => {
+        revoked = false;
+      },
+      unlock: () => {
+        locked = false;
+      },
+    };
+  }
+
+  it('si no puede apartar la negada (archivo bloqueado), no pide token en cada ciclo; la prueba con el calendario de la rechazada', async () => {
+    const { runner, store, server, tokenCalls, fix } =
+      await enrolledThenRevokedLocked();
+    // La negada sigue en el espacio activo, pero la interfaz pide emparejar.
+    expect(store.value?.deviceSecret).toBe('secreto');
+    expect(await runner.status()).toMatchObject({
+      paired: false,
+      problem: 'pairing-required',
+    });
+    const afterReject = tokenCalls();
+    // Diez ciclos de 15 s: solo el reloj, ningún token.
+    for (let i = 0; i < 10; i++) {
+      advance(15_000);
+      await runner.runNow();
+    }
+    expect(tokenCalls()).toBe(afterReject);
+    expect(server.calls.slice(-1)).toEqual(['SyncServerInfo']);
+
+    // A los 5 min la prueba de nuevo; el backend ya se corrigió.
+    fix();
+    advance(5 * 60_000);
+    await runner.runNow();
+    expect(tokenCalls()).toBe(afterReject + 1);
+    expect(await runner.status()).toMatchObject({
+      paired: true,
+      pending: 0,
+      problem: null,
+    });
+  });
+
+  it('si el bloqueo del archivo pasa, aparta la negada en el ciclo siguiente sin ir a la red', async () => {
+    const { runner, store, tokenCalls, unlock } =
+      await enrolledThenRevokedLocked();
+    const afterReject = tokenCalls();
+    unlock();
+    advance(15_000);
+    await runner.runNow();
+    expect(store.value).toBeNull();
+    expect(store.rejectedValue?.deviceSecret).toBe('secreto');
+    expect(tokenCalls()).toBe(afterReject);
+  });
+
+  it('con la base marcada como vieja no prueba la rechazada', async () => {
+    const { db, runner, store, tokenCalls, fix } = await enrolledThenRevoked();
+    await db.transaction((tx) =>
+      tx.execute(
+        "UPDATE sync_state SET stale_since = '2026-12-11T15:00:00Z' WHERE id = 1",
+        [],
+      ),
+    );
+    fix();
+    const before = tokenCalls();
+    advance(5 * 60_000);
+    await runner.runNow();
+    expect(tokenCalls()).toBe(before);
+    expect(store.value).toBeNull();
+    expect((await runner.status()).problem).toBe('stale-local-data');
+  });
+
+  it('las esperas largas llevan ±20 % al azar', async () => {
+    random = 0;
+    const low = setup({
+      ...ONLINE,
+      SyncPush: () => gqlError('UNAUTHENTICATED'),
+    });
+    await sell(low.db, 1);
+    low.runner.start();
+    await low.runner.runNow();
+    expect(low.timer.last().ms).toBe(4 * 60_000);
+    low.runner.stop();
+
+    random = 0.999;
+    const ctx = await enrolledThenRevoked();
+    const base = ctx.tokenCalls();
+    // 5 min × 1,1996: a los 5 min todavía no toca; a los 6, sí.
+    advance(5 * 60_000);
+    await ctx.runner.runNow();
+    expect(ctx.tokenCalls()).toBe(base);
+    advance(60_000);
+    await ctx.runner.runNow();
+    expect(ctx.tokenCalls()).toBe(base + 1);
   });
 
   it('sin red no prueba la rechazada; al volver la red (o al arrancar) la prueba enseguida', async () => {

@@ -127,8 +127,12 @@ export class SyncRunner {
       ),
     );
     const [state] = await this.options.db.transaction((tx) =>
-      tx.query<{ last_sync_at: string | null; online: number | null }>(
-        'SELECT last_sync_at, online FROM sync_state WHERE id = 1',
+      tx.query<{
+        last_sync_at: string | null;
+        online: number | null;
+        stale_since: string | null;
+      }>(
+        'SELECT last_sync_at, online, stale_since FROM sync_state WHERE id = 1',
         [],
       ),
     );
@@ -142,8 +146,10 @@ export class SyncRunner {
     // Enrolarse exige credencial: una caja enrolada sin ella la perdió
     // (revocada o reemplazada), aunque se haya reiniciado desde el rechazo.
     // Debe emparejarse de nuevo con su base, no como terminal nueva.
-    const problem =
-      credential === null
+    // La base vieja es lo más grave: bloquea la venta (regla 6).
+    const problem = state?.stale_since
+      ? 'stale-local-data'
+      : credential === null
         ? this.rejected || enrolled
           ? 'pairing-required'
           : 'not-paired'

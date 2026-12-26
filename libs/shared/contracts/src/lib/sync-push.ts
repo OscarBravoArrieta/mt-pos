@@ -61,6 +61,13 @@ export interface SyncPushResponse {
   /** Versión mínima de protocolo que el servidor acepta en sesiones nuevas. */
   readonly serverProtocolMin: number;
   readonly results: readonly SyncEventResult[];
+  /**
+   * Mayor `localSeq` que el servidor recibió de esta terminal (BigInt en
+   * texto), o `null` si no ha recibido nada. Si el `local_seq` de la caja va
+   * atrás, su base es una copia vieja restaurada o clonada: la caja deja de
+   * vender (regla 6). Una caja de una versión anterior lo ignora.
+   */
+  readonly lastReceivedSeq?: string | null;
 }
 
 /** Desfase máximo entre la caja y el servidor antes de bloquear la venta. */

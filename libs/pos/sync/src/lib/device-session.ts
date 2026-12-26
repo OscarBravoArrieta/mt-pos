@@ -18,6 +18,7 @@ import {
   SyncTransportError,
 } from './graphql-client';
 import type { LocalDatabase } from './local-database';
+import { lastLocalSeqIn } from './stale-base';
 import type { AccessTokenProvider } from './sync-transport';
 
 /** Lo que la caja guarda al emparejarse. El secreto nunca va en claro a disco. */
@@ -117,21 +118,9 @@ async function readLocalTerminalId(
   return row?.terminal_id ?? undefined;
 }
 
-/**
- * Último `local_seq` que asignó la caja. `sqlite_sequence` lo conserva
- * aunque se poden filas del outbox; el MAX cubre una base sin esa fila.
- */
-async function readLastLocalSeq(db: LocalDatabase): Promise<number> {
-  const [row] = await db.transaction((tx) =>
-    tx.query<{ last: number | null }>(
-      `SELECT MAX(
-         COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'outbox'), 0),
-         COALESCE((SELECT MAX(local_seq) FROM outbox), 0)
-       ) AS last`,
-      [],
-    ),
-  );
-  return Number(row?.last ?? 0);
+/** Último `local_seq` que asignó la caja (ver `lastLocalSeqIn`). */
+function readLastLocalSeq(db: LocalDatabase): Promise<number> {
+  return db.transaction((tx) => lastLocalSeqIn(tx));
 }
 
 export interface DeviceSessionOptions {

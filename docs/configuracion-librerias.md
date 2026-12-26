@@ -94,6 +94,11 @@ app ─► feature ─► ui ──────────┐
 
 Cuando el código agnóstico necesita algo de un runtime concreto (hash, SQLite, impresora, reloj), define un **puerto** (una interfaz) y lo implementa la app o una librería `angular`/`node`. Es el mismo patrón de `HardwarePort`.
 
+### Ayudantes de prueba (`/testing`)
+
+- Los puntos de entrada `/testing` de las librerías (`@mt-pos/pos-hardware/testing`, `@mt-pos/pos-local-db/testing`) solo se importan desde pruebas (`*.spec.ts`, `*.test.ts`), desde otros archivos de `src/testing` y desde `tools/`. Lo hace cumplir `@typescript-eslint/no-restricted-imports` en el `eslint.config.mjs` de la raíz, con el alias y con imports relativos (`../testing`), para que el decodificador ESC/POS o el SQLite de Node no terminen empaquetados en la caja o en el backend.
+- Se usa la versión de typescript-eslint y no `no-restricted-imports`: en flat config, la última configuración de una regla reemplaza a las anteriores, y `agnosticPlatformConfig` ya usa la regla base.
+
 ## 5. TypeScript por runtime
 
 En las librerías `platform:agnostic` (las cuatro de `shared/`, `pos/local-db` y `pos/sync`):

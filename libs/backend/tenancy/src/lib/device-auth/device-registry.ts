@@ -50,8 +50,10 @@ export interface PairingRedemption {
  *   pedía reemplazarla (la emparejaron con otro código entretanto).
  * - `TERMINAL_MISMATCH`: el código es de otra terminal que la que la caja ya
  *   tiene configurada.
- * - `REPLACE_WITHOUT_LOCAL_DATA`: código de `--replace` canjeado por una caja
- *   que no presenta terminal, es decir, sin base local enrolada.
+ * - `REPLACE_WITHOUT_LOCAL_DATA`: la terminal ya tuvo una caja (código de
+ *   `--replace`, o caja revocada) y quien canjea no presenta terminal, es
+ *   decir, no tiene su base local. Con el mismo id reiniciaría `local_seq` y
+ *   los consecutivos (reglas 3 y 6): se enrola como terminal nueva.
  *
  * Salvo `PAIRED`, nada cambia: el código sigue sin usar hasta que venza.
  */
@@ -70,6 +72,19 @@ export type RedemptionResult =
         | 'REPLACE_WITHOUT_LOCAL_DATA';
     };
 
+export interface DeviceRevocation {
+  readonly deviceId: string;
+  readonly revokedBy: string;
+  readonly reason: string | null;
+  readonly now: Date;
+}
+
+/**
+ * - `REVOKED`: la caja quedó revocada y sus códigos sin canjear, vencidos.
+ * - `ALREADY_REVOKED`: ya lo estaba; nada cambia (idempotente).
+ */
+export type RevocationResult = 'REVOKED' | 'ALREADY_REVOKED';
+
 export abstract class DeviceRegistry {
   /** Por id (UUID) o por slug. */
   abstract findTenant(idOrSlug: string): Promise<TenantRecord | null>;
@@ -87,6 +102,13 @@ export abstract class DeviceRegistry {
   abstract redeemPairingCode(
     redemption: PairingRedemption,
   ): Promise<RedemptionResult>;
+  /**
+   * Revoca la caja y vence los códigos de emparejamiento que su terminal no
+   * ha canjeado, todo o nada: un código emitido antes no la rehabilita.
+   */
+  abstract revokeDevice(
+    revocation: DeviceRevocation,
+  ): Promise<RevocationResult>;
   /** Bitácora técnica: última vez que pidió token y su versión. */
   abstract recordSeen(
     deviceId: string,
@@ -211,6 +233,13 @@ export class PrismaDeviceRegistry extends DeviceRegistry {
           ) {
             throw new RedemptionAborted({ outcome: 'ALREADY_PAIRED' });
           }
+          if (r.expectedTerminalId === undefined) {
+            // Caja revocada que vuelve sin su base local: misma regla que
+            // `--replace`.
+            throw new RedemptionAborted({
+              outcome: 'REPLACE_WITHOUT_LOCAL_DATA',
+            });
+          }
         }
         const registration = {
           name: code.terminalName,
@@ -221,6 +250,8 @@ export class PrismaDeviceRegistry extends DeviceRegistry {
           registeredAt: r.now,
           lastSeenAt: null,
           revokedAt: null,
+          revokedBy: null,
+          revokeReason: null,
         };
         await tx.deviceRegistration.upsert({
           where: { id: code.terminalId },
@@ -242,6 +273,30 @@ export class PrismaDeviceRegistry extends DeviceRegistry {
       if (error instanceof RedemptionAborted) return error.result;
       throw error;
     }
+  }
+
+  async revokeDevice(v: DeviceRevocation): Promise<RevocationResult> {
+    return this.controlPlane.$transaction(async (tx) => {
+      const revoked = await tx.deviceRegistration.updateMany({
+        where: { id: v.deviceId, revokedAt: null },
+        data: {
+          revokedAt: v.now,
+          revokedBy: v.revokedBy,
+          revokeReason: v.reason,
+        },
+      });
+      // También si ya estaba revocada: revocar de nuevo anula un código
+      // emitido para rehabilitarla.
+      await tx.devicePairingCode.updateMany({
+        where: {
+          terminalId: v.deviceId,
+          usedAt: null,
+          expiresAt: { gt: v.now },
+        },
+        data: { expiresAt: v.now },
+      });
+      return revoked.count === 1 ? 'REVOKED' : 'ALREADY_REVOKED';
+    });
   }
 
   async recordSeen(

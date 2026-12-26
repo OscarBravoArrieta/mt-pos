@@ -13,11 +13,15 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  DEVICE_ACCESS_TTL_MS,
   EnvSingleTenantResolver,
   POC_TENANT_ID,
   TenantPrismaService,
   issuePairingCodeFromEnv,
+  revokeDeviceFromEnv,
+  setTenantStatusFromEnv,
 } from '@mt-pos/backend-tenancy';
+import { createControlPlanePrisma } from '../../libs/backend/tenancy/src/lib/control-plane-prisma';
 import type { ClsService } from 'nestjs-cls';
 import { registerLocalTenant } from '../../libs/backend/tenancy/src/testing/local-tenant';
 import {
@@ -106,7 +110,8 @@ function withoutRunAsNode(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 /**
  * Corre una caja en su propio proceso de Electron y devuelve sus
  * comprobaciones. Cuando la caja pide el cambio de precio, espera a
- * `newPrice` y se lo deja en `price.txt`, en la carpeta de la caja.
+ * `newPrice` y se lo deja en `price.txt`, en la carpeta de la caja. Cuando
+ * pide otra acción (`ASK suspend`…), le deja la respuesta en `<acción>.txt`.
  */
 function runCaja(
   name: string,
@@ -114,6 +119,8 @@ function runCaja(
   code: string,
   dir: string,
   onReady: () => Promise<string>,
+  onAsk: (action: string) => Promise<string>,
+  revoke: boolean,
 ) {
   const electron = createRequire(import.meta.url)('electron') as string;
   return new Promise<Check[]>((resolve) => {
@@ -126,6 +133,7 @@ function runCaja(
         PAIRING_CODE: code,
         POS_BACKEND_URL: GRAPHQL_URL,
         SALES: String(SALES),
+        REVOKE: revoke ? '1' : '0',
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -135,6 +143,12 @@ function runCaja(
       out += text;
       for (const line of text.split(/\r?\n/)) {
         if (line.startsWith('STEP ')) log(`${name}: ${line.slice(5)}`);
+        if (line.startsWith('ASK ')) {
+          const action = line.slice(4).trim();
+          void onAsk(action).then((answer) =>
+            writeFileSync(join(dir, `${action}.txt`), answer),
+          );
+        }
       }
       if (text.includes('READY_FOR_PRICE')) {
         void onReady().then((price) =>
@@ -159,6 +173,47 @@ function runCaja(
       resolve(checks.map((c) => ({ ...c, name: `${name}: ${c.name}` })));
     });
   });
+}
+
+/**
+ * Corre `action` cuando las `n` cajas la pidieron, y les entrega a todas su
+ * respuesta. Si falla, la respuesta es el error: la caja no queda colgada.
+ */
+function barrier(n: number, action: () => Promise<string>) {
+  let waiting = n;
+  let release: (answer: string) => void = () => undefined;
+  const done = new Promise<string>((r) => (release = r));
+  return (): Promise<string> => {
+    if (--waiting === 0) {
+      void action().then(release, (error: unknown) =>
+        release(`ERROR ${error instanceof Error ? error.message : error}`),
+      );
+    }
+    return done;
+  };
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Pide al servidor un `pairDevice` sin terminal, como una caja reinstalada
+ * sin su base local. Devuelve el código de error de GraphQL, si hubo.
+ */
+async function pairWithoutLocalData(code: string): Promise<string | null> {
+  const response = await fetch(GRAPHQL_URL, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      query: `mutation P($input: DevicePairingInput!) { pairDevice(input: $input) { deviceId } }`,
+      variables: {
+        input: { code, platform: 'windows', appVersion: 'desktop-sync-poc' },
+      },
+    }),
+  });
+  const body = (await response.json()) as {
+    errors?: { extensions?: { code?: string } }[];
+  };
+  return body.errors?.[0]?.extensions?.code ?? null;
 }
 
 async function main(): Promise<void> {
@@ -276,17 +331,109 @@ async function main(): Promise<void> {
       return priceChanged;
     };
 
+    // Suspender y reactivar afectan a las dos cajas: se hace cuando ambas lo
+    // piden. Tras suspender o revocar se espera el caché del sync (30 s),
+    // para que la venta siguiente no alcance a enviarse antes del bloqueo.
+    const serverChecks: Check[] = [];
+    const suspend = barrier(cajas.length, async () => {
+      const r = await setTenantStatusFromEnv(process.env, {
+        tenant: TENANT_SLUG,
+        status: 'SUSPENDED',
+        operatorEmail: OPERATOR,
+        reason: `Prueba e2e ${runId}: suspensión`,
+      });
+      log(`Comercio suspendido (${r.outcome}); esperando el caché del sync…`);
+      await sleep(DEVICE_ACCESS_TTL_MS + 1_000);
+      return r.outcome;
+    });
+    const reactivate = barrier(cajas.length, async () => {
+      const r = await setTenantStatusFromEnv(process.env, {
+        tenant: TENANT_SLUG,
+        status: 'ACTIVE',
+        operatorEmail: OPERATOR,
+        reason: `Prueba e2e ${runId}: pago recibido`,
+      });
+      log(`Comercio reactivado (${r.outcome})`);
+      return r.outcome;
+    });
+    const revoked = cajas[0];
+    const controlPlane = createControlPlanePrisma(process.env);
+    const onAsk = async (action: string): Promise<string> => {
+      if (action === 'suspend') return suspend();
+      if (action === 'reactivate') return reactivate();
+      if (action === 'revoke') {
+        const r = await revokeDeviceFromEnv(process.env, {
+          tenant: TENANT_SLUG,
+          terminalId: revoked.setup.terminalId,
+          operatorEmail: OPERATOR,
+          reason: `Prueba e2e ${runId}`,
+        });
+        const row = await controlPlane.deviceRegistration.findUniqueOrThrow({
+          where: { id: revoked.setup.terminalId },
+          select: { revokedAt: true, revokedBy: true, revokeReason: true },
+        });
+        serverChecks.push({
+          name: `${revoked.name}: revoke-device deja quién, cuándo y por qué`,
+          ok:
+            r.result === 'REVOKED' &&
+            row.revokedAt !== null &&
+            row.revokedBy !== null &&
+            row.revokeReason === `Prueba e2e ${runId}`,
+          detail: `${r.result}, por ${row.revokedBy}`,
+        });
+        log(`${revoked.name} revocada; esperando el caché del sync…`);
+        await sleep(DEVICE_ACCESS_TTL_MS + 1_000);
+        return r.result;
+      }
+      if (action === 'repair') {
+        const issued = await issuePairingCodeFromEnv(process.env, {
+          tenant: TENANT_SLUG,
+          terminalId: revoked.setup.terminalId,
+          operatorEmail: OPERATOR,
+          replace: false,
+        });
+        // Sin base local reiniciaría local_seq y los consecutivos: rechazado,
+        // y el código sigue sirviendo para la caja con su base.
+        const refused = await pairWithoutLocalData(issued.code);
+        serverChecks.push({
+          name: `${revoked.name}: rehabilitarla sin su base local se rechaza sin gastar el código`,
+          ok: refused === 'PAIRING_CODE_INVALID',
+          detail: refused ?? 'se emparejó',
+        });
+        return issued.code;
+      }
+      return `ERROR acción desconocida: ${action}`;
+    };
+
     log('Dos cajas Electron: se emparejan, se enrolan por syncPull y venden…');
     const started = Date.now();
     const results = await Promise.all(
-      cajas.map((c) => runCaja(c.name, c.setup, c.code, c.dir, onReady)),
+      cajas.map((c) =>
+        runCaja(c.name, c.setup, c.code, c.dir, onReady, onAsk, c === revoked),
+      ),
     );
     log(`Cajas terminadas en ${((Date.now() - started) / 1000).toFixed(1)} s`);
 
+    // Plano de control: la suspensión y la reactivación quedaron registradas.
+    const changes = await controlPlane.tenantStatusChange.findMany({
+      where: { reason: { startsWith: `Prueba e2e ${runId}` } },
+      orderBy: { changedAt: 'asc' },
+      select: { fromStatus: true, toStatus: true },
+    });
+    serverChecks.push({
+      name: 'set-tenant-status registró la suspensión y la reactivación',
+      ok:
+        changes.map((c) => `${c.fromStatus}>${c.toStatus}`).join(',') ===
+        'ACTIVE>SUSPENDED,SUSPENDED>ACTIVE',
+      detail: changes.map((c) => `${c.fromStatus} → ${c.toStatus}`).join(', '),
+    });
+    await controlPlane.$disconnect();
+
     // Servidor: cada terminal tiene todas sus ventas, sin huecos de local_seq.
-    const checks = results.flat();
-    const expectedSales = SALES * 2 + 2;
+    // Más una vendida suspendida, y otra revocada en la caja revocada.
+    const checks = [...results.flat(), ...serverChecks];
     for (const c of cajas) {
+      const expectedSales = SALES * 2 + 2 + 1 + (c === revoked ? 1 : 0);
       const sales = await prisma.sale.findMany({
         where: { terminalId: c.setup.terminalId },
         select: {

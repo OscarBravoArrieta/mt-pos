@@ -31,7 +31,11 @@ import {
   PAIRING_CODE_TTL_MS,
   secretMatches,
 } from './device-secrets';
-import { type DeviceRegistry, isUuid } from './device-registry';
+import {
+  type DeviceRegistry,
+  isUuid,
+  type RevocationResult,
+} from './device-registry';
 import {
   type DeviceTokenClaims,
   type AccessTokenSigner,
@@ -62,9 +66,13 @@ export type PairingErrorCode =
   | 'TENANT_NOT_ACTIVE'
   | 'OPERATOR_NOT_ALLOWED'
   | 'TERMINAL_NOT_FOUND'
-  | 'DEVICE_ALREADY_PAIRED';
+  | 'DEVICE_ALREADY_PAIRED'
+  | 'DEVICE_NOT_FOUND';
 
-/** Error del comando `pair-device` (para el operador, no para la caja). */
+/**
+ * Error de los comandos `pair-device` y `revoke-device` (para el operador, no
+ * para la caja).
+ */
 export class PairingError extends Error {
   override readonly name = 'PairingError';
   constructor(
@@ -173,6 +181,78 @@ export async function issuePairingCode(
     expiresAt,
   });
   return { code, expiresAt, tenantId: tenant.id, terminalName: terminal.name };
+}
+
+export interface RevokeDeviceInput {
+  /** Id o slug del tenant. */
+  readonly tenant: string;
+  readonly terminalId: string;
+  /** Correo del `PlatformUser` que revoca (soporte o dueño del comercio). */
+  readonly operatorEmail: string;
+  readonly reason?: string;
+}
+
+export interface RevokedDevice {
+  readonly result: RevocationResult;
+  readonly tenantId: string;
+}
+
+const MAX_REASON_LENGTH = 500;
+
+/**
+ * Comando `revoke-device`: la caja deja de recibir token y el sync la rechaza
+ * en menos de `DEVICE_ACCESS_TTL_MS`, sin esperar a que venza el token que
+ * tiene. Lo que vendió sin red sigue en su outbox: si se rehabilita (emparejar
+ * de nuevo con su base local), lo envía. Funciona en cualquier estado del
+ * tenant: una caja robada se revoca aunque el comercio esté suspendido.
+ */
+export async function revokeDevice(
+  registry: DeviceRegistry,
+  input: RevokeDeviceInput,
+  clock: () => Date = () => new Date(),
+): Promise<RevokedDevice> {
+  if (!isUuid(input.terminalId)) {
+    throw new PairingError('INVALID_INPUT', 'La terminal debe ser un UUID');
+  }
+  const reason = input.reason?.trim() || null;
+  if (reason !== null && reason.length > MAX_REASON_LENGTH) {
+    throw new PairingError(
+      'INVALID_INPUT',
+      `El motivo admite hasta ${MAX_REASON_LENGTH} caracteres`,
+    );
+  }
+  const tenant = await registry.findTenant(input.tenant);
+  if (!tenant) {
+    throw new PairingError(
+      'TENANT_NOT_FOUND',
+      `No existe el tenant ${input.tenant}`,
+    );
+  }
+  const operatorId = await registry.findOperator(
+    input.operatorEmail,
+    tenant.id,
+  );
+  if (!operatorId) {
+    throw new PairingError(
+      'OPERATOR_NOT_ALLOWED',
+      'El operador no existe o no es soporte ni dueño del comercio',
+    );
+  }
+  const device = await registry.findDevice(input.terminalId);
+  // Una caja de otro tenant se reporta igual que una inexistente.
+  if (!device || device.tenantId !== tenant.id) {
+    throw new PairingError(
+      'DEVICE_NOT_FOUND',
+      `La terminal ${input.terminalId} no tiene una caja emparejada en ${tenant.slug}`,
+    );
+  }
+  const result = await registry.revokeDevice({
+    deviceId: device.id,
+    revokedBy: operatorId,
+    reason,
+    now: clock(),
+  });
+  return { result, tenantId: tenant.id };
 }
 
 export class DeviceAuthService {

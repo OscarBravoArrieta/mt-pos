@@ -62,13 +62,33 @@ export {
   DeviceAuthService,
   issuePairingCode,
   PairingError,
+  revokeDevice,
   type IssuedPairingCode,
   type PairingErrorCode,
+  type RevokeDeviceInput,
+  type RevokedDevice,
 } from './lib/device-auth/device-auth.service';
 export {
   issuePairingCodeFromEnv,
+  revokeDeviceFromEnv,
   type PairDeviceInput,
 } from './lib/device-auth/run-from-env';
+// Sync: ¿la caja puede sincronizar? (revocada, comercio suspendido).
+export {
+  DEVICE_ACCESS_TTL_MS,
+  DeviceAccessGate,
+  type DeviceAccess,
+} from './lib/device-auth/device-access';
+// Suspender y reactivar un comercio: el comando `set-tenant-status`.
+export {
+  SETTABLE_TENANT_STATUSES,
+  TenantStatusError,
+  type SetTenantStatusInput,
+  type SettableTenantStatus,
+  type TenantStatusErrorCode,
+  type TenantStatusReport,
+} from './lib/tenant-status/tenant-status';
+export { setTenantStatusFromEnv } from './lib/tenant-status/run-from-env';
 export { ACCESS_TOKEN_TTL_SECONDS } from './lib/access-token';
 // Login de app-admin: servicio, errores y el comando `invite-user`.
 export {

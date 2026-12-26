@@ -15,6 +15,10 @@
  * - Si el servidor rechaza la identidad, espera `authBackoffMs` (5 min) antes
  *   de reintentar. Si rechazó el secreto (`DEVICE_AUTH_FAILED`),
  *   `DeviceSession` ya borró la credencial: el estado pide emparejar de nuevo.
+ *   Una caja revocada llega ahí sola: el sync le rechaza el token
+ *   (`UNAUTHENTICATED`), el transporte pide otro y el servidor niega el secreto.
+ * - Si el comercio está suspendido (`TENANT_SUSPENDED`), espera lo mismo y
+ *   conserva credencial y token: al reactivarlo, el outbox se vacía solo.
  * - `pair(código)` empareja y dispara un ciclo enseguida.
  */
 import type { DevicePlatform } from '@mt-pos/shared-contracts';
@@ -134,15 +138,19 @@ export class SyncRunner {
         [],
       ),
     );
+    const enrolled = Number(config?.n ?? 0) > 0;
+    // Enrolarse exige credencial: una caja enrolada sin ella la perdió
+    // (revocada o reemplazada), aunque se haya reiniciado desde el rechazo.
+    // Debe emparejarse de nuevo con su base, no como terminal nueva.
     const problem =
       credential === null
-        ? this.rejected
+        ? this.rejected || enrolled
           ? 'pairing-required'
           : 'not-paired'
         : this.problem;
     return {
       paired: credential !== null,
-      enrolled: Number(config?.n ?? 0) > 0,
+      enrolled,
       terminalId: credential?.deviceId ?? null,
       pending: Number(counts?.pending ?? 0),
       needsReview: Number(counts?.review ?? 0),
@@ -261,6 +269,9 @@ export class SyncRunner {
       // DeviceSession ya borró la credencial rechazada.
       this.rejected = true;
       this.problem = 'pairing-required';
+    } else if (code === 'TENANT_SUSPENDED') {
+      // El token sigue sirviendo; no hay que pedir otro.
+      this.problem = 'suspended';
     } else if (code === 'NOT_PAIRED') {
       this.problem = this.rejected ? 'pairing-required' : 'not-paired';
     } else {

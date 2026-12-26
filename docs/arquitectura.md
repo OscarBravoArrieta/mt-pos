@@ -356,8 +356,8 @@ El backend en ejecución usa `ControlPlaneTenantResolver` con el tenant del JWT 
    - Lleva `tenantId`, `deviceId` (también en `sub`) y `use: device`, que lo distingue de los tokens de usuario.
    - Las llaves vienen del secret manager (`ACCESS_TOKEN_KEYS` y `ACCESS_TOKEN_ACTIVE_KEY`). La activa firma y todas verifican por `kid`, para rotar sin cortar el servicio.
    - `DeviceSession` guarda el token solo en memoria y lo renueva cuando le falta menos de un minuto.
-   - Un dispositivo revocado, reemplazado o de un tenant `CANCELLED` o `PROVISIONING` no recibe token. Deja de sincronizar a más tardar cuando vence el que tiene.
-   - Un tenant `SUSPENDED` sí recibe token. Su bloqueo con aviso lo aplica el módulo de sync (pendiente).
+   - Un dispositivo revocado, reemplazado o de un tenant `CANCELLED` o `PROVISIONING` no recibe token. El sync deja de atenderlo en menos de 30 s (punto 7), sin esperar a que venza el que tiene.
+   - Un tenant `SUSPENDED` sí recibe token. Su bloqueo con aviso lo aplica el sync (punto 7).
 4. **Guard.** `AccessTokenGuard` es global y vive en `libs/backend/tenancy`. Acepta el token de una caja o el de una persona de app-admin (ver abajo). Pone `tenantId` en nestjs-cls, y además `deviceId` o `userId` y `platformUserId`.
    - Todo exige token salvo lo marcado con `@Public()`: `syncServerInfo` (el reloj se mide aunque la caja no esté emparejada), `pairDevice`, `deviceToken` y `/api/auth/*`.
    - `pairDevice` y `deviceToken` tienen límite de intentos por IP: 10 y 60 por minuto (`TOO_MANY_REQUESTS`). Las cajas de una tienda comparten IP.
@@ -374,12 +374,26 @@ El backend en ejecución usa `ControlPlaneTenantResolver` con el tenant del JWT 
    - app-pos muestra un aviso con el problema, o «descargando sus datos» mientras la caja emparejada aún no está enrolada. Una caja que nunca se emparejó abre la pantalla `/emparejar`, que pide el código `XXXX-XXXX`.
    - Al cerrar la app se espera el ciclo en curso antes de cerrar la base local.
 
-Al cliente solo le llega un código (`UNAUTHENTICATED`, `DEVICE_AUTH_FAILED`, `PAIRING_CODE_INVALID`, `FORBIDDEN`). El motivo queda en el log del servidor, sin secretos ni tokens.
+7. **Revocar una caja y suspender un comercio (decidido el 14 dic 2026).**
+   - `npx nx run app-backend:revoke-device -- --tenant <slug> --terminal <Terminal.id> --operator <correo> [--reason "<texto>"]` revoca una caja.
+     - Lo usa soporte (`isStaff`) o el dueño activo, con el comercio en cualquier estado: una caja robada se revoca aunque el comercio esté suspendido.
+     - Es idempotente. Guarda `revokedAt`, `revokedBy` y `revokeReason` en `DeviceRegistration`, y anula los códigos de emparejamiento que la terminal no ha canjeado.
+     - Para rehabilitarla se empareja de nuevo, sin `--replace`. Una terminal que ya tuvo caja solo se canjea desde una caja que presente su base local (`terminal_config`), igual que `--replace`. Sin ella reiniciaría `local_seq` y los consecutivos (reglas 3 y 6), así que se enrola como terminal nueva.
+   - `npx nx run app-backend:set-tenant-status -- --tenant <slug> --status SUSPENDED|ACTIVE --operator <correo> --reason "<texto>"` suspende o reactiva un comercio.
+     - Solo lo usa soporte: suspender es una decisión de cobro, no del dueño.
+     - Solo pasa entre `ACTIVE` y `SUSPENDED`; si ya está en ese estado, no hace nada.
+     - Cada cambio queda en `TenantStatusChange` con su motivo y quién lo hizo. El cambio no pisa otro hecho al mismo tiempo.
+   - `syncPush` y `syncPull` consultan `DeviceAccessGate` (`libs/backend/tenancy`). Guarda el estado de la caja y de su tenant 30 s por caja, para no ir al plano de control en cada ciclo.
+     - **Caja revocada**, sin registro, de otro tenant o de un tenant sin acceso: responde `UNAUTHENTICATED`, como a un token vencido. La caja pide otro, el servidor le niega el secreto (`DEVICE_AUTH_FAILED`) y la caja pide emparejarse de nuevo. Conserva el outbox. Si se reinicia antes de emparejarla, sigue pidiendo «emparejar de nuevo» y no «emparejar»: una caja enrolada sin credencial la perdió, y debe volver con su base, no como terminal nueva.
+     - **Comercio suspendido:** responde `TENANT_SUSPENDED`. La caja conserva su credencial y su token, sigue vendiendo y muestra el aviso «El comercio está suspendido. La caja sigue vendiendo…» (problema `suspended`). Reintenta cada 5 minutos: al reactivarlo, vacía el outbox sola.
+     - En ambos casos el servidor no recibe ni entrega nada.
+   - **Riesgo anotado (pendiente con el asesor tributario):** con el comercio suspendido, el push se bloquea completo. Cuando exista el módulo fiscal, los documentos electrónicos de un comercio suspendido no llegarían a la DIAN dentro del plazo, y la sanción sería del comercio. Hay que decidir si los documentos fiscales pasan aunque el comercio esté suspendido.
+
+Al cliente solo le llega un código (`UNAUTHENTICATED`, `DEVICE_AUTH_FAILED`, `PAIRING_CODE_INVALID`, `FORBIDDEN`, `TENANT_SUSPENDED`). El motivo queda en el log del servidor, sin secretos ni tokens.
 
 Pendientes de esta entrega:
 
-- Comando para revocar una caja. Mientras tanto: `revokedAt` en `DeviceRegistration`.
-- Bloqueo del sync de un tenant `SUSPENDED`.
+- Un token emitido a una caja antes de reemplazarla con `--replace` sigue sirviendo hasta que vence (15 min). En la práctica no pasa: esa caja perdió su credencial.
 - Ya llega por `syncPull` lo que hacía falta para vender de verdad: impuestos (12 dic 2026, salvo los saludables), códigos de barras, y usuarios con PIN y roles (14 dic 2026).
 - Podar la bitácora y la recarga completa cuando la caja quedó por debajo de lo podado.
 - El sync en Android, junto con el adaptador SQLite y el Keystore.

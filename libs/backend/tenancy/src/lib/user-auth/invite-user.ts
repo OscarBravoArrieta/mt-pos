@@ -33,7 +33,9 @@ export type InviteErrorCode =
   | 'INVALID_INPUT'
   | 'TENANT_NOT_FOUND'
   | 'TENANT_NOT_ACTIVE'
-  | 'OPERATOR_NOT_ALLOWED';
+  | 'OPERATOR_NOT_ALLOWED'
+  /** Ya hay un rol propio del comercio con el nombre del rol de sistema. */
+  | 'ROLE_CONFLICT';
 
 export class InviteError extends Error {
   override readonly name = 'InviteError';
@@ -81,8 +83,12 @@ export interface InviteTenantDb {
   findUserByEmail(email: string): Promise<string | null>;
   /** Crea el `User` si no existe con ese id (lo actualiza si existe). */
   upsertUser(data: { id: string; email: string; name: string }): Promise<void>;
-  /** Id del rol de sistema; lo crea si falta. */
-  ensureSystemRole(name: string, rules: unknown): Promise<string>;
+  /**
+   * Id del rol de sistema; lo crea si falta. `null` si ya existe un rol con
+   * ese nombre que no es de sistema (creado por el comercio): no se usa,
+   * porque sus reglas pueden dar más permisos que las del rol de sistema.
+   */
+  ensureSystemRole(name: string, rules: unknown): Promise<string | null>;
   /** `UserRole` sin sucursal (todas), si no existe. */
   ensureUserRole(userId: string, roleId: string): Promise<void>;
 }
@@ -160,6 +166,17 @@ export async function inviteUser(
     );
   }
 
+  // El rol, antes de escribir a la persona: si el nombre lo ocupa un rol
+  // propio del comercio, no se invita.
+  const tenantDb = await deps.tenantDb(tenant.id);
+  const roleId = await tenantDb.ensureSystemRole(role, SYSTEM_ROLES[role]);
+  if (roleId === null) {
+    throw new InviteError(
+      'ROLE_CONFLICT',
+      `El comercio ya tiene un rol propio llamado «${role}»; cámbiele el nombre antes de invitar con ese rol de sistema`,
+    );
+  }
+
   // Identidad global: la misma persona puede estar en varios comercios.
   let platformUser = await controlPlane.findPlatformUser(email);
   if (!platformUser) {
@@ -169,7 +186,6 @@ export async function inviteUser(
   }
 
   // Usuario del comercio: la membresía manda; si no hay, se busca por correo.
-  const tenantDb = await deps.tenantDb(tenant.id);
   const tenantUserId =
     (await controlPlane.findMembership(platformUser.id, tenant.id)) ??
     (await tenantDb.findUserByEmail(email)) ??
@@ -178,7 +194,6 @@ export async function inviteUser(
     throw new InviteError('INVALID_INPUT', 'Id de usuario del tenant inválido');
   }
   await tenantDb.upsertUser({ id: tenantUserId, email, name });
-  const roleId = await tenantDb.ensureSystemRole(role, SYSTEM_ROLES[role]);
   await tenantDb.ensureUserRole(tenantUserId, roleId);
   await controlPlane.upsertMembership({
     userId: platformUser.id,

@@ -38,7 +38,8 @@
       "options": {
         "testTargetName": "test"
       }
-    }
+    },
+    "./tools/nx/typecheck-plugin.cjs"
   ],
   "analytics": true,
   "targetDefaults": {

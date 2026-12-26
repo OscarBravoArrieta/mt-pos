@@ -51,4 +51,4 @@ Mientras no exista la pantalla de configuración, el proceso principal lee `prin
 
 ## Verificar tipos
 
-`npx tsc -p tools/hardware-poc/tsconfig.json`.
+`npx nx typecheck tools-hardware-poc` (también lo corre el CI).

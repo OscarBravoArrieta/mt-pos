@@ -1,4 +1,3 @@
-import { subject } from '@casl/ability';
 import {
   canOn,
   createAppAbility,
@@ -44,21 +43,13 @@ describe('roles de sistema', () => {
 
   it('cajero vende y maneja solo su propio turno', () => {
     const cajero = abilityOf('cajero');
-    expect(cajero.can('create', subject('Sale', { cashierId: ANA }))).toBe(
-      true,
-    );
-    expect(cajero.can('create', subject('Sale', { cashierId: BETO }))).toBe(
+    expect(canOn(cajero, 'create', 'Sale', { cashierId: ANA })).toBe(true);
+    expect(canOn(cajero, 'create', 'Sale', { cashierId: BETO })).toBe(false);
+    expect(canOn(cajero, 'close', 'CashShift', { openedBy: ANA })).toBe(true);
+    expect(canOn(cajero, 'close', 'CashShift', { openedBy: BETO })).toBe(false);
+    expect(canOn(cajero, 'create', 'CashMovement', { userId: BETO })).toBe(
       false,
     );
-    expect(cajero.can('close', subject('CashShift', { openedBy: ANA }))).toBe(
-      true,
-    );
-    expect(cajero.can('close', subject('CashShift', { openedBy: BETO }))).toBe(
-      false,
-    );
-    expect(
-      cajero.can('create', subject('CashMovement', { userId: BETO })),
-    ).toBe(false);
     for (const action of ['void', 'refund', 'discount'] as const) {
       expect(cajero.can(action, 'Sale')).toBe(false);
     }

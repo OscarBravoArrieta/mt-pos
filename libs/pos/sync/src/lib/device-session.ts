@@ -38,13 +38,39 @@ export interface DeviceCredential {
  * Puerto del almacén cifrado de la credencial. Lo implementa cada envoltorio
  * con el almacén del sistema: Electron `safeStorage` (DPAPI en Windows) y,
  * en Android, el Keystore.
+ *
+ * Tiene dos espacios: la credencial activa y la rechazada. Una credencial que
+ * el servidor rechaza no se borra: se aparta como respaldo, por si el rechazo
+ * vino de un backend mal configurado (docs/arquitectura.md §5). Las dos van
+ * con el mismo cifrado (regla 13).
+ *
+ * Cada operación es atómica frente a las demás (la implementación las
+ * serializa: ver `createSerialQueue`). Apartar y restaurar son condicionales
+ * al secreto esperado, para que un emparejamiento simultáneo nunca pierda su
+ * credencial nueva ni quede pisado por la vieja.
  */
 export interface DeviceCredentialStore {
-  /** `null` si la caja no está emparejada. */
+  /** Credencial activa; `null` si la caja no está emparejada. */
   load(): Promise<DeviceCredential | null>;
+  /** Guarda la credencial activa y luego descarta la rechazada. */
   save(credential: DeviceCredential): Promise<void>;
-  /** Olvida la credencial (el servidor la rechazó: hay que emparejar de nuevo). */
-  clear(): Promise<void>;
+  /**
+   * Aparta la credencial activa como rechazada (el servidor negó su secreto:
+   * hay que emparejar de nuevo), solo si su secreto sigue siendo
+   * `expectedSecret`. Reemplaza una rechazada anterior.
+   */
+  reject(expectedSecret: string): Promise<void>;
+  /**
+   * Credencial rechazada, o `null`. Si no se puede leer, `null`: un respaldo
+   * ilegible no sirve y no debe detener el sync.
+   */
+  loadRejected(): Promise<DeviceCredential | null>;
+  /**
+   * Vuelve a activar la rechazada (el servidor la aceptó de nuevo), solo si
+   * no hay credencial activa y la rechazada sigue teniendo `expectedSecret`.
+   * Devuelve `true` si la restauró.
+   */
+  restoreRejected(expectedSecret: string): Promise<boolean>;
 }
 
 const PAIR_DEVICE_MUTATION = `mutation PairDevice($input: DevicePairingInput!) {
@@ -162,12 +188,19 @@ export interface DeviceSessionOptions {
  *
  * - Sin credencial: `SyncTransportError('auth', …, 'NOT_PAIRED')`.
  * - Secreto rechazado (`DEVICE_AUTH_FAILED`: caja revocada, reemplazada o
- *   tenant cancelado): borra la credencial y la caja debe emparejarse de nuevo.
- *   Los eventos quedan en el outbox; nada se pierde.
+ *   tenant cancelado): aparta la credencial como rechazada y la caja debe
+ *   emparejarse de nuevo. Los eventos quedan en el outbox; nada se pierde.
+ *   `recoverRejected` la prueba de nuevo por si el rechazo fue un error del
+ *   servidor.
  * - Sin red: `SyncTransportError('network')`, igual que el envío.
  */
 export class DeviceSession implements AccessTokenProvider {
   private cached: { token: string; expiresAtMs: number } | null = null;
+  /**
+   * Sube con cada `invalidate()`. Un token pedido antes de un cambio de
+   * credencial (p. ej. un emparejamiento) no se guarda.
+   */
+  private generation = 0;
   private pending: Promise<string> | null = null;
   private readonly refreshMarginMs: number;
 
@@ -189,6 +222,45 @@ export class DeviceSession implements AccessTokenProvider {
 
   invalidate(): void {
     this.cached = null;
+    this.generation++;
+  }
+
+  /**
+   * Prueba la credencial rechazada. Si el servidor la acepta de nuevo (el
+   * rechazo vino de un backend mal configurado, ya corregido), la vuelve a
+   * activar y deja su token listo. Devuelve `true` si la recuperó.
+   *
+   * - Sin rechazada, sin base enrolada (`terminalId` null) o si es de otra
+   *   terminal que la base local, no va a la red. Una caja que perdió su base
+   *   se enrola como terminal nueva (docs/arquitectura.md §2): con la
+   *   credencial vieja reiniciaría `local_seq` y los consecutivos.
+   * - Si el servidor la sigue negando, la conserva para otro intento.
+   * - Si entretanto la caja se emparejó de nuevo, gana la credencial nueva.
+   * - Sin red u otro error: lanza, como `accessToken`.
+   */
+  async recoverRejected(terminalId: string | null): Promise<boolean> {
+    if (terminalId === null) return false;
+    const rejected = await this.options.store.loadRejected();
+    if (!rejected || rejected.deviceId !== terminalId) return false;
+    const generation = this.generation;
+    let response: DeviceTokenResponse;
+    try {
+      response = await this.exchange(rejected);
+    } catch (error) {
+      if (
+        error instanceof SyncTransportError &&
+        error.code === 'DEVICE_AUTH_FAILED'
+      ) {
+        return false;
+      }
+      throw error;
+    }
+    // Si entretanto la caja se emparejó, no hay nada que restaurar.
+    if (!(await this.options.store.restoreRejected(rejected.deviceSecret))) {
+      return false;
+    }
+    this.remember(response, generation);
+    return true;
   }
 
   private async requestToken(): Promise<string> {
@@ -200,20 +272,10 @@ export class DeviceSession implements AccessTokenProvider {
         'NOT_PAIRED',
       );
     }
+    const generation = this.generation;
     let response: DeviceTokenResponse;
     try {
-      response = await graphqlRequest<DeviceTokenResponse>(
-        this.options.endpoint,
-        DEVICE_TOKEN_MUTATION,
-        {
-          input: {
-            deviceId: credential.deviceId,
-            deviceSecret: credential.deviceSecret,
-            appVersion: this.options.appVersion,
-          },
-        },
-        'deviceToken',
-      );
+      response = await this.exchange(credential);
     } catch (error) {
       if (
         error instanceof SyncTransportError &&
@@ -221,14 +283,42 @@ export class DeviceSession implements AccessTokenProvider {
       ) {
         this.cached = null;
         // Solo si sigue siendo la rechazada: si entretanto la caja se emparejó
-        // de nuevo, la credencial nueva se conserva.
-        const current = await this.options.store.load();
-        if (current?.deviceSecret === credential.deviceSecret) {
-          await this.options.store.clear();
+        // de nuevo, la credencial nueva se conserva. No se borra: queda como
+        // respaldo (`recoverRejected`). Si apartarla falla (p. ej. el
+        // antivirus tiene el archivo), se informa el rechazo igual.
+        try {
+          await this.options.store.reject(credential.deviceSecret);
+        } catch {
+          // El próximo ciclo lo intenta de nuevo.
         }
       }
       throw error;
     }
+    return this.remember(response, generation);
+  }
+
+  /** Cambia el secreto por un token (`deviceToken`). */
+  private exchange(credential: DeviceCredential): Promise<DeviceTokenResponse> {
+    return graphqlRequest<DeviceTokenResponse>(
+      this.options.endpoint,
+      DEVICE_TOKEN_MUTATION,
+      {
+        input: {
+          deviceId: credential.deviceId,
+          deviceSecret: credential.deviceSecret,
+          appVersion: this.options.appVersion,
+        },
+      },
+      'deviceToken',
+    );
+  }
+
+  /**
+   * Guarda el token, salvo que la credencial haya cambiado mientras se pedía
+   * (`generation` distinta): ese token se usa una vez y no queda en caché.
+   */
+  private remember(response: DeviceTokenResponse, generation: number): string {
+    if (generation !== this.generation) return response.accessToken;
     const expiresAtMs = Date.parse(response.expiresAt);
     this.cached = {
       token: response.accessToken,

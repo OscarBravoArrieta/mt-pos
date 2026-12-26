@@ -9,8 +9,10 @@
 // → entra con el PIN del cajero recibido por syncPull → recibe un cambio de precio del servidor en segundo plano y
 // vende con él → con el comercio suspendido vende, avisa y no envía; al
 // reactivarlo envía → (solo con REVOKE=1) revocada pide emparejar, sigue
-// vendiendo; una copia vieja de su base no puede rehabilitarla; emparejada
-// de nuevo con su base al día, envía lo pendiente → (solo con RESTORE=1)
+// vendiendo y guarda su credencial como respaldo; si el servidor la vuelve a
+// aceptar (backend corregido) vuelve sola; revocada otra vez, una copia vieja
+// de su base no puede rehabilitarla; emparejada de nuevo con su base al día,
+// envía lo pendiente y descarta el respaldo → (solo con RESTORE=1)
 // restaurada sobre su carpeta una copia vieja de su base, con la credencial
 // vigente, el sync la detecta y la caja deja de vender.
 //
@@ -261,6 +263,8 @@ async function run(): Promise<Check[]> {
       isPackaged: false,
       env: withUrl ? { POS_BACKEND_URL: env['POS_BACKEND_URL'] } : {},
       appVersion: 'desktop-sync-poc',
+      // Prueba la credencial rechazada cada 2 s en vez de cada 5 min.
+      rejectedRetryMs: 2_000,
     });
 
   // 1. Sin servidor configurado la caja no sincroniza, pero arranca.
@@ -443,6 +447,44 @@ async function run(): Promise<Check[]> {
     );
     const revokedSale = await sell(setup, 1);
     add('Revocada: sigue vendiendo', revokedSale === null, revokedSale ?? '');
+    const credFile = join(DIR, 'device.cred');
+    const backupFile = `${credFile}.rejected`;
+    add(
+      'Revocada: la credencial queda apartada como respaldo, cifrada, no se borra',
+      !existsSync(credFile) &&
+        existsSync(backupFile) &&
+        !readFileSync(backupFile).toString('latin1').includes('deviceSecret'),
+      `activa ${existsSync(credFile)}, respaldo ${existsSync(backupFile)}`,
+    );
+
+    // 8a. El servidor la vuelve a aceptar (como un backend mal configurado y
+    //     ya corregido): la caja vuelve sola, sin código, y envía.
+    await ask('unrevoke');
+    sync = await start();
+    status = await waitFor(
+      sync,
+      (s) => s.paired && s.pending === 0 && s.problem === null,
+    );
+    await sync.stop();
+    add(
+      'Servidor corregido: vuelve sola con su credencial y envía lo que vendió revocada',
+      status.paired &&
+        status.pending === 0 &&
+        status.problem === null &&
+        existsSync(credFile) &&
+        !existsSync(backupFile),
+      `emparejada ${status.paired}, pendientes ${status.pending}, problema ${status.problem}, respaldo ${existsSync(backupFile)}`,
+    );
+
+    // 8b. Revocada de nuevo: se rehabilita con un código y su base.
+    await ask('revoke');
+    status = await restartUntil(start, (s) => s.problem === 'pairing-required');
+    const revokedAgainSale = await sell(setup, 1);
+    add(
+      'Revocada otra vez: pide emparejar y sigue vendiendo',
+      status.problem === 'pairing-required' && revokedAgainSale === null,
+      revokedAgainSale ?? `problema ${status.problem}`,
+    );
     const code = await ask('repair');
     // Restaurar la copia vieja en otro equipo: el servidor la rechaza porque
     // reusaría local_seq y consecutivos, y no gasta el código.
@@ -469,13 +511,14 @@ async function run(): Promise<Check[]> {
       (s) => s.pending === 0 && s.problem === null,
     );
     add(
-      'Emparejada de nuevo con su base: envía lo que vendió revocada',
+      'Emparejada de nuevo con su base: envía lo que vendió revocada y descarta el respaldo',
       repaired.ok &&
         repaired.terminalId === setup.terminalId &&
         status.pending === 0 &&
-        status.problem === null,
+        status.problem === null &&
+        !existsSync(backupFile),
       repaired.ok
-        ? `pendientes ${status.pending}, problema ${status.problem}`
+        ? `pendientes ${status.pending}, problema ${status.problem}, respaldo ${existsSync(backupFile)}`
         : repaired.failure,
     );
   }

@@ -14,9 +14,15 @@
  *   caja enrolada puede vender antes de emparejarse; sus eventos esperan.
  * - Si el servidor rechaza la identidad, espera `authBackoffMs` (5 min) antes
  *   de reintentar. Si rechazó el secreto (`DEVICE_AUTH_FAILED`),
- *   `DeviceSession` ya borró la credencial: el estado pide emparejar de nuevo.
- *   Una caja revocada llega ahí sola: el sync le rechaza el token
- *   (`UNAUTHENTICATED`), el transporte pide otro y el servidor niega el secreto.
+ *   `DeviceSession` ya apartó la credencial como rechazada: el estado pide
+ *   emparejar de nuevo y el latido sigue en el ciclo normal. Una caja revocada
+ *   llega ahí sola: el sync le rechaza el token (`UNAUTHENTICATED`), el
+ *   transporte pide otro y el servidor niega el secreto.
+ * - Mientras no haya credencial activa, prueba la rechazada cada
+ *   `rejectedRetryMs` (5 min) durante `rejectedFastWindowMs` (1 h), y luego
+ *   cada `rejectedSlowRetryMs` (30 min), sin límite. Si el servidor la acepta
+ *   (el rechazo vino de un backend mal configurado), la caja vuelve sola y
+ *   vacía el outbox. Emparejar de nuevo descarta la rechazada.
  * - Si el comercio está suspendido (`TENANT_SUSPENDED`), espera lo mismo y
  *   conserva credencial y token: al reactivarlo, el outbox se vacía solo.
  * - `pair(código)` empareja y dispara un ciclo enseguida.
@@ -53,6 +59,12 @@ export interface SyncRunnerOptions {
   readonly intervalMs?: number;
   /** Espera tras un rechazo de identidad (5 min por defecto). */
   readonly authBackoffMs?: number;
+  /** Entre intentos con la credencial rechazada, al principio (5 min). */
+  readonly rejectedRetryMs?: number;
+  /** Cuánto dura el ritmo inicial de esos intentos (1 h). */
+  readonly rejectedFastWindowMs?: number;
+  /** Entre intentos con la credencial rechazada, después (30 min). */
+  readonly rejectedSlowRetryMs?: number;
   /**
    * Temporizador del envoltorio (librería agnóstica: sin `setTimeout`
    * global); en pruebas, uno manual.
@@ -65,6 +77,9 @@ export class SyncRunner {
   private readonly now: () => Date;
   private readonly intervalMs: number;
   private readonly authBackoffMs: number;
+  private readonly rejectedRetryMs: number;
+  private readonly rejectedFastWindowMs: number;
+  private readonly rejectedSlowRetryMs: number;
   private readonly schedule: SyncRunnerOptions['schedule'];
 
   private worker: SyncWorker | null = null;
@@ -76,11 +91,20 @@ export class SyncRunner {
   private problem: SyncProblem | null = null;
   /** El servidor rechazó el secreto: la caja estuvo emparejada. */
   private rejected = false;
+  /**
+   * Intentos con la credencial rechazada: desde cuándo (en este arranque) y
+   * cuándo toca el siguiente. Al arrancar se prueba enseguida.
+   */
+  private rejectedSinceMs: number | null = null;
+  private nextRejectedAttemptMs = 0;
 
   constructor(private readonly options: SyncRunnerOptions) {
     this.now = options.now ?? (() => new Date());
     this.intervalMs = options.intervalMs ?? 15_000;
     this.authBackoffMs = options.authBackoffMs ?? 5 * 60_000;
+    this.rejectedRetryMs = options.rejectedRetryMs ?? 5 * 60_000;
+    this.rejectedFastWindowMs = options.rejectedFastWindowMs ?? 60 * 60_000;
+    this.rejectedSlowRetryMs = options.rejectedSlowRetryMs ?? 30 * 60_000;
     this.schedule = options.schedule;
     this.session = new DeviceSession({
       endpoint: options.endpoint,
@@ -181,6 +205,8 @@ export class SyncRunner {
       });
       this.session.invalidate();
       this.rejected = false;
+      this.rejectedSinceMs = null;
+      this.nextRejectedAttemptMs = 0;
       this.problem = null;
       if (!this.stopped) {
         this.timer?.cancel();
@@ -218,9 +244,17 @@ export class SyncRunner {
   private async cycle(): Promise<void> {
     let wait = this.intervalMs;
     try {
-      const credential = await this.options.store.load();
-      const worker = this.workerFor(credential?.deviceId ?? null);
+      let credential = await this.options.store.load();
+      let worker = this.workerFor(credential?.deviceId ?? null);
       const clock = await worker.checkClock();
+      if (
+        !credential &&
+        clock !== 'offline' &&
+        (await this.recoverRejected())
+      ) {
+        credential = await this.options.store.load();
+        if (credential) worker = this.workerFor(credential.deviceId);
+      }
       if (!credential) {
         this.problem = this.rejected ? 'pairing-required' : 'not-paired';
         return;
@@ -275,12 +309,60 @@ export class SyncRunner {
     }
   }
 
+  /**
+   * Prueba la credencial rechazada si ya toca (ver `rejectedRetryMs`).
+   * Devuelve `true` si el servidor la aceptó y volvió a ser la activa.
+   */
+  private async recoverRejected(): Promise<boolean> {
+    const nowMs = this.now().getTime();
+    if (nowMs < this.nextRejectedAttemptMs) return false;
+    this.rejectedSinceMs ??= nowMs;
+    this.nextRejectedAttemptMs =
+      nowMs +
+      (nowMs - this.rejectedSinceMs < this.rejectedFastWindowMs
+        ? this.rejectedRetryMs
+        : this.rejectedSlowRetryMs);
+    let recovered: boolean;
+    try {
+      recovered = await this.session.recoverRejected(
+        await this.localTerminalId(),
+      );
+    } catch {
+      // Sin red o error del servidor: se reintenta en el próximo turno.
+      return false;
+    }
+    if (recovered) {
+      this.rejected = false;
+      this.rejectedSinceMs = null;
+      this.nextRejectedAttemptMs = 0;
+      this.problem = null;
+    }
+    return recovered;
+  }
+
+  /** Terminal de la base local (`terminal_config`), o `null` sin enrolar. */
+  private async localTerminalId(): Promise<string | null> {
+    const [row] = await this.options.db.transaction((tx) =>
+      tx.query<{ terminal_id: string }>(
+        'SELECT terminal_id FROM terminal_config WHERE id = 1',
+        [],
+      ),
+    );
+    return row?.terminal_id ?? null;
+  }
+
   /** El servidor rechazó la identidad: estado y espera antes de reintentar. */
   private onAuthError(code: string | null): number {
     if (code === 'DEVICE_AUTH_FAILED') {
-      // DeviceSession ya borró la credencial rechazada.
+      // DeviceSession ya apartó la credencial como rechazada. Sin credencial
+      // el ciclo solo mide el reloj y prueba la rechazada con su propio
+      // calendario: no hace falta esperar más que el ciclo normal.
       this.rejected = true;
       this.problem = 'pairing-required';
+      const nowMs = this.now().getTime();
+      this.rejectedSinceMs = nowMs;
+      this.nextRejectedAttemptMs = nowMs + this.rejectedRetryMs;
+      return this.intervalMs;
     } else if (code === 'TENANT_SUSPENDED') {
       // El token sigue sirviendo; no hay que pedir otro.
       this.problem = 'suspended';

@@ -85,4 +85,9 @@ export class SyncServerInfo {
   /** Hora del servidor (ISO 8601), para que la caja calcule su desfase. */
   @Field() serverTime!: string;
   @Field(() => Int) serverProtocolMin!: number;
+  /**
+   * Capacidades de este servidor (`SYNC_CAPABILITIES`). Texto y no enum: una
+   * caja anterior ignora una capacidad que no conoce.
+   */
+  @Field(() => [String]) capabilities!: string[];
 }

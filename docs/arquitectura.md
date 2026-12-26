@@ -167,6 +167,16 @@ Cada caja tiene su propia base SQLite y registra todo como eventos inmutables. L
   - `CONFLICT`: misma `(terminalId, localSeq)` con otro `eventId`, o el mismo `eventId` desde otra terminal; queda para revisión y la caja sigue con los eventos siguientes.
 - Los casos de idempotencia del servidor están en la skill `.claude/skills/nuevo-evento-sync`.
 
+**Capacidades del servidor** (decidido el 15 dic 2026; `SYNC_CAPABILITIES` en `libs/shared/contracts/src/lib/sync-capabilities.ts`):
+
+- `syncServerInfo` responde `{ serverTime, serverProtocolMin, capabilities[] }`. Cada capacidad es un texto que nombra un campo opcional del protocolo: hoy `lastReceivedSeq` (respuesta de `syncPush` y `syncPull`) y `pairingLastLocalSeq` (entrada de `pairDevice`).
+- Regla: todo campo opcional nuevo que la caja pida al servidor o le envíe se anuncia como capacidad, y la caja solo lo usa si el servidor lo anunció. Un backend anterior rechaza la consulta entera por un campo que no conoce; así una caja nueva sigue sincronizando y emparejándose, y no hace falta desplegar el backend antes que las cajas (regla 12).
+- Van como texto y no como enum de GraphQL: una caja anterior ignora una capacidad que no conoce en vez de fallar.
+- La caja guarda en memoria las capacidades del último latido (corre antes de cada envío). Mientras no las conoce, no pide campos opcionales; si el latido falla, conserva las que ya sabía. Un latido con error del servidor no detiene el envío: si es el primero tras arrancar, ese ciclo va sin `lastReceivedSeq` y una base restaurada se marca en el siguiente (unos 15 s), salvo que antes llegue `LOCAL_SEQ_REUSED`.
+- `pairDevice` consulta antes `syncServerInfo` (es pública) solo si la caja tiene terminal enrolada, que es cuando enviaría `lastLocalSeq`.
+- Un cambio que la caja no puede omitir no es una capacidad: sube `SYNC_PROTOCOL_VERSION`.
+- Límite: el campo `capabilities` existe desde el primer despliegue; no hay respaldo para un backend sin él. Ese backend rechazaría `syncServerInfo` entero: la caja no mediría el reloj y no podría volver a emparejarse con terminal enrolada. Si algún día hace falta, el respaldo es reintentar sin `capabilities` solo ante `GRAPHQL_VALIDATION_FAILED`.
+
 **Eventos que el servidor no puede aplicar de inmediato** (decidido el 1 dic 2026):
 
 - **Dependencia pendiente:** si una venta llega antes que algo de lo que depende (su turno abierto offline, un producto o un medio de pago que aún no está en la nube), el servidor responde `FAILED` con el código `MISSING_DEPENDENCY` y la caja reintenta. Cuando la dependencia llega, la venta se aplica. Si pasan 24 horas desde el primer intento, pasa a revisión (`REJECTED`, `DEPENDENCY_TIMEOUT`). Ninguna venta válida se pierde por el orden de llegada.
@@ -352,7 +362,7 @@ El backend en ejecución usa `ControlPlaneTenantResolver` con el tenant del JWT 
      - No detecta ventas que la caja original nunca envió, ni un cliente modificado que declare otro número. Protege contra errores de operación, no contra un cliente malicioso.
      - Una caja de una versión anterior no envía `lastLocalSeq`: pasa sin esa verificación y queda un aviso en el log (regla 12). Cuando todas lo envíen, se vuelve obligatorio (contract).
      - El servidor cuenta lo que tiene en `ProcessedEvent` y en `SyncConflict` de esa terminal, salvo los `TERMINAL_MISMATCH`: guardan la terminal que declaró otra caja.
-     - Orden de despliegue: el backend antes que las cajas. Un backend anterior no conoce `lastLocalSeq` y rechaza el emparejamiento.
+     - La caja solo envía `lastLocalSeq` si el servidor anuncia `pairingLastLocalSeq` (§2, «Capacidades del servidor»). Contra un backend anterior se empareja sin esa verificación.
      - Límites conocidos:
        - Verificar y canjear no es atómico: van en dos bases. Un clon con el mismo `local_seq` que la caja original, durante un `--replace` con la original aún activa, podría pasar. Requiere un error de operación; se acepta.
    - **Base restaurada sin emparejar de nuevo (decidido el 14 dic 2026).** Si se restaura una copia vieja sobre la caja, la credencial sigue sirviendo y la verificación del emparejamiento no corre. Por eso `syncPush` y `syncPull` devuelven `lastReceivedSeq`, el mayor `localSeq` recibido de la terminal (mismo cálculo, `TerminalProgress`).
@@ -366,7 +376,7 @@ El backend en ejecución usa `ControlPlaneTenantResolver` con el tenant del JWT 
      - El máximo se consulta en cada sync de cada caja: `ProcessedEvent` lo resuelve con su único `(terminalId, localSeq)` y `SyncConflict` con el índice `SyncConflict_terminalId_localSeq_idx` (migración `20261214210000_sync_conflict_terminal_index`).
      - Un evento que declara otra terminal que el lote (`TERMINAL_MISMATCH`) nunca deja un `ProcessedEvent` a nombre de esa terminal, aunque falle guardar el conflicto: contaría como su progreso y bloquearía su venta.
      - Límite: solo se detecta con red. Lo vendido sin red antes de detectarlo ya salió con números repetidos.
-     - Orden de despliegue: el backend antes que las cajas. Una caja nueva pide `lastReceivedSeq`, y un backend anterior rechazaría la consulta.
+     - La caja solo pide `lastReceivedSeq` si el servidor anuncia esa capacidad (§2, «Capacidades del servidor»). Contra un backend anterior sigue sincronizando y solo detecta la base restaurada por `LOCAL_SEQ_REUSED`.
 2. **Canje (`pairDevice`).** La caja recibe `deviceId` (el mismo `Terminal.id`), `tenantId` y un secreto aleatorio de 32 bytes, que se entrega una sola vez.
    - El canje es atómico: de dos canjes simultáneos, uno gana.
    - `pairDevice` lee la terminal de la base local (`terminal_config`), nunca de quien lo llama. Si la caja ya tiene terminal, manda su `terminalId`. Un código emitido para otra terminal se rechaza sin gastarlo, así que un `--replace` mal dirigido no le quita la credencial a otra caja.

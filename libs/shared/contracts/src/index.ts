@@ -64,3 +64,7 @@ export {
   type TerminalData,
   type VariantTaxData,
 } from './lib/sync-pull';
+export {
+  SYNC_CAPABILITIES,
+  type SyncCapability,
+} from './lib/sync-capabilities';

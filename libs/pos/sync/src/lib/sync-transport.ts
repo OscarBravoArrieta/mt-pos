@@ -1,4 +1,5 @@
 import type {
+  SyncCapability,
   SyncPullResponse,
   SyncPushRequest,
   SyncPushResponse,
@@ -13,10 +14,15 @@ import type { SyncPuller } from './sync-pull';
 
 export { SyncTransportError, type FetchLike };
 
-/** Hora del servidor y protocolo mínimo (consulta `syncServerInfo`). */
+/** Hora del servidor, protocolo mínimo y capacidades (`syncServerInfo`). */
 export interface SyncServerInfo {
   readonly serverTime: string;
   readonly serverProtocolMin: number;
+  /**
+   * Capacidades que anuncia el servidor (`SYNC_CAPABILITIES`). Puede traer
+   * texto que esta versión de la caja no conoce: se ignora.
+   */
+  readonly capabilities?: readonly string[];
 }
 
 /**
@@ -39,34 +45,51 @@ export interface AccessTokenProvider {
   invalidate(): void;
 }
 
-const SYNC_PUSH_MUTATION = `mutation SyncPush($input: SyncPushInput!) {
+/**
+ * `lastReceivedSeq` solo se pide si el servidor lo anunció: un backend
+ * anterior rechazaría la consulta entera por un campo que no conoce.
+ */
+const syncPushMutation = (lastReceivedSeq: boolean) =>
+  `mutation SyncPush($input: SyncPushInput!) {
   syncPush(input: $input) {
     serverTime
     serverProtocolMin
-    results { eventId status error }
-    lastReceivedSeq
+    results { eventId status error }${lastReceivedSeq ? '\n    lastReceivedSeq' : ''}
   }
 }`;
 
-const SYNC_PULL_QUERY = `query SyncPull($input: SyncPullInput!) {
+const syncPullQuery = (lastReceivedSeq: boolean) =>
+  `query SyncPull($input: SyncPullInput!) {
   syncPull(input: $input) {
     serverTime
     toVersion
     hasMore
-    changes { version entity entityId data }
-    lastReceivedSeq
+    changes { version entity entityId data }${lastReceivedSeq ? '\n    lastReceivedSeq' : ''}
   }
 }`;
 
-const SERVER_INFO_QUERY = `query SyncServerInfo {
-  syncServerInfo { serverTime serverProtocolMin }
+export const SERVER_INFO_QUERY = `query SyncServerInfo {
+  syncServerInfo { serverTime serverProtocolMin capabilities }
 }`;
+
+/** ¿El servidor anunció esa capacidad? */
+export function hasCapability(
+  info: Pick<SyncServerInfo, 'capabilities'>,
+  capability: SyncCapability,
+): boolean {
+  return info.capabilities?.includes(capability) ?? false;
+}
 
 /**
  * Transporte GraphQL contra `syncPush`, `syncPull` y `syncServerInfo` del
  * backend. `syncPush` y `syncPull` llevan el token de la caja; si el servidor lo rechaza (venció
  * antes de lo previsto, llaves rotadas), pide otro y reintenta una vez.
  * `syncServerInfo` es pública: el reloj se mide aunque la caja no tenga token.
+ *
+ * Guarda en memoria las capacidades del último `syncServerInfo` (el latido
+ * corre antes de cada envío) y arma `syncPush`/`syncPull` con ellas. Mientras
+ * no las conozca, no pide campos opcionales: así funciona contra un backend
+ * anterior (docs/arquitectura.md §5, «Capacidades del servidor»).
  */
 export function createGraphqlSyncTransport(
   options: GraphqlEndpoint & {
@@ -75,6 +98,8 @@ export function createGraphqlSyncTransport(
   },
 ): SyncTransport & SyncPuller {
   const { auth, headers = {} } = options;
+  let capabilities: readonly string[] = [];
+  const receivesSeq = () => hasCapability({ capabilities }, 'lastReceivedSeq');
 
   async function authorized<T>(
     query: string,
@@ -106,16 +131,29 @@ export function createGraphqlSyncTransport(
 
   return {
     push: (input) =>
-      authorized<SyncPushResponse>(SYNC_PUSH_MUTATION, { input }, 'syncPush'),
+      authorized<SyncPushResponse>(
+        syncPushMutation(receivesSeq()),
+        { input },
+        'syncPush',
+      ),
     pull: (input) =>
-      authorized<SyncPullResponse>(SYNC_PULL_QUERY, { input }, 'syncPull'),
-    serverInfo: () =>
-      graphqlRequest<SyncServerInfo>(
+      authorized<SyncPullResponse>(
+        syncPullQuery(receivesSeq()),
+        { input },
+        'syncPull',
+      ),
+    serverInfo: async () => {
+      const info = await graphqlRequest<SyncServerInfo>(
         options,
         SERVER_INFO_QUERY,
         {},
         'syncServerInfo',
         headers,
-      ),
+      );
+      capabilities = Array.isArray(info.capabilities)
+        ? info.capabilities.filter((c) => typeof c === 'string')
+        : [];
+      return info;
+    },
   };
 }

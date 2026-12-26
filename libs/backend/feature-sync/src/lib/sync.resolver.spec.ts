@@ -74,6 +74,16 @@ const pullInput = (terminalId: string): SyncPullInput => ({
   sinceVersion: '0',
 });
 
+describe('SyncResolver.syncServerInfo', () => {
+  it('anuncia las capacidades del servidor', () => {
+    const info = setup().resolver.syncServerInfo();
+    expect(info.capabilities).toEqual([
+      'lastReceivedSeq',
+      'pairingLastLocalSeq',
+    ]);
+  });
+});
+
 describe('SyncResolver.syncPush', () => {
   it('acepta el lote de la terminal del token', async () => {
     const { resolver, pushed, checked } = setup();

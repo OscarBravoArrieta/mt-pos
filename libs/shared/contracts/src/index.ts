@@ -48,9 +48,11 @@ export {
 export {
   SYNC_PULL_DEFAULT_LIMIT,
   SYNC_PULL_MAX_LIMIT,
+  type BarcodeData,
   type NumberingRangeData,
   type PaymentMethodData,
   type ProductVariantData,
+  type ScaleLabelFormatData,
   type SyncChange,
   type SyncEntity,
   type SyncPullRequest,

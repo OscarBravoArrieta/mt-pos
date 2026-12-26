@@ -35,10 +35,10 @@ describe('migraciones locales', () => {
     const driver = raw as unknown as SqliteDriver;
     configureConnection(driver);
     expect(runLocalMigrations(driver, loadLocalMigrations())).toEqual([
-      1, 2, 3, 4, 5,
+      1, 2, 3, 4, 5, 6,
     ]);
     expect(raw.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 5,
+      user_version: 6,
     });
     expect(tables(raw)).toEqual(
       expect.arrayContaining([
@@ -47,6 +47,8 @@ describe('migraciones locales', () => {
         'sale',
         'sale_line',
         'catalog_variant',
+        'barcode',
+        'scale_label_format',
       ]),
     );
     // Volver a correrlas no hace nada.
@@ -68,7 +70,28 @@ describe('migraciones locales', () => {
       )
       .run('0193a3e0-0000-7000-8000-000000000001', 500);
 
-    expect(runLocalMigrations(driver, all)).toEqual([5]);
+    expect(runLocalMigrations(driver, all)).toEqual([5, 6]);
+    expect(
+      raw.prepare('SELECT last_pulled_version AS v FROM sync_state').get(),
+    ).toEqual({ v: 0 });
+  });
+
+  it('la 6 vuelve a pedir todo el pull: la versión anterior ignoró los códigos', () => {
+    const raw = new DatabaseSync(':memory:');
+    const driver = raw as unknown as SqliteDriver;
+    configureConnection(driver);
+    const all = loadLocalMigrations();
+    runLocalMigrations(
+      driver,
+      all.filter((m) => m.version <= 5),
+    );
+    raw
+      .prepare(
+        'INSERT INTO sync_state (id, terminal_id, last_pulled_version) VALUES (1, ?, ?)',
+      )
+      .run('0193a3e0-0000-7000-8000-000000000001', 700);
+
+    expect(runLocalMigrations(driver, all)).toEqual([6]);
     expect(
       raw.prepare('SELECT last_pulled_version AS v FROM sync_state').get(),
     ).toEqual({ v: 0 });

@@ -6,7 +6,9 @@
 import { existsSync, readFileSync } from 'node:fs';
 import {
   GENERIC_58MM,
+  GENERIC_58MM_RASTER_QR,
   GENERIC_80MM,
+  GENERIC_80MM_RASTER_QR,
   type PrinterConfig,
   type PrinterProfile,
 } from '@mt-pos/pos-hardware';
@@ -14,6 +16,8 @@ import {
 const PROFILES: ReadonlyMap<string, PrinterProfile> = new Map([
   [GENERIC_80MM.id, GENERIC_80MM],
   [GENERIC_58MM.id, GENERIC_58MM],
+  [GENERIC_80MM_RASTER_QR.id, GENERIC_80MM_RASTER_QR],
+  [GENERIC_58MM_RASTER_QR.id, GENERIC_58MM_RASTER_QR],
 ]);
 
 interface RawPrinter {

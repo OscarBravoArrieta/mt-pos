@@ -7,6 +7,12 @@
  * soportan las impresoras compatibles más comunes.
  */
 import type { PrinterProfile } from './printer-profile';
+import {
+  type QrErrorCorrection,
+  qrRasterImage,
+  QrRasterError,
+  type RasterImage,
+} from './raster-qr';
 import { encodeText } from './text-encoding';
 
 const ESC = 0x1b;
@@ -14,10 +20,19 @@ const GS = 0x1d;
 const LF = 0x0a;
 
 export type Align = 'left' | 'center' | 'right';
-export type QrErrorCorrection = 'L' | 'M' | 'Q' | 'H';
+/** Tope del QR modelo 2 en modo byte (versión 40), según la corrección. */
+const QR_MAX_BYTES: Readonly<Record<QrErrorCorrection, number>> = {
+  L: 2953,
+  M: 2331,
+  Q: 1663,
+  H: 1273,
+};
 
-/** Tope práctico del QR modelo 2 en modo byte (versión 40, nivel L). */
-const QR_MAX_BYTES = 2953;
+/**
+ * Filas por bloque `GS v 0`. Las impresoras económicas tienen búferes
+ * pequeños; partir la imagen en franjas evita que descarten una imagen alta.
+ */
+export const RASTER_BAND_ROWS = 128;
 
 export class EscPosError extends Error {
   override readonly name = 'EscPosError';
@@ -72,31 +87,53 @@ export class EscPosBuilder {
   }
 
   /**
-   * QR modelo 2 con `GS ( k`: modelo, tamaño del módulo, corrección, guardar
-   * datos e imprimir. Solo ASCII imprimible: el QR fiscal de la DIAN es ASCII.
+   * QR modelo 2. Con `qr: 'native'` usa `GS ( k` (modelo, tamaño del módulo,
+   * corrección, guardar datos e imprimir); con `qr: 'raster'` lo dibuja como
+   * imagen `GS v 0` centrada en el ancho imprimible. Solo ASCII imprimible:
+   * el QR fiscal de la DIAN es ASCII.
    */
   qr(
     data: string,
     options: { moduleSize?: number; errorCorrection?: QrErrorCorrection } = {},
   ): this {
-    if (this.profile.qr !== 'native') {
-      throw new EscPosError(
-        `La impresora ${this.profile.id} no soporta QR nativo; el QR ráster está pendiente`,
-      );
+    if (this.profile.qr === 'none') {
+      throw new EscPosError(`La impresora ${this.profile.id} no soporta QR`);
     }
     if (!data || !/^[\x20-\x7e]+$/.test(data)) {
       throw new EscPosError(
         'El QR solo admite ASCII imprimible y no puede ir vacío',
       );
     }
-    if (data.length > QR_MAX_BYTES) {
-      throw new EscPosError(`El QR admite hasta ${QR_MAX_BYTES} bytes`);
+    // Mismo tope en los dos modos: con `GS ( k` la impresora no imprime
+    // nada si el contenido excede la versión 40, y nadie se entera.
+    const errorCorrection = options.errorCorrection ?? 'M';
+    const maxBytes = QR_MAX_BYTES[errorCorrection];
+    if (data.length > maxBytes) {
+      throw new EscPosError(
+        `El QR con corrección ${errorCorrection} admite hasta ${maxBytes} bytes`,
+      );
     }
     const moduleSize = options.moduleSize ?? 6;
     if (!Number.isInteger(moduleSize) || moduleSize < 1 || moduleSize > 16) {
       throw new EscPosError(`Tamaño de módulo QR inválido: ${moduleSize}`);
     }
-    const ec = { L: 48, M: 49, Q: 50, H: 51 }[options.errorCorrection ?? 'M'];
+    if (this.profile.qr === 'raster') {
+      try {
+        return this.rasterImage(
+          qrRasterImage(data, {
+            widthDots: this.profile.printableDots,
+            moduleSize,
+            errorCorrection,
+          }),
+        );
+      } catch (error) {
+        if (error instanceof QrRasterError) {
+          throw new EscPosError(error.message);
+        }
+        throw error;
+      }
+    }
+    const ec = { L: 48, M: 49, Q: 50, H: 51 }[errorCorrection];
     const store = data.length + 3;
     return this.raw(GS, 0x28, 0x6b, 4, 0, 0x31, 0x41, 0x32, 0) // modelo 2
       .raw(GS, 0x28, 0x6b, 3, 0, 0x31, 0x43, moduleSize)
@@ -104,6 +141,31 @@ export class EscPosBuilder {
       .raw(GS, 0x28, 0x6b, store & 0xff, store >> 8, 0x31, 0x50, 0x30)
       .raw(...encodeText(data, this.profile.codePage.name))
       .raw(GS, 0x28, 0x6b, 3, 0, 0x31, 0x51, 0x30); // imprimir
+  }
+
+  /**
+   * `GS v 0 m xL xH yL yH d…`: imagen de bits ráster en modo normal (m = 0),
+   * en franjas de hasta `RASTER_BAND_ROWS` filas. Se llama al inicio de una
+   * línea; la imagen no puede ser más ancha que el ancho imprimible.
+   */
+  rasterImage(image: RasterImage): this {
+    const { widthDots, bytesPerRow, height, data } = image;
+    if (
+      widthDots < 1 ||
+      widthDots > this.profile.printableDots ||
+      bytesPerRow !== Math.ceil(widthDots / 8) ||
+      height < 1 ||
+      data.length !== bytesPerRow * height
+    ) {
+      throw new EscPosError('Imagen ráster inválida o más ancha que el papel');
+    }
+    for (let top = 0; top < height; top += RASTER_BAND_ROWS) {
+      const rows = Math.min(RASTER_BAND_ROWS, height - top);
+      this.raw(GS, 0x76, 0x30, 0, bytesPerRow & 0xff, bytesPerRow >> 8)
+        .raw(rows & 0xff, rows >> 8)
+        .rawBytes(data.subarray(top * bytesPerRow, (top + rows) * bytesPerRow));
+    }
+    return this;
   }
 
   /** `GS V m n`: avanza n líneas y corta (parcial o total, según el perfil). */
@@ -124,6 +186,12 @@ export class EscPosBuilder {
 
   private raw(...bytes: number[]): this {
     this.bytes.push(...bytes);
+    return this;
+  }
+
+  /** Sin spread: una imagen puede tener decenas de miles de bytes. */
+  private rawBytes(bytes: Uint8Array): this {
+    for (const b of bytes) this.bytes.push(b);
     return this;
   }
 }

@@ -7,8 +7,10 @@ import { app, BrowserWindow, ipcMain } from 'electron';
 import { join } from 'node:path';
 import {
   GENERIC_58MM,
+  GENERIC_58MM_RASTER_QR,
   GENERIC_80MM,
   type PrinterConfig,
+  qrRasterImage,
   renderReceipt,
   drawerPulseBytes,
 } from '@mt-pos/pos-hardware';
@@ -41,6 +43,7 @@ const bytesLiteral = (bytes: Uint8Array) =>
 async function main() {
   const virtual80 = await startVirtualPrinter({ width: 48 });
   const virtual58 = await startVirtualPrinter({ width: 32 });
+  const virtualRaster = await startVirtualPrinter({ width: 32 });
   const printers: PrinterConfig[] = [
     {
       id: 'caja',
@@ -53,6 +56,16 @@ async function main() {
       name: 'Caja 58 mm',
       profile: GENERIC_58MM,
       connection: { kind: 'network', host: '127.0.0.1', port: virtual58.port },
+    },
+    {
+      id: 'sin-qr',
+      name: 'Caja 58 mm sin QR nativo',
+      profile: GENERIC_58MM_RASTER_QR,
+      connection: {
+        kind: 'network',
+        host: '127.0.0.1',
+        port: virtualRaster.port,
+      },
     },
     // Puerto cerrado: impresora apagada.
     {
@@ -167,6 +180,32 @@ async function main() {
     'Tiquete 58 mm cabe en 32 columnas',
     widest <= 32,
     `línea más ancha: ${widest}`,
+  );
+
+  // 3b. 58 mm sin QR nativo: el QR llega como imagen, punto por punto.
+  const receiptRaster = renderReceipt(SAMPLE_RECEIPT, GENERIC_58MM_RASTER_QR);
+  await inPage(
+    window,
+    `window.mtPosHardware.print('sin-qr', ${bytesLiteral(receiptRaster)})`,
+  );
+  const jobRaster = virtualRaster.jobs.at(-1);
+  const image = jobRaster?.ticket.rasterImages[0];
+  const expectedImage = qrRasterImage(SAMPLE_RECEIPT.qr ?? '', {
+    widthDots: GENERIC_58MM_RASTER_QR.printableDots,
+    moduleSize: 4,
+    errorCorrection: 'M',
+  });
+  check(
+    'QR en imagen ráster intacto (sin QR nativo)',
+    jobRaster?.bytes.length === receiptRaster.length &&
+      jobRaster.ticket.qrPrinted.length === 0 &&
+      jobRaster.ticket.unknown.length === 0 &&
+      image?.height === expectedImage.height &&
+      image.data.length === expectedImage.data.length &&
+      image.data.every((b, i) => b === expectedImage.data[i]),
+    image
+      ? `${image.widthDots} × ${image.height} puntos, ${receiptRaster.length} bytes`
+      : 'sin imagen',
   );
 
   // 4. Apertura del cajón sola.
@@ -316,7 +355,11 @@ async function main() {
   console.log(
     `\n${passed} de ${checks.length}: ${passed === checks.length ? 'PRUEBA SUPERADA' : 'PRUEBA FALLIDA'}`,
   );
-  await Promise.all([virtual80.close(), virtual58.close()]);
+  await Promise.all([
+    virtual80.close(),
+    virtual58.close(),
+    virtualRaster.close(),
+  ]);
   app.exit(passed === checks.length ? 0 : 1);
 }
 

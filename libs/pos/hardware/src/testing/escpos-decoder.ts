@@ -4,6 +4,7 @@
  * marca como desconocido cualquier otro byte de control, para que una prueba
  * detecte comandos inyectados o mal formados.
  */
+import type { RasterImage } from '../lib/raster-qr';
 import { type CodePageName, decodeByte } from '../lib/text-encoding';
 
 export type EscPosEvent =
@@ -18,6 +19,12 @@ export type EscPosEvent =
   | { readonly type: 'qr-store'; readonly data: string }
   | { readonly type: 'qr-print' }
   | { readonly type: 'qr-setting'; readonly fn: number; readonly value: number }
+  | {
+      readonly type: 'raster';
+      readonly bytesPerRow: number;
+      readonly rows: number;
+      readonly data: Uint8Array;
+    }
   | { readonly type: 'cut'; readonly mode: 'full' | 'partial' }
   | {
       readonly type: 'drawer';
@@ -36,6 +43,11 @@ export interface DecodedTicket {
   /** Líneas impresas como texto, con la alineación aplicada al ancho. */
   readonly lines: readonly string[];
   readonly qrPrinted: readonly string[];
+  /**
+   * Imágenes `GS v 0`. Las franjas seguidas del mismo ancho se unen en una
+   * sola imagen, como salen en el papel.
+   */
+  readonly rasterImages: readonly RasterImage[];
   readonly cuts: number;
   readonly drawerPulses: number;
   readonly unknown: readonly { byte: number; offset: number }[];
@@ -117,6 +129,22 @@ export function decodeEscPos(
           mode: at(2) === 65 || at(2) === 0 ? 'full' : 'partial',
         });
         i += at(2) >= 65 ? 4 : 3;
+      } else if (cmd === 0x76 && at(2) === 0x30) {
+        const bytesPerRow = at(4) + (at(5) << 8);
+        const rows = at(6) + (at(7) << 8);
+        const end = i + 8 + bytesPerRow * rows;
+        if (bytesPerRow < 1 || rows < 1 || end > bytes.length) {
+          events.push({ type: 'unknown', byte: b, offset: i });
+          i += 1;
+        } else {
+          events.push({
+            type: 'raster',
+            bytesPerRow,
+            rows,
+            data: bytes.slice(i + 8, end),
+          });
+          i = end;
+        }
       } else if (cmd === 0x28 && at(2) === 0x6b) {
         const length = at(3) + (at(4) << 8);
         const fn = at(6);
@@ -159,6 +187,7 @@ function summarize(
 ): DecodedTicket {
   const lines: string[] = [];
   const qrPrinted: string[] = [];
+  const rasterImages: RasterImage[] = [];
   let align: 'left' | 'center' | 'right' = 'left';
   let current = '';
   let lastQr: string | undefined;
@@ -168,7 +197,34 @@ function summarize(
       align === 'center' ? Math.floor(pad / 2) : align === 'right' ? pad : 0;
     lines.push((' '.repeat(left) + value).trimEnd());
   };
+  let previous: EscPosEvent | undefined;
   for (const e of events) {
+    if (e.type === 'raster') {
+      const last = rasterImages.at(-1);
+      if (
+        previous?.type === 'raster' &&
+        last &&
+        last.bytesPerRow === e.bytesPerRow
+      ) {
+        const data = new Uint8Array(last.data.length + e.data.length);
+        data.set(last.data);
+        data.set(e.data, last.data.length);
+        rasterImages[rasterImages.length - 1] = {
+          ...last,
+          height: last.height + e.rows,
+          data,
+        };
+      } else {
+        rasterImages.push({
+          widthDots: e.bytesPerRow * 8,
+          height: e.rows,
+          bytesPerRow: e.bytesPerRow,
+          data: e.data,
+        });
+        pushLine('[imagen]');
+      }
+    }
+    previous = e;
     if (e.type === 'align') align = e.align;
     else if (e.type === 'text') current += e.text;
     else if (e.type === 'newline') {
@@ -185,10 +241,21 @@ function summarize(
     events,
     lines,
     qrPrinted,
+    rasterImages,
     cuts: events.filter((e) => e.type === 'cut').length,
     drawerPulses: events.filter((e) => e.type === 'drawer').length,
     unknown: events.flatMap((e) =>
       e.type === 'unknown' ? [{ byte: e.byte, offset: e.offset }] : [],
     ),
   };
+}
+
+/** `true` si el punto (x, y) de la imagen es negro. */
+export function isRasterDotDark(
+  image: RasterImage,
+  x: number,
+  y: number,
+): boolean {
+  const byte = image.data[y * image.bytesPerRow + (x >> 3)] ?? 0;
+  return (byte & (0x80 >> (x & 7))) !== 0;
 }

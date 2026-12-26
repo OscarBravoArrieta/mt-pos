@@ -2,7 +2,9 @@ import { decodeEscPos } from '../testing';
 import { columns, wrap } from './layout';
 import {
   GENERIC_58MM,
+  GENERIC_58MM_RASTER_QR,
   GENERIC_80MM,
+  GENERIC_80MM_RASTER_QR,
   type PrinterProfile,
 } from './printer-profile';
 import { type ReceiptDocument, renderReceipt } from './receipt';
@@ -84,7 +86,12 @@ const doc: ReceiptDocument = {
 };
 
 describe('renderReceipt', () => {
-  for (const profile of [GENERIC_80MM, GENERIC_58MM]) {
+  for (const profile of [
+    GENERIC_80MM,
+    GENERIC_58MM,
+    GENERIC_80MM_RASTER_QR,
+    GENERIC_58MM_RASTER_QR,
+  ]) {
     it(`${profile.id}: ninguna línea pasa de ${profile.charsPerLine} caracteres`, () => {
       const ticket = decodeEscPos(renderReceipt(doc, profile), {
         width: profile.charsPerLine,
@@ -148,7 +155,27 @@ describe('renderReceipt', () => {
     expect(ticket.unknown).toEqual([]);
   });
 
-  it('sin QR nativo, el tiquete sin QR igual se imprime', () => {
+  it('sin QR nativo, el QR sale como imagen y el resto del tiquete igual', () => {
+    for (const [native, raster] of [
+      [GENERIC_80MM, GENERIC_80MM_RASTER_QR],
+      [GENERIC_58MM, GENERIC_58MM_RASTER_QR],
+    ] as const) {
+      const width = raster.charsPerLine;
+      const withNative = decodeEscPos(renderReceipt(doc, native), { width });
+      const ticket = decodeEscPos(renderReceipt(doc, raster), { width });
+      expect(ticket.qrPrinted).toEqual([]);
+      expect(ticket.rasterImages).toHaveLength(1);
+      expect(ticket.unknown).toEqual([]);
+      expect(ticket.cuts).toBe(1);
+      // Mismo tiquete línea por línea; solo cambia cómo se imprime el QR.
+      const trimmed = (lines: readonly string[]) => lines.map((l) => l.trim());
+      expect(trimmed(ticket.lines)).toEqual(
+        trimmed(withNative.lines).map((l) => (l === '[QR]' ? '[imagen]' : l)),
+      );
+    }
+  });
+
+  it('sin ningún QR, el tiquete sin QR igual se imprime', () => {
     const noQr: PrinterProfile = { ...GENERIC_58MM, qr: 'none' };
     expect(() => renderReceipt({ ...doc, qr: undefined }, noQr)).not.toThrow();
     expect(() => renderReceipt(doc, noQr)).toThrow(/no soporta QR/);

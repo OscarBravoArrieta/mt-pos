@@ -96,7 +96,9 @@ Cuando el código agnóstico necesita algo de un runtime concreto (hash, SQLite,
 
 ### Ayudantes de prueba (`/testing`)
 
-- Los puntos de entrada `/testing` de las librerías (`@mt-pos/pos-hardware/testing`, `@mt-pos/pos-local-db/testing`) solo se importan desde pruebas (`*.spec.ts`, `*.test.ts`), desde otros archivos de `src/testing` y desde `tools/`. Lo hace cumplir `@typescript-eslint/no-restricted-imports` en el `eslint.config.mjs` de la raíz, con el alias y con imports relativos (`../testing`), para que el decodificador ESC/POS o el SQLite de Node no terminen empaquetados en la caja o en el backend.
+- Los puntos de entrada `/testing` de las librerías (`@mt-pos/pos-hardware/testing`, `@mt-pos/pos-local-db/testing`) solo se importan desde pruebas (`*.spec.ts`, `*.test.ts`), desde los `test-setup.ts` de Vitest, desde otros archivos de `src/testing` y desde `tools/`. Lo hace cumplir `@typescript-eslint/no-restricted-imports` en el `eslint.config.mjs` de la raíz, con el alias y con imports relativos (`../testing`), para que el decodificador ESC/POS o el SQLite de Node no terminen empaquetados en la caja o en el backend.
+- Las carpetas `src/testing` sin alias (`libs/backend/tenancy`, `libs/backend/feature-sync`) quedan cubiertas igual: dentro de la librería, por el import relativo; desde otro proyecto, `@nx/enforce-module-boundaries` rechaza la ruta relativa. Hoy solo las usan las pruebas de concepto de `tools/offline-poc/`.
+- `tools/` no es un proyecto de Nx y el CI no lo lintea; su exclusión cuenta solo al correr ESLint desde la raíz.
 - Se usa la versión de typescript-eslint y no `no-restricted-imports`: en flat config, la última configuración de una regla reemplaza a las anteriores, y `agnosticPlatformConfig` ya usa la regla base.
 
 ## 5. TypeScript por runtime

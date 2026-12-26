@@ -71,7 +71,7 @@ Las páginas de bienvenida de Nx se reemplazaron por shells mínimos con su prue
 - En desarrollo, `serve` levanta `app-pos` y abre Electron contra `http://localhost:4200` (variable `POS_DEV_SERVER_URL`).
 - Sin esa variable, carga `dist/apps/app-pos/browser/index.html`. El empaquetado del instalador y el protocolo propio para servir el shell quedan para la prueba de concepto.
 - El `preload` expone dos puentes con `contextBridge`: el de hardware (`HardwarePort`) y el de sync (`mtPosSync`: estado y emparejamiento).
-- El proceso principal corre el sync con la base local cifrada en la carpeta de datos de la caja. Para sincronizar en desarrollo, defina `POS_BACKEND_URL` (p. ej. `http://localhost:3000/api/graphql`); sin ella la caja vende y avisa que falta el servidor. La caja instalada lee `backend.json` en su carpeta de datos (ver `docs/arquitectura.md` §5).
+- El proceso principal corre el sync con la base local cifrada en la carpeta de datos de la caja. Para sincronizar en desarrollo, defina `POS_BACKEND_URL` (p. ej. `http://localhost:3000/api/graphql`); sin ella la caja vende y avisa que falta el servidor. La caja instalada lee `backend.json` en su carpeta de datos (ver `docs/specs/dispositivos.md`, punto 6).
 
 **`app-pos-mobile` (Capacitor).**
 
@@ -188,7 +188,7 @@ Estas decisiones no estaban en `arquitectura.md`. Conviene confirmarlas.
 - **Fuentes de marca.** Acumin Variable Concept, Neuropolitical y Myriad Pro tienen licencia comercial. Hasta licenciarlas para web, se usan las fuentes del sistema.
 - **Pantalla de arranque de Android.** El splash de `app-pos-mobile` sigue siendo el genérico de Capacitor.
 - **Nombres de las apps.** Los nombres de los manifest y de los títulos son provisionales.
-- **Autenticación de `app-admin`:** resuelta el 11 dic 2026 (ver `docs/arquitectura.md` §5, «Login de app-admin» y «Permisos por rol»).
+- **Autenticación de `app-admin`:** resuelta el 11 dic 2026 (ver `docs/specs/permisos.md`, «Login de app-admin» y «Permisos por rol»).
 - **spartan 1.11.** Actualizar `@spartan-ng/brain` cuando la versión se estabilice; cambia su API.
 - **`prisma.config.ts`** para las URLs de migración (Prisma 7).
 - **Librerías restantes de la sección 1:** `pos/hardware`, `backend/authz`. Se crean cuando las pidan las pruebas de concepto.

@@ -2,6 +2,7 @@
 
 POS SaaS para Colombia: minimercados, tiendas, droguerías y restaurantes. Debe vender, imprimir y facturar sin internet, y sincronizar al volver la red.
 Arquitectura completa y el porqué de cada decisión: `docs/arquitectura.md`. Léelo antes de diseñar un módulo nuevo.
+El detalle de cada módulo está en `docs/specs/`: `protocolo-sync.md`, `dispositivos.md`, `tenancy.md`, `permisos.md`, `inventario.md` y `motor-impuestos.md`. Una decisión nueva va en la spec de su módulo; `docs/arquitectura.md` queda como visión general.
 
 ## Estado actual
 
@@ -72,6 +73,6 @@ Arquitectura completa y el porqué de cada decisión: `docs/arquitectura.md`. L�
 ## Al trabajar
 
 - Si un cambio toca una de las reglas anteriores, detente y pregunta antes de seguir.
-- Si una decisión no está en `docs/arquitectura.md`, propónla y pide confirmación; no la inventes en silencio.
+- Si una decisión no está en `docs/arquitectura.md` ni en `docs/specs/`, propónla y pide confirmación; no la inventes en silencio.
 - Pendientes externos que pueden cambiar el diseño fiscal: numeración en contingencia y datos mínimos del comprador (asesor tributario); si el proveedor acepta el CUDE calculado en la caja.
 - El plan de hooks, subagentes y skills está en docs/claude-code.md. Si una instrucción se repite, propón convertirla en skill o hook según ese documento.

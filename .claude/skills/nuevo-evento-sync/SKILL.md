@@ -5,7 +5,7 @@ description: Agrega un evento de sincronización caja → nube (SaleCompleted, S
 
 # Nuevo evento de sincronización
 
-Todo lo que pasa en la caja llega a la nube como un **evento inmutable** del outbox. Protocolo completo: `docs/arquitectura.md` §2. Esta skill protege las reglas 1 a 6 de `CLAUDE.md`.
+Todo lo que pasa en la caja llega a la nube como un **evento inmutable** del outbox. Protocolo completo: `docs/specs/protocolo-sync.md`. Esta skill protege las reglas 1 a 6 de `CLAUDE.md`.
 
 Ya existen y no se reescriben:
 
@@ -106,7 +106,7 @@ Prohibido:
 - leer `next_number` por fuera del `tx`: dos cobros seguidos sacarían el mismo consecutivo;
 - llamar a la red o al hardware dentro de la transacción o en el camino de la venta (reglas 1 y 11). Si la impresora no tiene papel, la venta no se deshace: el trabajo queda en `print_job` y se reintenta;
 - hacer `UPDATE` o `DELETE` sobre ventas, líneas, pagos, kardex, movimientos de caja o documentos fiscales (regla 2). Una corrección es un evento nuevo (`SaleReturned`, `CashAdjustmentRecorded`);
-- escribir el saldo de stock: se registra un movimiento (`InventoryMovement`) y, en la misma transacción del handler, se llama `applyStockMovements` de `libs/backend/feature-sync` con esos movimientos. Ningún handler escribe `StockBalance` por su cuenta (regla 5; docs/arquitectura.md §2, «Saldo de inventario»).
+- escribir el saldo de stock: se registra un movimiento (`InventoryMovement`) y, en la misma transacción del handler, se llama `applyStockMovements` de `libs/backend/feature-sync` con esos movimientos. Ningún handler escribe `StockBalance` por su cuenta (regla 5; docs/specs/inventario.md, «Saldo de inventario»).
 
 Si el caso de uso necesita la hora, recíbela de `ctx.now()`; no uses `new Date()` suelto.
 
@@ -130,7 +130,7 @@ El worker de la caja arma cada evento con `readOutboxEvent(fila)`, que le une `l
 - El `FAILED` se registra solo si no existe la fila (`createMany` con `skipDuplicates`), fuera de la transacción que falló; nunca sobrescribe un `APPLIED`.
 - Prueba obligatoria: dos pushes en paralelo del mismo evento aplican una sola vez.
 
-Errores al aplicar (implementado en `libs/backend/feature-sync/src/lib/sync-push.service.ts`; decisiones en `docs/arquitectura.md` §2):
+Errores al aplicar (implementado en `libs/backend/feature-sync/src/lib/sync-push.service.ts`; decisiones en `docs/specs/protocolo-sync.md`):
 
 - **Referencia inexistente (P2003):** casi siempre es orden de llegada (el turno se abrió offline y su evento aún no se aplica). Se responde `FAILED` con `MISSING_DEPENDENCY` y se reintenta; a las 24 horas del primer intento pasa a revisión (`REJECTED`, `DEPENDENCY_TIMEOUT`).
 - **Llave única de negocio repetida:** se decide en el handler, no rechazando el evento. Por ejemplo, un consecutivo DIAN repetido aplica la venta y el inventario, y deja solo el documento fiscal como incidencia en `SyncConflict`.
@@ -183,7 +183,7 @@ Las pruebas pueden usar módulos de Node aunque la librería sea `platform:agnos
 
 ## Decisiones del protocolo
 
-Cerradas (ver `docs/arquitectura.md` §2):
+Cerradas (ver `docs/specs/protocolo-sync.md`):
 
 - **Lote de `syncPush`:** `SyncPushRequest` y `SyncPushResponse` en `libs/shared/contracts/src/lib/sync-push.ts`. El desfase de reloj compara `deviceSentAt` con `serverTime`, nunca `occurredAt`.
 - **Caja que pierde su base:** se vuelve a enrolar con otro `terminalId`, nueva secuencia y nuevo rango DIAN. Nunca se siembra `local_seq`.

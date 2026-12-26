@@ -117,4 +117,4 @@ Reglas para el flujo de venta (se aplican cuando se construya la venta):
 - [ ] **Cola de impresión persistente con reintentos** y configuración de impresoras en la base local, con su pantalla (§3).
 - [ ] **Registro de cada apertura del cajón sin venta**, con usuario y motivo, y el permiso correspondiente (§3).
 - [ ] **Política de seguridad de contenido (CSP)** para el shell de la caja en Electron, cuando se defina el empaquetado.
-- [ ] **Regla de lint** que impida importar `@mt-pos/pos-hardware/testing` fuera de pruebas y herramientas.
+- [x] **Regla de lint** que impida importar `@mt-pos/pos-hardware/testing` fuera de pruebas y herramientas (26 dic 2026): `@typescript-eslint/no-restricted-imports` en `eslint.config.mjs`, para todos los `/testing` de las librerías. Ver `docs/configuracion-librerias.md` §4.

@@ -207,6 +207,42 @@ export default [
     },
   },
   {
+    // Los puntos de entrada `/testing` de las librerías (p. ej.
+    // `@mt-pos/pos-hardware/testing`, `@mt-pos/pos-local-db/testing`) traen
+    // ayudantes de prueba: el decodificador ESC/POS, SQLite de Node... No
+    // pueden llegar al código que se empaqueta en la caja o en el backend.
+    // Solo los importan las pruebas, los `test-setup.ts` de Vitest, otros
+    // ayudantes de `src/testing` y las herramientas de `tools/` (p. ej. la
+    // impresora virtual). `tools/` no es un proyecto de Nx: el CI no lo
+    // lintea; la exclusión cuenta al correr ESLint desde la raíz.
+    // Se usa la versión de typescript-eslint para no pisar el
+    // `no-restricted-imports` de `agnosticPlatformConfig`: en flat config, la
+    // última configuración de una regla reemplaza a las anteriores.
+    files: ['**/*.ts', '**/*.tsx', '**/*.cts', '**/*.mts'],
+    ignores: [
+      '**/*.spec.ts',
+      '**/*.test.ts',
+      '**/test-setup.ts',
+      '**/src/testing/**',
+      'tools/**',
+    ],
+    rules: {
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              // Alias (`@mt-pos/<lib>/testing`) e imports relativos (`../testing`).
+              regex: '^(@mt-pos/[^/]+|\\.{1,2}(/\\.\\.)*)/testing(/|$)',
+              message:
+                'Los ayudantes de `/testing` son solo para pruebas y tools/; no se empaquetan con la app.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     files: [
       '**/*.ts',
       '**/*.tsx',

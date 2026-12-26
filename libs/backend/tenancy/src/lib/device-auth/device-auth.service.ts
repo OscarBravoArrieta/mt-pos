@@ -34,6 +34,7 @@ import {
 import {
   type DeviceRegistry,
   isUuid,
+  type RedemptionResult,
   type RevocationResult,
 } from './device-registry';
 import type { TerminalProgress } from './terminal-progress';
@@ -260,6 +261,20 @@ export async function revokeDevice(
   return { result, tenantId: tenant.id };
 }
 
+/** Qué debe hacer soporte con cada canje rechazado (va al log del servidor). */
+const REDEMPTION_HINTS: Readonly<
+  Record<Exclude<RedemptionResult['outcome'], 'PAIRED'>, string>
+> = {
+  INVALID_CODE: 'Código inexistente, vencido o ya usado: emita otro.',
+  TENANT_NOT_ACTIVE: 'El comercio no está activo: reactívelo antes de emparejar.',
+  ALREADY_PAIRED:
+    'La terminal ya tiene una caja activa: use --replace o revóquela antes.',
+  TERMINAL_MISMATCH:
+    'La caja tiene la base local de otra terminal: emita el código para esa terminal.',
+  REPLACE_WITHOUT_LOCAL_DATA:
+    'La terminal ya tuvo una caja y esta no trae su base local: otro código no sirve; enrólela como terminal nueva.',
+};
+
 export class DeviceAuthService {
   constructor(
     private readonly registry: DeviceRegistry,
@@ -293,9 +308,12 @@ export class DeviceAuthService {
       now,
     });
     if (result.outcome !== 'PAIRED') {
+      // A la caja le llega solo PAIRING_CODE_INVALID (las versiones
+      // anteriores no conocen otro código, regla 12); el motivo y qué hacer
+      // quedan en el log para soporte (revisión del PR #28).
       throw new DeviceAuthError(
         'PAIRING_CODE_INVALID',
-        `Canje: ${result.outcome}`,
+        `Canje: ${result.outcome}. ${REDEMPTION_HINTS[result.outcome]}`,
       );
     }
     return {

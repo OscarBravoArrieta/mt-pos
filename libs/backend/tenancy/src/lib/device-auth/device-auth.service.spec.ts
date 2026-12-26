@@ -303,6 +303,12 @@ describe('DeviceAuthService.pair', () => {
     const { code } = await issue({ replace: true });
     // Sin terminal: la caja perdió su base. Debe enrolarse como terminal nueva.
     await expectAuthError(service.pair(pairing(code)), 'PAIRING_CODE_INVALID');
+    // El log le dice a soporte qué hacer; a la caja solo le llega el código.
+    await expect(service.pair(pairing(code))).rejects.toMatchObject({
+      reason: expect.stringMatching(
+        /^Canje: REPLACE_WITHOUT_LOCAL_DATA\. .*enrólela como terminal nueva/,
+      ),
+    });
     // La caja original no perdió su credencial.
     await expect(
       service.issueToken({ ...first, appVersion: '0.1.0' }),

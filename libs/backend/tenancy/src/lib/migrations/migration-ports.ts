@@ -31,6 +31,8 @@ export interface TenantOutcome {
   readonly durationMs: number;
   /** Sin URLs ni hosts (regla 13). */
   readonly error?: string;
+  /** Datos por revisar hallados después de migrar (`tenant-data-review.ts`). */
+  readonly reviewFindings?: readonly string[];
 }
 
 /** Plano de control: tenants, corridas y versión de esquema. */
@@ -38,6 +40,11 @@ export interface MigrationStore {
   listTargets(): Promise<readonly MigrationTarget[]>;
   /** Corridas sin terminar (otra en curso o una que se cayó). */
   unfinishedRuns(): Promise<readonly { id: string; startedAt: Date }[]>;
+  /**
+   * Qué le falta al plano de control para registrar la corrida (p. ej. una
+   * migración suya sin aplicar), o `null`. Se mira antes de tocar bases.
+   */
+  schemaProblem(): Promise<string | null>;
   createRun(input: {
     readonly targetVersion: string;
     readonly description: string | null;
@@ -69,10 +76,19 @@ export interface DeployResult {
 }
 
 /** Aplica y verifica migraciones en la base de un tenant. */
-export interface MigrationRunner {
+export interface MigrationApplier {
   deploy(directUrl: string): Promise<DeployResult>;
   /** Migraciones terminadas en la base (`_prisma_migrations`). */
   appliedMigrations(directUrl: string): Promise<ReadonlySet<string>>;
+}
+
+/** Lo del job por oleadas: aplicar, verificar y revisar los datos. */
+export interface MigrationRunner extends MigrationApplier {
+  /**
+   * Datos que alguien debe revisar (`TENANT_DATA_CHECKS`), una línea por
+   * hallazgo. Se llama después de migrar y verificar.
+   */
+  reviewData(directUrl: string): Promise<readonly string[]>;
 }
 
 /** La cadena directa de un tenant (`ControlPlaneTenantResolver`). */

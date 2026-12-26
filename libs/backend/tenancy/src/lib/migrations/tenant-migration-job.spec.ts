@@ -49,6 +49,10 @@ class FakeStore implements MigrationStore {
   async unfinishedRuns() {
     return this.unfinished;
   }
+  problem: string | null = null;
+  async schemaProblem() {
+    return this.problem;
+  }
   async createRun(input: { tenants: readonly PlannedTenant[] }) {
     const runId = `run-${this.runs.length + 1}`;
     this.runs.push({ id: runId, plan: input.tenants });
@@ -101,6 +105,16 @@ class FakeRunner implements MigrationRunner {
   }
   async appliedMigrations(url: string) {
     return new Set(this.applied(new URL(url).hostname));
+  }
+  /** Hallazgos de la revisión por tenant (o un error al revisar). */
+  findings: (tenantId: string) => readonly string[] | Error = () => [];
+  reviewed: string[] = [];
+  async reviewData(url: string) {
+    const tenantId = new URL(url).hostname;
+    this.reviewed.push(tenantId);
+    const result = this.findings(tenantId);
+    if (result instanceof Error) throw result;
+    return result;
   }
 }
 
@@ -346,5 +360,64 @@ describe('sanitize', () => {
     expect(
       summarizeFailure(`Error: ${'x'.repeat(2000)}`).length,
     ).toBeLessThanOrEqual(500);
+  });
+});
+
+describe('TenantMigrationJob: revisión de datos después de migrar', () => {
+  it('registra lo hallado sin marcar falla ni detener la ola', async () => {
+    const store = new FakeStore(targets(25));
+    const runner = new FakeRunner();
+    const finding =
+      'Rangos DIAN solapados (pudieron repetir consecutivos): POS_EQUIVALENT SETP: a (1-100) y b (50-200)';
+    runner.findings = (tenantId) => (tenantId === id(0) ? [finding] : []);
+    const log: string[] = [];
+    const report = await job(store, runner, log).run(base);
+
+    expect(report.failed).toEqual([]);
+    expect(report.succeeded).toHaveLength(25);
+    expect(report.needsReview).toEqual([
+      { tenantId: id(0), findings: [finding] },
+    ]);
+    expect(store.outcomes.get(id(0))).toMatchObject({
+      state: 'SUCCEEDED',
+      reviewFindings: [finding],
+    });
+    expect(store.outcomes.get(id(1))?.reviewFindings).toEqual([]);
+    expect(log).toContain(`    POR REVISAR: ${finding}`);
+  });
+
+  it('si la revisión falla, queda como hallazgo sin datos de conexión y el tenant sigue migrado', async () => {
+    const store = new FakeStore(targets(1));
+    const runner = new FakeRunner();
+    // Así da `pg` el error: con la IP y el puerto, sin URL.
+    runner.findings = () => new Error('connect ECONNREFUSED 52.14.201.7:5432');
+    const report = await job(store, runner).run(base);
+
+    expect(report.succeeded).toEqual([id(0)]);
+    const [finding] = report.needsReview[0]?.findings ?? [];
+    expect(finding).toMatch(/^No se pudieron revisar los datos/);
+    expect(finding).not.toMatch(/52\.14|5432/);
+    expect(store.versions.get(id(0))).toBe(TARGET);
+  });
+
+  it('no revisa un tenant cuya migración falló', async () => {
+    const store = new FakeStore(targets(1));
+    const runner = new FakeRunner(() => ({ ok: false, message: 'boom' }));
+    const report = await job(store, runner).run(base);
+
+    expect(report.failed).toHaveLength(1);
+    expect(runner.reviewed).toEqual([]);
+    expect(report.needsReview).toEqual([]);
+  });
+
+  it('si al plano de control le falta su migración, no toca ninguna base', async () => {
+    const store = new FakeStore(targets(3));
+    store.problem = 'Al plano de control le falta la migración 20261223130000_migration_review';
+    const runner = new FakeRunner();
+    await expect(job(store, runner).run(base)).rejects.toThrow(
+      /20261223130000_migration_review/,
+    );
+    expect(runner.deployed).toEqual([]);
+    expect(store.runs).toEqual([]);
   });
 });

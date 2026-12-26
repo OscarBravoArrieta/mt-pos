@@ -59,6 +59,14 @@ Si falla, el tenant queda en `PROVISIONING` y repetir el comando sigue desde el 
   - **Registro:** cada corrida queda en `MigrationRun` / `MigrationRunTenant`, con errores sin datos de conexión.
   - **TLS:** la cadena entra al CLI de Prisma por el entorno del proceso hijo, nunca por argumentos, con `sslmode=require&sslaccept=strict`, porque el motor de Prisma no entiende `verify-full`.
   - **Código de salida:** 0 sin fallas, 1 con fallas, 2 por configuración inválida.
+  - **Revisión de datos (decidido el 23 dic 2026, revisión del PR #41).** Una migración expand no corrige datos viejos que violan una regla nueva: fallar detendría la oleada, y corregirlos a ciegas puede ser peor. Los avisos de Postgres (`RAISE WARNING`) no salen de `prisma migrate deploy`. Por eso, después de migrar y verificar cada tenant, el job corre las consultas de `tenant-data-review.ts` (`TENANT_DATA_CHECKS`) y guarda lo hallado en `MigrationRunTenant.reviewFindings` (migración del plano de control `20261223130000_migration_review`).
+    - Un hallazgo no hace fallar al tenant ni detiene la ola, y el código de salida no cambia. El comando lista al final los tenants con datos por revisar, y el log los marca con «POR REVISAR».
+    - Si la revisión misma falla, queda como hallazgo («No se pudieron revisar los datos»), sin datos de conexión.
+    - Hasta 20 hallazgos por consulta, los más nuevos primero; si se llega al tope, una línea lo dice.
+    - Un hallazgo se da por revisado cerrando lo que señala (`active = false`): deja de salir en las corridas siguientes, para que los nuevos no se pierdan entre los mismos de siempre.
+    - La revisión tiene tope (30 s para conectar, 60 s por consulta): si se vence, queda como hallazgo y el tenant no se queda en `RUNNING`.
+    - Antes de tocar bases, el job comprueba que el plano de control tenga `reviewFindings`; si falta su migración, no arranca (código de salida 2). Los errores de `pg` traen la IP del servidor: se redacta como las URLs y los hosts.
+    - Hoy revisa rangos DIAN solapados y rangos que perdieron su terminal (docs/specs/protocolo-sync.md, «Rangos que no se parten ni se solapan»). Toda migración que deje datos viejos sin corregir agrega aquí su consulta.
 - Toda migración sigue el patrón _expand/contract_: primero se agrega, luego se migra el código y al final se elimina lo viejo. Es obligatorio porque habrá cajas offline con versiones anteriores de la app sincronizando contra el esquema nuevo.
 - El protocolo de sync lleva versión. El backend acepta al menos la versión anterior del cliente POS.
 

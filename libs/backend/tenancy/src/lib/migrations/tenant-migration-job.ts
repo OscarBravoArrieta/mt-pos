@@ -9,6 +9,9 @@
  * 4. Cada tenant: `migrate deploy` con la cadena directa, reintento ante
  *    `P1001` (cómputo despertando) y verificación por nombre de migración.
  * 5. Si algo falla en una ola, no sigue: lo pendiente queda `SKIPPED`.
+ * 6. Tras migrar, busca datos viejos que alguien debe revisar
+ *    (`tenant-data-review.ts`) y los registra. No hacen fallar el tenant ni
+ *    detienen la ola.
  *
  * Toda migración sigue expand/contract (regla 12): mientras corre el job,
  * conviven bases en dos versiones y cajas offline con apps anteriores.
@@ -55,6 +58,11 @@ export interface MigrationJobReport {
   readonly plan: readonly PlannedTenant[];
   readonly succeeded: readonly string[];
   readonly failed: readonly { tenantId: string; error: string }[];
+  /** Migrados con datos por revisar (`MigrationRunTenant.reviewFindings`). */
+  readonly needsReview: readonly {
+    tenantId: string;
+    findings: readonly string[];
+  }[];
   /** Ya actualizados más los que no se migraron al detenerse. */
   readonly skipped: number;
   /** Se detuvo antes de terminar todas las olas. */
@@ -104,6 +112,7 @@ export class TenantMigrationJob {
       plan,
       succeeded: [],
       failed: [],
+      needsReview: [],
       skipped: plan.length - pending.length,
       aborted: false,
     };
@@ -117,6 +126,11 @@ export class TenantMigrationJob {
       );
     }
 
+    // Sin esto, el primer tenant migraría y su registro fallaría, dejando
+    // bases migradas en RUNNING.
+    const problem = await this.deps.store.schemaProblem();
+    if (problem) throw new MigrationJobError(problem);
+
     const runId = await this.deps.store.createRun({
       targetVersion,
       description: options.description ?? null,
@@ -125,6 +139,8 @@ export class TenantMigrationJob {
     });
     const succeeded: string[] = [];
     const failed: { tenantId: string; error: string }[] = [];
+    const needsReview: { tenantId: string; findings: readonly string[] }[] =
+      [];
     let aborted = false;
     try {
       for (const wave of [1, 2] as const) {
@@ -138,8 +154,12 @@ export class TenantMigrationJob {
             migrations,
             options,
           );
-          if (result.ok) succeeded.push(tenantId);
-          else {
+          if (result.ok) {
+            succeeded.push(tenantId);
+            if (result.findings.length) {
+              needsReview.push({ tenantId, findings: result.findings });
+            }
+          } else {
             waveFailures++;
             failed.push({ tenantId, error: result.error });
           }
@@ -159,7 +179,16 @@ export class TenantMigrationJob {
       if (notRun) this.log(`${notRun} tenants quedaron sin migrar (SKIPPED)`);
     }
     const skipped = plan.length - succeeded.length - failed.length;
-    return { runId, targetVersion, plan, succeeded, failed, skipped, aborted };
+    return {
+      runId,
+      targetVersion,
+      plan,
+      succeeded,
+      failed,
+      needsReview,
+      skipped,
+      aborted,
+    };
   }
 
   private async migrateTenant(
@@ -167,12 +196,15 @@ export class TenantMigrationJob {
     tenantId: string,
     migrations: readonly string[],
     options: MigrationJobOptions,
-  ): Promise<{ ok: true } | { ok: false; error: string }> {
+  ): Promise<
+    { ok: true; findings: readonly string[] } | { ok: false; error: string }
+  > {
     const { store, runner, resolver } = this.deps;
     const startedAt = this.now();
     await store.markRunning(runId, tenantId, startedAt);
     let error: string | undefined;
     let attempts = 0;
+    let findings: readonly string[] = [];
     try {
       const url = await resolver.resolveDirectDatabaseUrl(tenantId);
       ({ error, attempts } = await applyMigrations(runner, url, migrations, {
@@ -180,6 +212,7 @@ export class TenantMigrationJob {
         retryDelayMs: options.retryDelayMs,
         sleep: this.sleep,
       }));
+      if (!error) findings = await this.reviewData(url);
     } catch (caught) {
       // El resolver: solo el tipo y un mensaje limpio.
       error = describeError(caught);
@@ -203,6 +236,7 @@ export class TenantMigrationJob {
       startedAt,
       finishedAt,
       durationMs,
+      reviewFindings: findings,
     });
     await store.recordSchemaVersion(
       tenantId,
@@ -210,7 +244,22 @@ export class TenantMigrationJob {
       finishedAt,
     );
     this.log(`  ${tenantId}: ok en ${durationMs} ms${retries}`);
-    return { ok: true };
+    for (const finding of findings) {
+      this.log(`    POR REVISAR: ${finding}`);
+    }
+    return { ok: true, findings };
+  }
+
+  /**
+   * Datos por revisar. Si la revisión misma falla, queda como hallazgo: la
+   * migración ya terminó bien y no se marca como fallida.
+   */
+  private async reviewData(url: string): Promise<readonly string[]> {
+    try {
+      return await this.deps.runner.reviewData(url);
+    } catch (caught) {
+      return [`No se pudieron revisar los datos: ${describeError(caught)}`];
+    }
   }
 }
 

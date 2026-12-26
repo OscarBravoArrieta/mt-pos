@@ -13,7 +13,9 @@ import { join } from 'node:path';
 import { BadRequestException } from '@nestjs/common';
 import {
   EnvSingleTenantResolver,
+  checkFindings,
   POC_TENANT_ID,
+  TENANT_DATA_CHECKS,
   TenantPrismaService,
   type TenantPrismaClient,
 } from '@mt-pos/backend-tenancy';
@@ -48,6 +50,7 @@ async function changeLogTriggers(): Promise<{
   users: boolean;
   rangeMoves: boolean;
   rangeKeepsTerminal: boolean;
+  rangeFixed: boolean;
 }> {
   const cls = { get: () => POC_TENANT_ID } as unknown as ClsService;
   const probe = new TenantPrismaService(
@@ -60,7 +63,7 @@ async function changeLogTriggers(): Promise<{
       SELECT tgname FROM pg_trigger
       WHERE tgname IN ('ProductVariant_change_log', 'ProductTax_change_log',
                        'Barcode_change_log', 'User_change_log',
-                       'NumberingRange_keep_terminal')`;
+                       'NumberingRange_keep_terminal', 'NumberingRange_fixed')`;
     const names = new Set(rows.map((r) => r.tgname));
     // 20261217170000_change_log_range_moves solo cambia el cuerpo de la función.
     const [moves] = await prisma.$queryRaw<{ found: boolean }[]>`
@@ -76,6 +79,7 @@ async function changeLogTriggers(): Promise<{
       users: names.has('User_change_log'),
       rangeMoves: moves?.found === true,
       rangeKeepsTerminal: names.has('NumberingRange_keep_terminal'),
+      rangeFixed: names.has('NumberingRange_fixed'),
     };
   } finally {
     await probe.onModuleDestroy();
@@ -91,6 +95,7 @@ const triggers = hasDatabase
       users: false,
       rangeMoves: false,
       rangeKeepsTerminal: false,
+      rangeFixed: false,
     };
 const migrated = triggers.base;
 if (hasDatabase && !migrated) {
@@ -119,6 +124,11 @@ if (
 ) {
   console.warn(
     'syncPull: se saltan las pruebas de rangos y terminales; faltan las migraciones 20261217170000_change_log_range_moves y 20261217180000_numbering_range_keeps_terminal en la base de TENANT_DATABASE_URL.',
+  );
+}
+if (hasDatabase && migrated && !triggers.rangeFixed) {
+  console.warn(
+    'syncPull: se saltan las pruebas de rangos que no se parten; falta la migración 20261223120000_numbering_range_fixed en la base de TENANT_DATABASE_URL.',
   );
 }
 
@@ -296,18 +306,21 @@ describe.skipIf(!migrated)('syncPull contra la base real', () => {
       const lastOf = (changes: SyncChange[], entity: string, id: string) =>
         changes.filter((c) => c.entity === entity && c.entityId === id).at(-1);
 
-      async function newRange(terminalId: string | null) {
+      async function newRange(
+        terminalId: string | null,
+        range: { prefix?: string; rangeFrom?: number; rangeTo?: number } = {},
+      ) {
         const id = newId();
         await prisma.numberingRange.create({
           data: {
             id,
             terminalId,
             documentType: 'POS_EQUIVALENT',
-            prefix: `M${id.slice(-8).toUpperCase()}`,
+            prefix: range.prefix ?? `M${id.slice(-8).toUpperCase()}`,
             resolutionNumber: 'POC-0001',
             resolutionDate: new Date('2026-01-01T05:00:00Z'),
-            rangeFrom: 1,
-            rangeTo: 10,
+            rangeFrom: range.rangeFrom ?? 1,
+            rangeTo: range.rangeTo ?? 10,
             nextNumber: 1,
             validFrom: new Date('2026-01-01T05:00:00Z'),
             validTo: new Date('2027-12-31T05:00:00Z'),
@@ -359,21 +372,6 @@ describe.skipIf(!migrated)('syncPull contra la base real', () => {
         expect(range.terminalId).toBe(terminal.terminalId);
       });
 
-      it('si se borra su terminal, el rango queda sin terminal y no vuelve a llegarle a nadie con datos', async () => {
-        const gone = await createTerminal(prisma, 'Caja que se borra');
-        const since = await latestVersion();
-        await prisma.terminal.delete({ where: { id: gone.terminalId } });
-
-        const range = await prisma.numberingRange.findUniqueOrThrow({
-          where: { id: gone.numberingRangeId },
-        });
-        expect(range.terminalId).toBeNull();
-        const page = await pullAll(terminal.terminalId, since);
-        expect(
-          lastOf(page.changes, 'NumberingRange', gone.numberingRangeId),
-        ).toMatchObject({ data: null });
-      });
-
       it('una terminal que cambia de sucursal recibe sus rangos en la carga desde 0', async () => {
         const moved = await createTerminal(prisma, 'Caja que se muda');
         const branch = await prisma.branch.create({
@@ -394,6 +392,274 @@ describe.skipIf(!migrated)('syncPull contra la base real', () => {
             ?.data,
         ).toMatchObject({ prefix: moved.prefix, active: true });
       });
+      describe.skipIf(!triggers.rangeFixed)(
+        'rangos que no se parten ni se solapan',
+        () => {
+          const uniquePrefix = () => `F${newId().slice(-8).toUpperCase()}`;
+          const NOT_IN_USE = /ya está asignado o tiene documentos fiscales/;
+
+          it('una terminal con rangos no se borra (RESTRICT): su rango no queda libre para otra', async () => {
+            const kept = await createTerminal(prisma, 'Caja que no se borra');
+            await expect(
+              prisma.terminal.delete({ where: { id: kept.terminalId } }),
+            ).rejects.toThrow(/NumberingRange_terminalId_fkey|Foreign key/i);
+            const range = await prisma.numberingRange.findUniqueOrThrow({
+              where: { id: kept.numberingRangeId },
+            });
+            expect(range.terminalId).toBe(kept.terminalId);
+            const [fk] = await prisma.$queryRaw<{ confdeltype: string }[]>`
+              SELECT confdeltype::text AS confdeltype FROM pg_constraint
+              WHERE conname = 'NumberingRange_terminalId_fkey'`;
+            expect(fk?.confdeltype).toBe('r');
+          });
+
+          it('rechaza un rango que se solapa con otro del mismo tipo y prefijo, aunque esté cerrado', async () => {
+            const prefix = uniquePrefix();
+            const closed = await newRange(terminal.terminalId, {
+              prefix,
+              rangeFrom: 1,
+              rangeTo: 100,
+            });
+            await prisma.numberingRange.update({
+              where: { id: closed },
+              data: { active: false },
+            });
+            // «Cerrar y crear otro» con números del cerrado: se rechaza.
+            for (const [rangeFrom, rangeTo] of [
+              [50, 200],
+              [1, 1],
+              [100, 100],
+            ] as const) {
+              await expect(
+                newRange(other.terminalId, { prefix, rangeFrom, rangeTo }),
+              ).rejects.toThrow(/se solapa/);
+            }
+            // El mismo prefijo en minúsculas o con espacios también choca.
+            await expect(
+              newRange(other.terminalId, {
+                prefix: ` ${prefix.toLowerCase()} `,
+                rangeFrom: 90,
+                rangeTo: 95,
+              }),
+            ).rejects.toThrow(/se solapa/);
+            // Contiguo, otro prefijo u otro tipo de documento: se permite.
+            await newRange(other.terminalId, {
+              prefix,
+              rangeFrom: 101,
+              rangeTo: 200,
+            });
+            await newRange(other.terminalId, { rangeFrom: 1, rangeTo: 100 });
+            await prisma.numberingRange.create({
+              data: {
+                id: newId(),
+                documentType: 'INVOICE',
+                prefix,
+                resolutionNumber: 'POC-0002',
+                resolutionDate: new Date('2026-01-01T05:00:00Z'),
+                rangeFrom: 1,
+                rangeTo: 100,
+                nextNumber: 1,
+                validFrom: new Date('2026-01-01T05:00:00Z'),
+                validTo: new Date('2027-12-31T05:00:00Z'),
+              },
+            });
+          });
+
+          it('dos rangos solapados creados a la vez: entra uno solo', async () => {
+            const prefix = uniquePrefix();
+            const results = await Promise.allSettled([
+              newRange(terminal.terminalId, { prefix, rangeFrom: 1, rangeTo: 50 }),
+              newRange(other.terminalId, { prefix, rangeFrom: 40, rangeTo: 90 }),
+            ]);
+            expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+            expect(
+              await prisma.numberingRange.count({ where: { prefix } }),
+            ).toBe(1);
+          });
+
+          it('un rango asignado no se parte: no cambia tipo, prefijo ni inicio, no baja su tope y no se borra', async () => {
+            const prefix = uniquePrefix();
+            const rangeId = await newRange(terminal.terminalId, {
+              prefix,
+              rangeFrom: 1,
+              rangeTo: 100,
+            });
+            for (const data of [
+              { id: newId() },
+              { rangeTo: 50 },
+              { rangeFrom: 51 },
+              { prefix: uniquePrefix() },
+              { documentType: 'INVOICE' as const },
+            ]) {
+              await expect(
+                prisma.numberingRange.update({ where: { id: rangeId }, data }),
+              ).rejects.toThrow(NOT_IN_USE);
+            }
+            await expect(
+              prisma.numberingRange.delete({ where: { id: rangeId } }),
+            ).rejects.toThrow(NOT_IN_USE);
+            // Se cierra, y el tope puede subir si no choca con otro.
+            await prisma.numberingRange.update({
+              where: { id: rangeId },
+              data: { active: false, rangeTo: 150 },
+            });
+            expect(
+              await prisma.numberingRange.findUniqueOrThrow({
+                where: { id: rangeId },
+              }),
+            ).toMatchObject({ prefix, rangeFrom: 1, rangeTo: 150, active: false });
+          });
+
+          it('se cierra mandando la fila completa aunque ya se solapara con otro (de antes de la migración)', async () => {
+            const prefix = uniquePrefix();
+            const first = await newRange(terminal.terminalId, {
+              prefix,
+              rangeFrom: 1,
+              rangeTo: 100,
+            });
+            const second = await newRange(other.terminalId, {
+              prefix,
+              rangeFrom: 101,
+              rangeTo: 200,
+            });
+            // Solape heredado, armado sin el trigger.
+            await prisma.$transaction([
+              prisma.$executeRaw`ALTER TABLE "NumberingRange" DISABLE TRIGGER "NumberingRange_fixed"`,
+              prisma.$executeRaw`UPDATE "NumberingRange" SET "rangeFrom" = 50 WHERE "id" = ${second}::uuid`,
+              prisma.$executeRaw`ALTER TABLE "NumberingRange" ENABLE TRIGGER "NumberingRange_fixed"`,
+            ]);
+            expect(
+              (await reviewFindings()).some(
+                (f) =>
+                  f.startsWith('Rangos DIAN solapados') &&
+                  f.includes(first) &&
+                  f.includes(second),
+              ),
+            ).toBe(true);
+            // El libre que se solapa no se entrega a otra caja.
+            const free = await newRange(null, {
+              prefix,
+              rangeFrom: 201,
+              rangeTo: 300,
+            });
+            await prisma.$transaction([
+              prisma.$executeRaw`ALTER TABLE "NumberingRange" DISABLE TRIGGER "NumberingRange_fixed"`,
+              prisma.$executeRaw`UPDATE "NumberingRange" SET "rangeFrom" = 150 WHERE "id" = ${free}::uuid`,
+              prisma.$executeRaw`ALTER TABLE "NumberingRange" ENABLE TRIGGER "NumberingRange_fixed"`,
+            ]);
+            await expect(
+              prisma.numberingRange.update({
+                where: { id: free },
+                data: { terminalId: other.terminalId },
+              }),
+            ).rejects.toThrow(/se solapa/);
+            await prisma.numberingRange.update({
+              where: { id: first },
+              data: { prefix, rangeFrom: 1, rangeTo: 100, active: false },
+            });
+            expect(
+              (await prisma.numberingRange.findUniqueOrThrow({ where: { id: first } }))
+                .active,
+            ).toBe(false);
+          });
+
+          /** Lo que el job de migraciones registraría para revisión. */
+          async function reviewFindings(): Promise<string[]> {
+            const findings: string[] = [];
+            for (const check of TENANT_DATA_CHECKS) {
+              const rows = await prisma.$queryRawUnsafe<{ detail: string }[]>(
+                check.sql,
+              );
+              findings.push(...checkFindings(check, rows.map((r) => r.detail)));
+            }
+            return findings;
+          }
+
+          it('assignedAt nace con la primera terminal y no se borra', async () => {
+            const assigned = await newRange(terminal.terminalId);
+            const free = await newRange(null);
+            const read = (id: string) =>
+              prisma.numberingRange.findUniqueOrThrow({ where: { id } });
+            expect((await read(assigned)).assignedAt).toBeInstanceOf(Date);
+            expect((await read(free)).assignedAt).toBeNull();
+            await prisma.numberingRange.update({
+              where: { id: free },
+              data: { terminalId: other.terminalId },
+            });
+            const marked = (await read(free)).assignedAt;
+            expect(marked).toBeInstanceOf(Date);
+            // Hora UTC, como la guarda Prisma: no a horas de distancia.
+            expect(Math.abs(Date.now() - (marked as Date).getTime())).toBeLessThan(
+              10 * 60_000,
+            );
+            await expect(
+              prisma.numberingRange.update({
+                where: { id: free },
+                data: { assignedAt: null },
+              }),
+            ).rejects.toThrow(/assignedAt no cambia/);
+          });
+
+          it('un rango que perdió su terminal (antes del RESTRICT) no se reasigna ni se borra, y la revisión lo lista', async () => {
+            const orphan = await newRange(terminal.terminalId);
+            // Como el ON DELETE SET NULL de antes, sin los triggers.
+            await prisma.$transaction([
+              prisma.$executeRaw`ALTER TABLE "NumberingRange" DISABLE TRIGGER "NumberingRange_fixed"`,
+              prisma.$executeRaw`ALTER TABLE "NumberingRange" DISABLE TRIGGER "NumberingRange_keep_terminal"`,
+              prisma.$executeRaw`UPDATE "NumberingRange" SET "terminalId" = NULL WHERE "id" = ${orphan}::uuid`,
+              prisma.$executeRaw`ALTER TABLE "NumberingRange" ENABLE TRIGGER "NumberingRange_keep_terminal"`,
+              prisma.$executeRaw`ALTER TABLE "NumberingRange" ENABLE TRIGGER "NumberingRange_fixed"`,
+            ]);
+            await expect(
+              prisma.numberingRange.update({
+                where: { id: orphan },
+                data: { terminalId: other.terminalId },
+              }),
+            ).rejects.toThrow(/ya fue de una terminal/);
+            await expect(
+              prisma.numberingRange.delete({ where: { id: orphan } }),
+            ).rejects.toThrow(NOT_IN_USE);
+            expect(
+              (await reviewFindings()).some(
+                (f) => f.startsWith('Rangos DIAN que perdieron su terminal') && f.includes(orphan),
+              ),
+            ).toBe(true);
+          });
+
+          it('rechaza escribir rangos en REPEATABLE READ', async () => {
+            await expect(
+              prisma.$transaction(
+                (tx) => tx.numberingRange.update({
+                  where: { id: terminal.numberingRangeId },
+                  data: { rangeTo: 100000 },
+                }),
+                { isolationLevel: 'RepeatableRead' },
+              ),
+            ).rejects.toThrow(/REPEATABLE READ/);
+          });
+
+          it('un rango sin terminal ni documentos se corrige o se borra; uno al revés se rechaza', async () => {
+            const rangeId = await newRange(null, { rangeFrom: 1, rangeTo: 100 });
+            await prisma.numberingRange.update({
+              where: { id: rangeId },
+              data: { prefix: uniquePrefix(), rangeFrom: 11, rangeTo: 20 },
+            });
+            await expect(
+              prisma.numberingRange.update({
+                where: { id: rangeId },
+                data: { rangeTo: 5 },
+              }),
+            ).rejects.toThrow(/al revés/);
+            await expect(
+              prisma.numberingRange.update({
+                where: { id: rangeId },
+                data: { rangeFrom: 0 },
+              }),
+            ).rejects.toThrow(/empiezan en 1/);
+            await prisma.numberingRange.delete({ where: { id: rangeId } });
+          });
+        },
+      );
     },
   );
 

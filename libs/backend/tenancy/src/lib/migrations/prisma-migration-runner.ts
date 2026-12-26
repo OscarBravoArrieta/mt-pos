@@ -16,6 +16,7 @@ import { spawn } from 'node:child_process';
 import { Client } from 'pg';
 import type { DeployResult, MigrationRunner } from './migration-ports';
 import { prismaErrorCode, summarizeFailure } from './sanitize';
+import { checkFindings, TENANT_DATA_CHECKS } from './tenant-data-review';
 
 export interface PrismaMigrationRunnerOptions {
   /** `index.js` del CLI de Prisma (`node_modules/prisma/build/index.js`). */
@@ -86,6 +87,28 @@ export class PrismaMigrationRunner implements MigrationRunner {
          WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL`,
       );
       return new Set(rows.map((r) => r.name));
+    } finally {
+      await client.end();
+    }
+  }
+
+  async reviewData(directUrl: string): Promise<readonly string[]> {
+    // Con tope: una red colgada o una consulta que espera un bloqueo no debe
+    // dejar al tenant en RUNNING ni la ola sin terminar.
+    const client = new Client({
+      connectionString: directUrl,
+      connectionTimeoutMillis: 30_000,
+      statement_timeout: 60_000,
+      query_timeout: 70_000,
+    });
+    await client.connect();
+    try {
+      const findings: string[] = [];
+      for (const check of TENANT_DATA_CHECKS) {
+        const { rows } = await client.query<{ detail: string }>(check.sql);
+        findings.push(...checkFindings(check, rows.map((r) => r.detail)));
+      }
+      return findings;
     } finally {
       await client.end();
     }

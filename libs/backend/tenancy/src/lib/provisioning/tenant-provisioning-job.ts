@@ -22,7 +22,7 @@ import {
 } from '../migrations/apply-migrations';
 import type {
   DirectUrlResolver,
-  MigrationRunner,
+  MigrationApplier,
 } from '../migrations/migration-ports';
 import { NeonApiError, type NeonProjects } from './neon-client';
 import type {
@@ -65,7 +65,8 @@ export interface ProvisioningDeps {
   readonly neon: NeonProjects;
   readonly cipher: ConnectionCipher;
   readonly resolver: DirectUrlResolver;
-  readonly runner: MigrationRunner;
+  /** Base nueva: se migra y verifica; no hay datos viejos que revisar. */
+  readonly runner: MigrationApplier;
   readonly now?: () => Date;
   readonly log?: (line: string) => void;
   readonly migrationOptions?: ApplyMigrationsOptions;

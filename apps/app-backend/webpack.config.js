@@ -22,6 +22,8 @@ module.exports = {
           entryName: 'provision-tenant',
           entryPath: './src/provision-tenant.ts',
         },
+        // Código de emparejamiento de una caja (autenticación del dispositivo).
+        { entryName: 'pair-device', entryPath: './src/pair-device.ts' },
       ],
       tsConfig: './tsconfig.app.json',
       assets: ['./src/assets'],

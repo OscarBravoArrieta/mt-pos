@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { DeviceAuthResolver } from './device-auth.resolver';
 import { SYNC_EVENT_HANDLERS } from './event-handler';
 import { SaleCompletedHandler } from './handlers/sale-completed.handler';
 import { SyncResolver } from './sync.resolver';
@@ -12,6 +13,7 @@ import { SyncPushService } from './sync-push.service';
   providers: [
     SyncPushService,
     SyncResolver,
+    DeviceAuthResolver,
     {
       provide: SYNC_EVENT_HANDLERS,
       useFactory: () => [new SaleCompletedHandler()],

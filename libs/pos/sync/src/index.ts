@@ -1,5 +1,5 @@
-// Sincronización de la caja: outbox y (más adelante) el cliente de sync.
-// Protocolo: docs/arquitectura.md §2. Pasos para un evento nuevo: skill
+// Sincronización de la caja: outbox, worker de sync e identidad del dispositivo.
+// Protocolo: docs/arquitectura.md §2 y §5. Pasos para un evento nuevo: skill
 // .claude/skills/nuevo-evento-sync.
 export {
   TRANSACTION_CONTROL,
@@ -17,14 +17,26 @@ export {
 } from './lib/outbox';
 export {
   SyncTransportError,
-  createGraphqlSyncTransport,
+  graphqlRequest,
   type FetchLike,
+  type GraphqlEndpoint,
+} from './lib/graphql-client';
+export {
+  createGraphqlSyncTransport,
+  type AccessTokenProvider,
+  type SyncServerInfo,
   type SyncTransport,
 } from './lib/sync-transport';
+export {
+  DeviceSession,
+  pairDevice,
+  type DeviceCredential,
+  type DeviceCredentialStore,
+  type DeviceSessionOptions,
+} from './lib/device-session';
 export {
   SyncWorker,
   type PushRoundResult,
   type SyncWorkerContext,
   type SyncWorkerOptions,
 } from './lib/sync-worker';
-export type { SyncServerInfo } from './lib/sync-transport';

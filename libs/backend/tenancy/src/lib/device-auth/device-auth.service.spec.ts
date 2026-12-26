@@ -1,0 +1,377 @@
+import { generateKeyPairSync } from 'node:crypto';
+import type { TenantStatus } from '../../generated/control-plane/client';
+import {
+  DeviceAuthError,
+  DeviceAuthService,
+  type IssuePairingCodeInput,
+  issuePairingCode,
+  PairingError,
+} from './device-auth.service';
+import {
+  type DeviceRecord,
+  DeviceRegistry,
+  type NewPairingCode,
+  type PairingRedemption,
+  type RedemptionResult,
+  type TenantRecord,
+} from './device-registry';
+import { hashSecret } from './device-secrets';
+import { DeviceTokenSigner } from './device-token';
+
+const TENANT = '0193a5c2-7b1e-7c3a-9d2f-4e5a6b7c8d9e';
+const TERMINAL = '0193a5c2-8c2f-7d4b-8e3a-5f6b7c8d9e0f';
+const OPERATOR = '0193a5c2-9d30-7e5c-9f4b-6a7b8c9d0e1f';
+
+interface StoredDevice {
+  tenantId: string;
+  credentialHash: string;
+  revokedAt: Date | null;
+  platform: string;
+  appVersion: string;
+  lastSeenAt: Date | null;
+}
+
+/** Registro en memoria con la misma semántica que `PrismaDeviceRegistry`. */
+class InMemoryRegistry extends DeviceRegistry {
+  tenant: TenantRecord = { id: TENANT, slug: 'tienda-sol', status: 'ACTIVE' };
+  operators = new Map([['soporte@marjo.co', OPERATOR]]);
+  codes: (NewPairingCode & { usedAt: Date | null })[] = [];
+  devices = new Map<string, StoredDevice>();
+
+  async findTenant(idOrSlug: string) {
+    return idOrSlug === this.tenant.id || idOrSlug === this.tenant.slug
+      ? this.tenant
+      : null;
+  }
+  async findOperator(email: string) {
+    return this.operators.get(email) ?? null;
+  }
+  async findDevice(deviceId: string): Promise<DeviceRecord | null> {
+    const d = this.devices.get(deviceId);
+    return d
+      ? {
+          id: deviceId,
+          tenantId: d.tenantId,
+          credentialHash: d.credentialHash,
+          revokedAt: d.revokedAt,
+          tenantStatus: this.tenant.status,
+        }
+      : null;
+  }
+  async createPairingCode(code: NewPairingCode) {
+    this.codes.push({ ...code, usedAt: null });
+  }
+  async redeemPairingCode(r: PairingRedemption): Promise<RedemptionResult> {
+    const code = this.codes.find(
+      (c) => c.codeHash === r.codeHash && !c.usedAt && c.expiresAt > r.now,
+    );
+    if (!code) return { outcome: 'INVALID_CODE' };
+    if (this.tenant.status !== 'ACTIVE')
+      return { outcome: 'TENANT_NOT_ACTIVE' };
+    if (
+      r.expectedTerminalId !== undefined &&
+      r.expectedTerminalId !== code.terminalId
+    )
+      return { outcome: 'TERMINAL_MISMATCH' };
+    if (code.replace && r.expectedTerminalId === undefined)
+      return { outcome: 'REPLACE_WITHOUT_LOCAL_DATA' };
+    const existing = this.devices.get(code.terminalId);
+    if (existing && existing.revokedAt === null && !code.replace) {
+      return { outcome: 'ALREADY_PAIRED' };
+    }
+    code.usedAt = r.now;
+    this.devices.set(code.terminalId, {
+      tenantId: code.tenantId,
+      credentialHash: r.credentialHash,
+      revokedAt: null,
+      platform: r.platform,
+      appVersion: r.appVersion,
+      lastSeenAt: null,
+    });
+    return {
+      outcome: 'PAIRED',
+      deviceId: code.terminalId,
+      tenantId: code.tenantId,
+    };
+  }
+  async recordSeen(deviceId: string, now: Date, appVersion: string) {
+    const d = this.devices.get(deviceId) as StoredDevice;
+    d.lastSeenAt = now;
+    d.appVersion = appVersion;
+  }
+}
+
+function setup() {
+  let now = new Date('2026-12-09T15:00:00Z');
+  const clock = () => now;
+  const registry = new InMemoryRegistry();
+  const signer = new DeviceTokenSigner(
+    new Map([['k1', generateKeyPairSync('ed25519').privateKey]]),
+    'k1',
+  );
+  const service = new DeviceAuthService(registry, signer, clock);
+  const input = (
+    overrides: Partial<IssuePairingCodeInput> = {},
+  ): IssuePairingCodeInput => ({
+    tenant: 'tienda-sol',
+    terminalId: TERMINAL,
+    operatorEmail: 'soporte@marjo.co',
+    replace: false,
+    findTerminal: async (_tenant, id) =>
+      id === TERMINAL ? { id, name: 'Caja 1' } : null,
+    ...overrides,
+  });
+  return {
+    registry,
+    service,
+    issue: (overrides?: Partial<IssuePairingCodeInput>) =>
+      issuePairingCode(registry, input(overrides), clock),
+    advance: (ms: number) => {
+      now = new Date(now.getTime() + ms);
+    },
+  };
+}
+
+const pairing = (code: string) => ({
+  code,
+  platform: 'windows' as const,
+  appVersion: '0.1.0',
+});
+
+async function expectAuthError(promise: Promise<unknown>, code: string) {
+  await expect(promise).rejects.toBeInstanceOf(DeviceAuthError);
+  await promise.catch((error: DeviceAuthError) =>
+    expect(error.code).toBe(code),
+  );
+}
+
+async function expectPairingError(promise: Promise<unknown>, code: string) {
+  await expect(promise).rejects.toBeInstanceOf(PairingError);
+  await promise.catch((error: PairingError) => expect(error.code).toBe(code));
+}
+
+describe('issuePairingCode', () => {
+  it('emite un código de 10 minutos y guarda solo su hash', async () => {
+    const { issue, registry } = setup();
+    const issued = await issue();
+    expect(issued.code).toMatch(/^[0-9A-Z]{4}-[0-9A-Z]{4}$/);
+    expect(issued.expiresAt.toISOString()).toBe('2026-12-09T15:10:00.000Z');
+    expect(issued.terminalName).toBe('Caja 1');
+    const [stored] = registry.codes;
+    expect(stored).toMatchObject({
+      tenantId: TENANT,
+      terminalId: TERMINAL,
+      terminalName: 'Caja 1',
+      createdBy: OPERATOR,
+      replace: false,
+    });
+    expect(JSON.stringify(stored)).not.toContain(issued.code);
+    expect(stored.codeHash).toBe(hashSecret(issued.code.replace('-', '')));
+  });
+
+  it('acepta el tenant por id o por slug', async () => {
+    const { issue } = setup();
+    await expect(issue({ tenant: TENANT })).resolves.toBeDefined();
+  });
+
+  it('rechaza tenant desconocido o no ACTIVE', async () => {
+    const { issue, registry } = setup();
+    await expectPairingError(issue({ tenant: 'otra' }), 'TENANT_NOT_FOUND');
+    for (const status of [
+      'PROVISIONING',
+      'SUSPENDED',
+      'CANCELLED',
+    ] as TenantStatus[]) {
+      registry.tenant = { ...registry.tenant, status };
+      await expectPairingError(issue(), 'TENANT_NOT_ACTIVE');
+    }
+  });
+
+  it('exige un operador autorizado, una terminal UUID y que exista activa', async () => {
+    const { issue } = setup();
+    await expectPairingError(
+      issue({ operatorEmail: 'nadie@x.co' }),
+      'OPERATOR_NOT_ALLOWED',
+    );
+    await expectPairingError(issue({ terminalId: 'caja-1' }), 'INVALID_INPUT');
+    await expectPairingError(
+      issue({ terminalId: '0193a5c2-0000-7000-8000-000000000000' }),
+      'TERMINAL_NOT_FOUND',
+    );
+  });
+
+  it('no empareja una terminal ya emparejada salvo con replace', async () => {
+    const { issue, service } = setup();
+    await service.pair(pairing((await issue()).code));
+    await expectPairingError(issue(), 'DEVICE_ALREADY_PAIRED');
+    await expect(issue({ replace: true })).resolves.toBeDefined();
+  });
+});
+
+describe('DeviceAuthService.pair', () => {
+  it('canjea el código: deviceId = terminal y secreto guardado como hash', async () => {
+    const { issue, service, registry } = setup();
+    const { code } = await issue();
+    const paired = await service.pair(pairing(code.toLowerCase()));
+    expect(paired.deviceId).toBe(TERMINAL);
+    expect(paired.tenantId).toBe(TENANT);
+    expect(Buffer.from(paired.deviceSecret, 'base64url')).toHaveLength(32);
+    const device = registry.devices.get(TERMINAL) as StoredDevice;
+    expect(device.credentialHash).toBe(hashSecret(paired.deviceSecret));
+    expect(JSON.stringify(device)).not.toContain(paired.deviceSecret);
+    expect(device.platform).toBe('windows');
+  });
+
+  it('un código de otra terminal se rechaza sin gastarlo', async () => {
+    const { issue, service } = setup();
+    const { code } = await issue();
+    await expectAuthError(
+      service.pair({
+        ...pairing(code),
+        terminalId: '0193a5c2-0000-7000-8000-000000000000',
+      }),
+      'PAIRING_CODE_INVALID',
+    );
+    // Con la terminal correcta (o sin decirla), el mismo código sirve.
+    await expect(
+      service.pair({ ...pairing(code), terminalId: TERMINAL }),
+    ).resolves.toMatchObject({ deviceId: TERMINAL });
+  });
+
+  it('un código de replace no sirve a una caja sin base local, y no se gasta', async () => {
+    const { issue, service, registry } = setup();
+    const first = await service.pair(pairing((await issue()).code));
+    const { code } = await issue({ replace: true });
+    // Sin terminal: la caja perdió su base. Debe enrolarse como terminal nueva.
+    await expectAuthError(service.pair(pairing(code)), 'PAIRING_CODE_INVALID');
+    // La caja original no perdió su credencial.
+    await expect(
+      service.issueToken({ ...first, appVersion: '0.1.0' }),
+    ).resolves.toBeDefined();
+    expect(registry.codes.at(-1)?.usedAt).toBeNull();
+    // Con la base intacta, el mismo código sí sirve.
+    await expect(
+      service.pair({ ...pairing(code), terminalId: TERMINAL }),
+    ).resolves.toMatchObject({ deviceId: TERMINAL });
+  });
+
+  it('el código es de un solo uso', async () => {
+    const { issue, service } = setup();
+    const { code } = await issue();
+    await service.pair(pairing(code));
+    await expectAuthError(service.pair(pairing(code)), 'PAIRING_CODE_INVALID');
+  });
+
+  it('el código vence a los 10 minutos', async () => {
+    const { issue, service, advance } = setup();
+    const { code } = await issue();
+    advance(10 * 60 * 1000);
+    await expectAuthError(service.pair(pairing(code)), 'PAIRING_CODE_INVALID');
+  });
+
+  it('rechaza códigos mal formados, inexistentes y plataformas desconocidas', async () => {
+    const { issue, service } = setup();
+    const { code } = await issue();
+    await expectAuthError(service.pair(pairing('123')), 'PAIRING_CODE_INVALID');
+    await expectAuthError(
+      service.pair(pairing('ZZZZ-ZZZZ')),
+      'PAIRING_CODE_INVALID',
+    );
+    await expectAuthError(
+      service.pair({ ...pairing(code), platform: 'ios' as 'windows' }),
+      'PAIRING_CODE_INVALID',
+    );
+  });
+
+  it('con replace, la credencial anterior deja de servir', async () => {
+    const { issue, service } = setup();
+    const first = await service.pair(pairing((await issue()).code));
+    // La caja reinstalada conserva su base: presenta su terminal.
+    const second = await service.pair({
+      ...pairing((await issue({ replace: true })).code),
+      terminalId: TERMINAL,
+    });
+    expect(second.deviceSecret).not.toBe(first.deviceSecret);
+    await expectAuthError(
+      service.issueToken({ ...first, appVersion: '0.1.0' }),
+      'DEVICE_AUTH_FAILED',
+    );
+    await expect(
+      service.issueToken({ ...second, appVersion: '0.1.0' }),
+    ).resolves.toBeDefined();
+  });
+});
+
+describe('DeviceAuthService.issueToken y verifyAccessToken', () => {
+  async function paired() {
+    const ctx = setup();
+    const device = await ctx.service.pair(pairing((await ctx.issue()).code));
+    return { ...ctx, device };
+  }
+
+  it('cambia el secreto por un token con el tenant y el dispositivo', async () => {
+    const { service, device, registry } = await paired();
+    const token = await service.issueToken({
+      deviceId: device.deviceId,
+      deviceSecret: device.deviceSecret,
+      appVersion: '0.2.0',
+    });
+    expect(token.expiresAt).toBe('2026-12-09T15:15:00.000Z');
+    await expect(service.verifyAccessToken(token.accessToken)).resolves.toEqual(
+      { tenantId: TENANT, deviceId: TERMINAL },
+    );
+    const stored = registry.devices.get(TERMINAL) as StoredDevice;
+    expect(stored.lastSeenAt?.toISOString()).toBe('2026-12-09T15:00:00.000Z');
+    expect(stored.appVersion).toBe('0.2.0');
+  });
+
+  it('el mismo error para dispositivo desconocido, secreto errado o revocado', async () => {
+    const { service, device, registry } = await paired();
+    const request = { ...device, appVersion: '0.1.0' };
+    await expectAuthError(
+      service.issueToken({ ...request, deviceId: 'no-existe' }),
+      'DEVICE_AUTH_FAILED',
+    );
+    await expectAuthError(
+      service.issueToken({ ...request, deviceSecret: 'otro' }),
+      'DEVICE_AUTH_FAILED',
+    );
+    (registry.devices.get(TERMINAL) as StoredDevice).revokedAt = new Date();
+    await expectAuthError(service.issueToken(request), 'DEVICE_AUTH_FAILED');
+  });
+
+  it('un tenant CANCELLED o PROVISIONING no recibe token; SUSPENDED sí (lo bloquea el sync)', async () => {
+    const { service, device, registry } = await paired();
+    const request = { ...device, appVersion: '0.1.0' };
+    registry.tenant = { ...registry.tenant, status: 'SUSPENDED' };
+    await expect(service.issueToken(request)).resolves.toBeDefined();
+    for (const status of ['CANCELLED', 'PROVISIONING'] as TenantStatus[]) {
+      registry.tenant = { ...registry.tenant, status };
+      await expectAuthError(service.issueToken(request), 'DEVICE_AUTH_FAILED');
+    }
+  });
+
+  it('el token vence a los 15 minutos', async () => {
+    const { service, device, advance } = await paired();
+    const { accessToken } = await service.issueToken({
+      ...device,
+      appVersion: '0.1.0',
+    });
+    advance(15 * 60 * 1000 + 31_000);
+    await expectAuthError(
+      service.verifyAccessToken(accessToken),
+      'UNAUTHENTICATED',
+    );
+  });
+
+  it('el motivo interno nunca incluye el secreto', async () => {
+    const { service, device } = await paired();
+    const wrong = `${device.deviceSecret}x`;
+    await service
+      .issueToken({ ...device, deviceSecret: wrong, appVersion: '0.1.0' })
+      .catch((error: DeviceAuthError) => {
+        expect(error.reason).not.toContain(wrong);
+        expect(error.message).not.toContain(device.deviceSecret);
+      });
+  });
+});

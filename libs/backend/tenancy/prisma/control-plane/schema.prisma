@@ -74,21 +74,22 @@ model Plan {
 }
 
 model Tenant {
-  id             String               @id @default(uuid(7)) @db.Uuid
-  slug           String               @unique
+  id             String                  @id @default(uuid(7)) @db.Uuid
+  slug           String                  @unique
   legalName      String
-  nit            String               @unique
+  nit            String                  @unique
   nitDv          String
   businessType   BusinessType
-  status         TenantStatus         @default(PROVISIONING)
+  status         TenantStatus            @default(PROVISIONING)
   contactEmail   String
   contactPhone   String?
-  createdAt      DateTime             @default(now())
-  updatedAt      DateTime             @updatedAt
+  createdAt      DateTime                @default(now())
+  updatedAt      DateTime                @updatedAt
   database       TenantDatabase?
   subscription   Subscription?
   memberships    TenantMembership[]
   devices        DeviceRegistration[]
+  pairingCodes   DevicePairingCode[]
   fiscalAccounts FiscalProviderAccount[]
   migrationRuns  MigrationRunTenant[]
 }
@@ -97,21 +98,21 @@ model Tenant {
 /// (AES-256-GCM, `ConnectionCipher`, formato v1:...; docs/arquitectura.md §5);
 /// nunca en texto plano.
 model TenantDatabase {
-  id                     String    @id @default(uuid(7)) @db.Uuid
-  tenantId               String    @unique @db.Uuid
-  tenant                 Tenant    @relation(fields: [tenantId], references: [id])
-  neonProjectId          String    @unique
-  neonBranchId           String?
-  region                 String
-  pooledUrlEncrypted     String // para la app (PgBouncer de Neon)
-  directUrlEncrypted     String // para migraciones
-  schemaVersion          String? // última migración aplicada
-  minComputeUnits        Decimal?  @db.Decimal(6, 2)
-  maxComputeUnits        Decimal?  @db.Decimal(6, 2)
-  scaleToZero            Boolean   @default(true)
-  lastMigratedAt         DateTime?
-  createdAt              DateTime  @default(now())
-  updatedAt              DateTime  @updatedAt
+  id                 String    @id @default(uuid(7)) @db.Uuid
+  tenantId           String    @unique @db.Uuid
+  tenant             Tenant    @relation(fields: [tenantId], references: [id])
+  neonProjectId      String    @unique
+  neonBranchId       String?
+  region             String
+  pooledUrlEncrypted String // para la app (PgBouncer de Neon)
+  directUrlEncrypted String // para migraciones
+  schemaVersion      String? // última migración aplicada
+  minComputeUnits    Decimal?  @db.Decimal(6, 2)
+  maxComputeUnits    Decimal?  @db.Decimal(6, 2)
+  scaleToZero        Boolean   @default(true)
+  lastMigratedAt     DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
 }
 
 model Subscription {
@@ -160,14 +161,14 @@ model TenantMembership {
 }
 
 model RefreshToken {
-  id         String       @id @default(uuid(7)) @db.Uuid
-  userId     String       @db.Uuid
-  user       PlatformUser @relation(fields: [userId], references: [id])
-  tokenHash  String       @unique
-  deviceId   String?      @db.Uuid
-  expiresAt  DateTime
-  revokedAt  DateTime?
-  createdAt  DateTime     @default(now())
+  id        String       @id @default(uuid(7)) @db.Uuid
+  userId    String       @db.Uuid
+  user      PlatformUser @relation(fields: [userId], references: [id])
+  tokenHash String       @unique
+  deviceId  String?      @db.Uuid
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime     @default(now())
 }
 
 /// Caja, tableta o KDS registrado. El id es el mismo Terminal.id de la base
@@ -185,6 +186,26 @@ model DeviceRegistration {
   registeredAt    DateTime  @default(now())
   lastSeenAt      DateTime?
   revokedAt       DateTime?
+
+  @@index([tenantId])
+}
+
+/// Código de un solo uso para emparejar una caja (`app-backend:pair-device`).
+/// Vence a los 10 minutos. Solo se guarda el hash SHA-256 del código.
+model DevicePairingCode {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  tenantId     String    @db.Uuid
+  tenant       Tenant    @relation(fields: [tenantId], references: [id])
+  /// Terminal.id de la base del tenant: será el id del DeviceRegistration.
+  terminalId   String    @db.Uuid
+  terminalName String
+  codeHash     String    @unique
+  /// Reemplaza la credencial de una caja ya emparejada (reinstalación).
+  replace      Boolean   @default(false)
+  createdBy    String    @db.Uuid // PlatformUser que lo emitió
+  createdAt    DateTime  @default(now())
+  expiresAt    DateTime
+  usedAt       DateTime?
 
   @@index([tenantId])
 }

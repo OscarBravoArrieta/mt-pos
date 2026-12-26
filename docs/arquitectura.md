@@ -274,7 +274,6 @@ Se mantiene la base de datos por cliente, implementada como un proyecto de Neon 
    - La cadena _pooled_ se entrega para tenants `ACTIVE` y `SUSPENDED`. El bloqueo del sync de un tenant suspendido lo aplica el módulo de sync, con aviso.
    - La cadena directa, solo para el job de migraciones y el alta, también se entrega en `PROVISIONING`.
    - Un tenant `CANCELLED` no tiene acceso.
-   - Hasta que el tenant llegue del JWT, el backend sigue con `EnvSingleTenantResolver` de la prueba offline.
 4. Las habilidades CASL se calculan con el rol del usuario y se aplican con `@casl/prisma` sobre ese cliente.
 
 **De dónde sale la cadena (`ControlPlaneTenantResolver`).** Busca la base del tenant en el plano de control y descifra su cadena.
@@ -286,7 +285,45 @@ Se mantiene la base de datos por cliente, implementada como un proyecto de Neon 
 | `SUSPENDED`       | Sí: el bloqueo del sync lo aplica el módulo de sync, con aviso | Sí                                   |
 | `CANCELLED`       | No                                                             | No                                   |
 
-El backend en ejecución sigue con `EnvSingleTenantResolver` hasta que el tenant llegue del JWT (paso 1). Hoy el middleware fija el tenant `poc`, que no es un UUID del plano de control. El job de migraciones usa `resolveDirectDatabaseUrl` con ids explícitos.
+El backend en ejecución usa `ControlPlaneTenantResolver` con el tenant del JWT de la caja. El job de migraciones usa `resolveDirectDatabaseUrl` con ids explícitos. `EnvSingleTenantResolver` queda solo para las pruebas que van directo a una base.
+
+**Autenticación de la caja (decidido el 9 dic 2026).** Es la primera entrega del paso 1: la caja como dispositivo, solo en el camino del sync. El login de usuarios de app-admin y CASL por rol vienen después.
+
+1. **Emparejamiento.** El comando `npx nx run app-backend:pair-device -- --tenant <slug> --terminal <Terminal.id> --operator <correo>` emite un código de un solo uso.
+   - Vale 10 minutos y tiene la forma `XXXX-XXXX` (Crockford base32, 40 bits).
+   - Solo lo emite un operador de soporte (`isStaff`) o el dueño activo del comercio, para una terminal activa de un tenant `ACTIVE`.
+   - En `DevicePairingCode` solo queda su SHA-256.
+   - Si la terminal ya tiene una caja, el comando exige `--replace`. Al canjear el código nuevo, la credencial anterior deja de servir.
+   - `--replace` es solo para una caja que perdió su credencial y conserva su base local. Una caja que perdió su base se enrola como terminal nueva (§2): con el mismo `terminalId` reiniciaría `local_seq` y los consecutivos.
+   - Esa regla se hace cumplir (decidido el 11 dic 2026): un código de `--replace` solo se canjea si la caja presenta la terminal de su base local (`terminal_config`). Sin base local, el código se rechaza sin gastarlo y la caja original conserva su credencial.
+2. **Canje (`pairDevice`).** La caja recibe `deviceId` (el mismo `Terminal.id`), `tenantId` y un secreto aleatorio de 32 bytes, que se entrega una sola vez.
+   - El canje es atómico: de dos canjes simultáneos, uno gana.
+   - `pairDevice` lee la terminal de la base local (`terminal_config`), nunca de quien lo llama. Si la caja ya tiene terminal, manda su `terminalId`. Un código emitido para otra terminal se rechaza sin gastarlo, así que un `--replace` mal dirigido no le quita la credencial a otra caja.
+   - `DeviceRegistration.credentialHash` guarda solo el SHA-256 del secreto. Con 256 bits de entropía no hace falta un hash lento.
+   - La caja guarda la credencial cifrada detrás del puerto `DeviceCredentialStore` (`libs/pos/sync`). En escritorio usa Electron `safeStorage` (`apps/app-pos-desktop/src/sync`); en Android usará el Keystore (pendiente, junto con el adaptador SQLite).
+3. **Token (`deviceToken`).** Con red, la caja cambia el secreto por un JWT de 15 minutos, firmado con Ed25519 (`jose`, `alg: EdDSA`).
+   - Lleva `tenantId`, `deviceId` (también en `sub`) y `use: device`, que lo distingue de los tokens de usuario.
+   - Las llaves vienen del secret manager (`DEVICE_TOKEN_KEYS` y `DEVICE_TOKEN_ACTIVE_KEY`). La activa firma y todas verifican por `kid`, para rotar sin cortar el servicio.
+   - `DeviceSession` guarda el token solo en memoria y lo renueva cuando le falta menos de un minuto.
+   - Un dispositivo revocado, reemplazado o de un tenant `CANCELLED` o `PROVISIONING` no recibe token. Deja de sincronizar a más tardar cuando vence el que tiene.
+   - Un tenant `SUSPENDED` sí recibe token. Su bloqueo con aviso lo aplica el módulo de sync (pendiente).
+4. **Guard.** `DeviceAuthGuard` es global y vive en `libs/backend/tenancy`. Valida el token y pone `tenantId` y `deviceId` en nestjs-cls.
+   - Todo exige token salvo lo marcado con `@Public()`: `syncServerInfo` (el reloj se mide aunque la caja no esté emparejada), `pairDevice` y `deviceToken`.
+   - `syncPush` rechaza con `FORBIDDEN` un lote cuyo `terminalId` no sea el `deviceId` del token.
+5. **Venta.** La venta nunca pide token ni red (regla 1). El cajero entra con su PIN local (`User.pinHash`).
+   - Si el token falta o el servidor lo rechaza, los eventos quedan en el outbox y se reenvían. Es un error de tipo `auth`: no marca la caja offline.
+   - Si el servidor rechaza el secreto (`DEVICE_AUTH_FAILED`), la caja borra la credencial y hay que emparejarla de nuevo, sin perder nada del outbox.
+
+Al cliente solo le llega un código (`UNAUTHENTICATED`, `DEVICE_AUTH_FAILED`, `PAIRING_CODE_INVALID`, `FORBIDDEN`). El motivo queda en el log del servidor, sin secretos ni tokens.
+
+Pendientes de esta entrega:
+
+- Límite de intentos en `pairDevice` y `deviceToken`.
+- Comando para revocar una caja. Mientras tanto: `revokedAt` en `DeviceRegistration`.
+- Bloqueo del sync de un tenant `SUSPENDED`.
+- Pantalla de emparejamiento en app-pos, y el cableado de `DeviceSession` y `SyncWorker` en el proceso principal de Electron.
+- Que el resultado del worker distinga el error de autenticación, para avisar en pantalla «hay que emparejar de nuevo». También una espera antes de reintentar en ese caso.
+- Guardar la credencial rechazada como respaldo en vez de borrarla, para el caso de un backend mal configurado.
 
 **Alta de un cliente.** Comando portable `npx nx run app-backend:provision-tenant` (`libs/backend/tenancy/src/lib/provisioning`):
 

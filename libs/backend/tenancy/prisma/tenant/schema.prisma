@@ -1226,26 +1226,33 @@ model SaleLine {
 
 /// Copia de la tarifa aplicada: el reporte no depende de cambios futuros.
 model SaleLineTax {
-  id            String   @id @db.Uuid
-  lineId        String   @db.Uuid
-  line          SaleLine @relation(fields: [lineId], references: [id])
-  taxId         String   @db.Uuid
-  tax           Tax      @relation(fields: [taxId], references: [id])
-  rate          Decimal? @db.Decimal(9, 4)
-  amountPerUnit Decimal? @db.Decimal(18, 4)
+  id            String          @id @db.Uuid
+  lineId        String          @db.Uuid
+  line          SaleLine        @relation(fields: [lineId], references: [id])
+  taxId         String          @db.Uuid
+  tax           Tax             @relation(fields: [taxId], references: [id])
+  rate          Decimal?        @db.Decimal(9, 4)
+  amountPerUnit Decimal?        @db.Decimal(18, 4)
   /// PERCENT: base gravable en pesos. PER_UNIT: unidades gravadas a 2
   /// decimales, solo por compatibilidad con cajas anteriores; usa taxableUnits.
-  base          Decimal  @db.Decimal(18, 2)
+  base          Decimal         @db.Decimal(18, 2)
   /// PER_UNIT: unidades gravadas a 4 decimales (taxableUnits × amountPerUnit
   /// reproduce amount). PERCENT: nulo. Opcional para que la migración sea
   /// expand (CLAUDE.md, regla 12): las cajas anteriores no lo envían.
-  taxableUnits  Decimal? @db.Decimal(18, 4)
-  amount        Decimal  @db.Decimal(18, 2)
+  taxableUnits  Decimal?        @db.Decimal(18, 4)
+  amount        Decimal         @db.Decimal(18, 2)
   /// Clase y código DIAN del tributo al vender (copia de la caja). El
   /// documento fiscal se arma con esto, no con el Tax de hoy. Opcionales
   /// (expand, regla 12): las cajas anteriores no los envían.
   kind          TaxKind?
   dianTaxCode   String?
+  /// Versión de la tarifa aplicada, cómo se calculó y la unidad gravada
+  /// (copia de la caja, regla 10). Sin llave foránea: una tarifa que el
+  /// servidor no tiene no puede frenar una venta que ya ocurrió; queda como
+  /// incidencia en SyncConflict. Opcionales (expand, regla 12).
+  rateId        String?         @db.Uuid
+  calculation   TaxCalculation?
+  unitBasis     String?
 }
 
 model SaleLineModifier {

@@ -416,13 +416,14 @@ describe('completeSale con impuestos', () => {
       to?: string;
       active?: number;
       kind?: string;
+      unitBasis?: string;
     },
   ) {
     raw
       .prepare(
         `INSERT INTO tax_rate (id, tax_id, tax_code, kind, dian_tax_code, name, calculation,
-           rate, amount_per_unit, series_code, valid_from, valid_to, active)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           rate, amount_per_unit, unit_basis, series_code, valid_from, valid_to, active)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         r.id,
@@ -434,6 +435,7 @@ describe('completeSale con impuestos', () => {
         r.calculation,
         r.rate ?? null,
         r.amountPerUnit ?? null,
+        r.unitBasis ?? null,
         r.seriesCode ?? null,
         `${r.from}T05:00:00.000Z`,
         r.to ? `${r.to}T05:00:00.000Z` : null,
@@ -501,6 +503,7 @@ describe('completeSale con impuestos', () => {
       taxCode: 'INC_BOLSA',
       calculation: 'PER_UNIT',
       amountPerUnit: '73.0000',
+      unitBasis: 'unidad',
       seriesCode: 'INC_BOLSA',
       from: '2026-01-01',
     });
@@ -591,10 +594,17 @@ describe('completeSale con impuestos', () => {
         amountPerUnit: '73.0000',
         taxableUnits: '2.0000',
         amount: '146.00',
+        // Copia completa: la versión aplicada, no la asignada (2025).
+        rateId: BOLSA_2026,
+        calculation: 'PER_UNIT',
+        unitBasis: 'unidad',
       }),
     ]);
-    expect(raw.prepare('SELECT rate_id FROM sale_line_tax').get()).toEqual({
+    expect(
+      raw.prepare('SELECT rate_id, unit_basis FROM sale_line_tax').get(),
+    ).toEqual({
       rate_id: BOLSA_2026,
+      unit_basis: 'unidad',
     });
   });
 

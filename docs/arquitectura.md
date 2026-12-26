@@ -249,12 +249,13 @@ La app Angular nunca habla con un dispositivo directamente. Llama a `HardwarePor
   - Primero busca el código registrado. Un UPC-A de 12 dígitos también se busca como EAN-13 con un 0 delante. Un empaque vende su `packQuantity`.
   - Un código registrado gana sobre la lectura como etiqueta: un código interno que empiece por 2 no se confunde con una báscula.
   - Si no está registrado y es un código GS1 con el dígito de control mal, pide escanear de nuevo (`INVALID_CHECK_DIGIT`).
-  - Etiqueta de peso: los gramos pasan a kilos (el precio de un pesable es por kilo). Etiqueta de precio: la cantidad es el precio impreso entre el precio por kilo, con 4 decimales. El total de la línea puede diferir del impreso en menos de precio × 0,00005 (en un queso de $34.000/kg, menos de $2).
-  - Errores, cada uno con su código para i18n: `EMPTY_CODE`, `INVALID_CHECK_DIGIT`, `UNKNOWN_BARCODE`, `UNKNOWN_PLU`, `DUPLICATE_PLU`, `PRODUCT_INACTIVE`, `INVALID_SCALE_VALUE`.
+  - Etiqueta de peso: los gramos pasan a kilos (el precio de un pesable es por kilo). Etiqueta de precio: la cantidad es el precio impreso entre el precio por kilo, truncada a 4 decimales, nunca redondeada hacia arriba (decidido el 19 dic 2026). Así el total de la línea nunca supera el precio impreso, que es lo máximo que el cliente debe pagar (Estatuto del Consumidor); puede quedar por debajo en menos de precio × 0,0001 (en un queso de $34.000/kg, menos de $4). Redondear al más cercano cobraba de más: una etiqueta de $2.000 a $3.000/kg daba 0,6667 kg, es decir $2.000,10.
+  - **Cambio de sucursal (decidido el 19 dic 2026).** La caja borra los formatos de la sucursal anterior y pide el pull desde 0. Hasta que esa recarga termina no lee etiquetas de báscula (`SCALE_FORMATS_PENDING`, marca `sync_state.scale_formats_pending_since`, migración local 11): sin filas usaría el formato por defecto, y una etiqueta de precio de la sucursal nueva se leería como peso. Los códigos registrados siguen funcionando. Importa si la red se corta en medio de la recarga.
+  - Errores, cada uno con su código para i18n: `EMPTY_CODE`, `INVALID_CHECK_DIGIT`, `UNKNOWN_BARCODE`, `UNKNOWN_PLU`, `DUPLICATE_PLU`, `PRODUCT_INACTIVE`, `INVALID_SCALE_VALUE`, `SCALE_FORMATS_PENDING`.
   - `DUPLICATE_PLU`: `1234` y `01234` son códigos distintos con el mismo PLU. Si son de productos distintos, la caja no adivina cuál vender.
   - Pendientes:
     - la pantalla de venta con el lector como teclado;
-    - si una etiqueta de precio debe cobrar exactamente el precio impreso;
+    - si una etiqueta de precio debe cobrar exactamente el precio impreso (hoy nunca más, a veces unos pesos menos): exige que la línea lleve un precio distinto del de catálogo; que el asesor tributario confirme también la lectura del Estatuto del Consumidor;
     - que app-admin exija un PLU numérico, que quepa en el formato y no se repita.
 - **Cola de impresión local** con reintentos. Las comandas se enrutan por estación (cocina, bar) según la categoría del producto. Si una impresora de cocina falla, la comanda sigue visible en la pantalla de cocina.
 - **Datáfono en el MVP: no integrado.** El cajero registra el pago con tarjeta y el número de aprobación. La integración con los adquirentes requiere acuerdos comerciales y certificación, así que va en la fase 2.

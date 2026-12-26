@@ -46,10 +46,10 @@ describe('migraciones locales', () => {
     const driver = raw as unknown as SqliteDriver;
     configureConnection(driver);
     expect(runLocalMigrations(driver, loadLocalMigrations())).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
     ]);
     expect(raw.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 10,
+      user_version: 11,
     });
     expect(tables(raw)).toEqual(
       expect.arrayContaining([
@@ -85,7 +85,7 @@ describe('migraciones locales', () => {
       )
       .run('0193a3e0-0000-7000-8000-000000000001', 500);
 
-    expect(runLocalMigrations(driver, all)).toEqual([5, 6, 7, 8, 9, 10]);
+    expect(runLocalMigrations(driver, all)).toEqual([5, 6, 7, 8, 9, 10, 11]);
     expect(
       raw.prepare('SELECT last_pulled_version AS v FROM sync_state').get(),
     ).toEqual({ v: 0 });
@@ -106,7 +106,7 @@ describe('migraciones locales', () => {
       )
       .run('0193a3e0-0000-7000-8000-000000000001', 700);
 
-    expect(runLocalMigrations(driver, all)).toEqual([6, 7, 8, 9, 10]);
+    expect(runLocalMigrations(driver, all)).toEqual([6, 7, 8, 9, 10, 11]);
     expect(
       raw.prepare('SELECT last_pulled_version AS v FROM sync_state').get(),
     ).toEqual({ v: 0 });
@@ -127,7 +127,7 @@ describe('migraciones locales', () => {
       )
       .run('0193a3e0-0000-7000-8000-000000000001', 900);
 
-    expect(runLocalMigrations(driver, all)).toEqual([7, 8, 9, 10]);
+    expect(runLocalMigrations(driver, all)).toEqual([7, 8, 9, 10, 11]);
     expect(
       raw.prepare('SELECT last_pulled_version AS v FROM sync_state').get(),
     ).toEqual({ v: 0 });
@@ -148,7 +148,7 @@ describe('migraciones locales', () => {
       )
       .run('0193a3e0-0000-7000-8000-000000000001', 900);
 
-    expect(runLocalMigrations(driver, all)).toEqual([8, 9, 10]);
+    expect(runLocalMigrations(driver, all)).toEqual([8, 9, 10, 11]);
     expect(
       raw
         .prepare(
@@ -189,7 +189,7 @@ describe('migraciones locales', () => {
             '0193a3e0-0000-7000-8000-000000000003',
           );
       }
-      expect(runLocalMigrations(driver, all)).toEqual([9, 10]);
+      expect(runLocalMigrations(driver, all)).toEqual([9, 10, 11]);
       return raw.prepare('SELECT initial_pull_at FROM sync_state').get();
     };
     // Vendía antes de la actualización: sigue vendiendo, aun sin red.
@@ -222,7 +222,7 @@ describe('migraciones locales', () => {
         '0193a3e0-0000-7000-8000-000000000002',
         '0193a3e0-0000-7000-8000-000000000003',
       );
-    expect(runLocalMigrations(driver, all)).toEqual([5, 6, 7, 8, 9, 10]);
+    expect(runLocalMigrations(driver, all)).toEqual([5, 6, 7, 8, 9, 10, 11]);
     // La 5 pidió recargar desde 0: no vende hasta completar la recarga.
     expect(
       raw
@@ -233,15 +233,51 @@ describe('migraciones locales', () => {
     ).toEqual({ v: 0, initial_pull_at: null });
   });
 
+  it('la 11 marca los formatos de báscula pendientes solo en una caja enrolada con recarga pendiente', () => {
+    const migrateWith = (version: number) => {
+      const raw = new DatabaseSync(':memory:');
+      const driver = raw as unknown as SqliteDriver;
+      configureConnection(driver);
+      const all = loadLocalMigrations();
+      runLocalMigrations(
+        driver,
+        all.filter((m) => m.version <= 10),
+      );
+      raw
+        .prepare(
+          'INSERT INTO sync_state (id, terminal_id, last_pulled_version) VALUES (1, ?, ?)',
+        )
+        .run('0193a3e0-0000-7000-8000-000000000001', version);
+      raw
+        .prepare(
+          'INSERT INTO terminal_config (id, terminal_id, branch_id, warehouse_id) VALUES (1, ?, ?, ?)',
+        )
+        .run(
+          '0193a3e0-0000-7000-8000-000000000001',
+          '0193a3e0-0000-7000-8000-000000000002',
+          '0193a3e0-0000-7000-8000-000000000003',
+        );
+      expect(runLocalMigrations(driver, all)).toEqual([11]);
+      return (
+        raw
+          .prepare('SELECT scale_formats_pending_since AS p FROM sync_state')
+          .get() as { p: string | null }
+      ).p;
+    };
+    // A mitad de una recarga (quizá por cambio de sucursal): no lee etiquetas.
+    expect(migrateWith(0)).not.toBeNull();
+    expect(migrateWith(300)).toBeNull();
+  });
+
   it('la variante asíncrona (Android) aplica lo mismo y es idempotente', async () => {
     const raw = new DatabaseSync(':memory:');
     const driver = bridgedAsyncDriver(raw as unknown as SqliteDriver);
     await configureConnectionAsync(driver);
     expect(
       await runLocalMigrationsAsync(driver, loadLocalMigrations()),
-    ).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    ).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
     expect(raw.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 10,
+      user_version: 11,
     });
     expect(
       await runLocalMigrationsAsync(driver, loadLocalMigrations()),
@@ -251,13 +287,13 @@ describe('migraciones locales', () => {
       runLocalMigrationsAsync(driver, [
         ...loadLocalMigrations(),
         {
-          version: 11,
+          version: 12,
           sql: 'CREATE TABLE x (a); INSERT INTO nada VALUES (1);',
         },
       ]),
     ).rejects.toThrow('nada');
     expect(raw.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 10,
+      user_version: 11,
     });
     expect(tables(raw)).not.toContain('x');
   });

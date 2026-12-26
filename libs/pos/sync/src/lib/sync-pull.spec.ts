@@ -629,6 +629,42 @@ describe('pullChanges', () => {
       { branch_id: OTHER_BRANCH },
     ]);
     expect(await lastPulledVersion(db)).toBe('9');
+    expect(
+      await query('SELECT scale_formats_pending_since AS p FROM sync_state'),
+    ).toEqual([{ p: null }]);
+  });
+
+  it('si la recarga por cambio de sucursal se corta, las etiquetas esperan a que termine', async () => {
+    const { db, query } = setup();
+    const OTHER_BRANCH = '0193a3e0-0000-7000-8000-00000000b0ff';
+    await pullChanges(
+      db,
+      fakePuller([page('1', [terminal('1')])]).puller,
+      TERMINAL,
+    );
+    const moved: SyncChange = {
+      ...terminal('9'),
+      data: { branchId: OTHER_BRANCH, warehouseId: WAREHOUSE, active: true },
+    } as SyncChange;
+    // La red se corta justo después de la página que trae el cambio.
+    const cut: SyncPuller = {
+      pull: async (request) => {
+        if (request.sinceVersion === '1') return page('9', [moved]);
+        throw new TypeError('fetch failed');
+      },
+    };
+    await expect(pullChanges(db, cut, TERMINAL)).rejects.toThrow();
+    const pending = () =>
+      query('SELECT scale_formats_pending_since AS p FROM sync_state');
+    expect(await pending()).toEqual([{ p: '2026-12-11T15:00:00.000Z' }]);
+
+    // Una página intermedia de la recarga no la quita; la última sí.
+    await pullChanges(
+      db,
+      fakePuller([page('5', [moved], true), page('9', [])]).puller,
+      TERMINAL,
+    );
+    expect(await pending()).toEqual([{ p: null }]);
   });
 
   it('guarda usuarios con su PIN y roles; quitar un rol o borrar el usuario se refleja', async () => {

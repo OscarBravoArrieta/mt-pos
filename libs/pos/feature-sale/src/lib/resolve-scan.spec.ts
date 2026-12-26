@@ -154,6 +154,12 @@ describe('resolveScan: etiquetas de báscula', () => {
       quantity: '0.3632',
       labelPrice: '12350.00',
     });
+    // $5.000 / $34.000 = 0,147058… → 0,1470 kg = $4.998, nunca 0,1471 kg,
+    // que costaría $5.001,40: más que el precio impreso.
+    expect(await resolveScan(db, '2805670050007')).toMatchObject({
+      quantity: '0.147',
+      labelPrice: '5000.00',
+    });
   });
 
   it('con formatos configurados, el de por defecto ya no aplica', async () => {
@@ -167,6 +173,40 @@ describe('resolveScan: etiquetas de báscula', () => {
     expect(await scanError(resolveScan(db, '2001234012508'))).toBe(
       'UNKNOWN_BARCODE',
     );
+  });
+
+  it('tras cambiar de sucursal no lee etiquetas hasta recibir sus formatos', async () => {
+    const { db, raw } = setup();
+    // La caja borró los formatos de la sucursal anterior: sin la marca usaría
+    // el de por defecto (peso), y una etiqueta de precio se leería como peso.
+    raw
+      .prepare(
+        "INSERT INTO sync_state (id, terminal_id, scale_formats_pending_since) VALUES (1, ?, '2026-12-19T15:00:00.000Z')",
+      )
+      .run(TERMINAL);
+    expect(await scanError(resolveScan(db, '2001234012508'))).toBe(
+      'SCALE_FORMATS_PENDING',
+    );
+    // Los códigos registrados siguen funcionando.
+    expect(await resolveScan(db, '7702004003508')).toMatchObject({
+      variantId: ARROZ,
+      quantity: '1',
+    });
+    expect(await scanError(resolveScan(db, '96385081'))).toBe(
+      'UNKNOWN_BARCODE',
+    );
+    // Un código interno alfanumérico de 13 caracteres no es una etiqueta.
+    expect(await scanError(resolveScan(db, 'ABC1234567890'))).toBe(
+      'UNKNOWN_BARCODE',
+    );
+    // Terminada la recarga, vuelve a leerlas.
+    raw
+      .prepare('UPDATE sync_state SET scale_formats_pending_since = NULL')
+      .run();
+    expect(await resolveScan(db, '2001234012508')).toMatchObject({
+      variantId: TOMATE,
+      quantity: '1.25',
+    });
   });
 
   it('un PLU repetido en dos productos no adivina cuál vender', async () => {

@@ -35,6 +35,13 @@ export interface E2eHooks {
    * comprueba en el plugin real que el rollback deshace los dos (reglas 4 y 6).
    */
   failAfterNumbering(): Promise<string>;
+  /**
+   * Toma el consecutivo, escribe un evento y una línea de una venta que no
+   * existe, con la llave foránea diferida: falla el COMMIT mismo, como con el
+   * disco lleno. SQLite deja la transacción abierta y Android cree que se
+   * cerró; la caja debe seguir operando sin reiniciar.
+   */
+  failAtCommit(): Promise<string>;
   /** Un ciclo de sync ya, sin esperar el siguiente. */
   syncNow(): Promise<void>;
 }
@@ -96,6 +103,43 @@ export function exposeE2eHooks(runtime: MobileRuntime): void {
             },
           );
           throw new Error('falla provocada por la prueba');
+        });
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+      }
+      return 'no falló';
+    },
+    failAtCommit: async () => {
+      const db = await database();
+      try {
+        await db.transaction(async (tx) => {
+          await tx.execute('PRAGMA defer_foreign_keys = ON', []);
+          const [config] = await tx.query<{ terminal_id: string }>(
+            'SELECT terminal_id FROM terminal_config WHERE id = 1',
+            [],
+          );
+          await tx.query(
+            `UPDATE numbering_cursor SET next_number = next_number + 1
+              WHERE document_type = 'POS_EQUIVALENT'
+              RETURNING next_number - 1 AS number`,
+            [],
+          );
+          await appendToOutbox(
+            tx,
+            { terminalId: config?.terminal_id ?? '', now: () => new Date() },
+            {
+              eventType: 'E2eProbe',
+              aggregateType: 'Probe',
+              aggregateId: crypto.randomUUID(),
+              payload: { probe: true },
+            },
+          );
+          await tx.execute(
+            `INSERT INTO sale_line
+               (id, sale_id, line_number, variant_id, description, quantity, unit_price, subtotal, tax_total, total)
+             VALUES (?, ?, 1, ?, 'prueba', '1', '1.00', '1.00', '0.00', '1.00')`,
+            [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()],
+          );
         });
       } catch (error) {
         return error instanceof Error ? error.message : String(error);

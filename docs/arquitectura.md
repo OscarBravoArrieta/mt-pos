@@ -442,9 +442,14 @@ El backend en ejecución usa `ControlPlaneTenantResolver` con el tenant del JWT 
      - Credencial en el Keystore (`capacitor-secure-storage-plugin`). Red con `CapacitorHttp`: la petición la hace Android, el servidor no abre CORS y el `fetch` del WebView queda para los archivos de la app.
      - La URL del servidor va fija en cada build. Solo HTTPS; el APK de depuración permite HTTP solo hacia `localhost`, que llega al equipo con `adb reverse`. La de producción está pendiente.
      - La app no se respalda ni se transfiere (`allowBackup="false"`): las llaves del Keystore no viajan, y una copia vieja de la base repetiría consecutivos.
+     - **Conexión tras un COMMIT fallido (decidido el 16 dic 2026).** El plugin cierra la transacción en un `finally` del COMMIT. Android la saca de su pila aunque el COMMIT falle, pero SQLite puede dejarla abierta (con una llave foránea diferida, por ejemplo). Desde ahí cada venta fallaría hasta reiniciar la app (regla 1).
+       - Tras un COMMIT fallido, el siguiente BEGIN pregunta al plugin si la transacción sigue abierta (`isTransactionActive`). Si sigue, si no se puede saber o si el ROLLBACK también falló, cierra y reabre la conexión antes de empezar (`capacitor-sqlite-driver.ts`, con `reopen` de `open-mobile-database.ts`: misma frase de paso, llave verificada y PRAGMA).
+       - Esa pregunta no basta, porque el plugin responde según la pila de Android. Además, si el BEGIN falla, se reabre la conexión y se intenta una vez más.
+       - Los datos no cambian: al cerrar la conexión, SQLite deshace lo que no se confirmó, incluido el `local_seq` del outbox. Si reabrir falla, la venta falla con ese error y la siguiente lo intenta de nuevo.
+       - Se prueba con conexiones falsas que imitan al plugin y, en el emulador, con un COMMIT rechazado de verdad por una llave foránea diferida (`failAtCommit`). El disco lleno no se provoca en la prueba: falla por el mismo camino.
      - Límites: el ciclo corre con la app en primer plano. `minifyEnabled` sigue apagado hasta probar R8 con los plugins.
      - Pendientes de la revisión del 15 dic 2026:
-       - Si el COMMIT falla en Android (disco lleno), el plugin puede dejar la conexión con la transacción a medias y cada venta siguiente fallaría hasta reiniciar la app. Falta reabrir la conexión ante ese error.
+       - ~~Si el COMMIT falla en Android (disco lleno), el plugin puede dejar la conexión con la transacción a medias y cada venta siguiente fallaría hasta reiniciar la app.~~ Resuelto el 16 dic 2026 (arriba, «Conexión tras un COMMIT fallido»).
        - ~~Doble cobro si el WebView se recarga entre el COMMIT y la respuesta.~~ Resuelto el 16 dic 2026 con las ventas idempotentes (punto 5).
        - Medir en un equipo de gama baja cuánto tarda aplicar una página de `syncPull`: cada sentencia cruza el puente de Capacitor y la transacción tiene 10 s.
        - Android usa el journal por defecto (sin WAL), con una sola conexión.

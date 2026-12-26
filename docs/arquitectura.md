@@ -129,7 +129,7 @@ Cada caja tiene su propia base SQLite y registra todo como eventos inmutables. L
 - **Consulta.** `syncPull(terminalId, sinceVersion, limit)` devuelve `{ toVersion, hasMore, changes[] }`.
   - Cada cambio trae la fila vigente, una sola vez por página y en orden de versión.
   - Solo llega lo global, lo de la sucursal de la caja, su propia terminal y sus rangos. Un rango de otra terminal llega sin datos.
-  - Con `sinceVersion = 0` llega todo: es la carga inicial. La migración rellenó la bitácora con lo que ya existía. Mientras la bitácora no se pode, esa misma consulta sirve de recarga completa.
+  - Con `sinceVersion = 0` llega todo: es la carga inicial. La migración rellenó la bitácora con lo que ya existía. La compactación (abajo) no cambia eso: esa misma consulta sirve de recarga completa mientras no se poden las filas de borrado.
 - **En la caja.** Cada página se aplica en una transacción local junto con `sync_state.last_pulled_version`.
   - La primera página enrola la caja (`terminal_config`).
   - Lo borrado queda inactivo, nunca se borra.
@@ -155,6 +155,15 @@ Cada caja tiene su propia base SQLite y registra todo como eventos inmutables. L
   - Si la terminal cambia de sucursal, la caja quita todos sus formatos y vuelve a pedir el pull desde 0. Los de la sucursal nueva tienen versiones que ya había pasado.
   - En la caja quedan en `barcode` y `scale_label_format` (migración local 6, que vuelve a pedir el pull desde 0, como la 5).
   - El servidor consulta cada entidad solo si la página la trae: una base que todavía no recibe la migración de los formatos sigue respondiendo.
+- **Compactación (decidido el 17 dic 2026).**
+  - `npx nx run app-backend:compact-change-log -- --tenant <slug> | --all [--older-than-days 30] [--batch-size N]` borra cada fila de `ChangeLog` de más de 30 días que tiene otra más nueva de la misma `(entity, entityId, branchId)`, con el `branchId` nulo como un valor más. De cada grupo queda solo la más nueva. Código en `libs/backend/feature-sync/src/lib/change-log/change-log-compaction.ts`.
+  - Ninguna caja necesita recargar. La página trae la fila vigente, no la histórica, y la fila que queda tiene una versión mayor que las borradas: desde cualquier versión, al terminar de paginar, la caja queda igual.
+  - Se agrupa también por sucursal: un formato de báscula que cambia de sucursal deja una fila con la anterior, y esa fila es la que le avisa a la caja de esa sucursal que el formato salió.
+  - **Horizonte de 30 días.** Lo que sí cambia es el estado entre páginas. Sin compactar, lo que una entidad referencia (la tarifa de una variante, la variante de un código de barras, el rol de un usuario) llega antes o en la misma página. Compactada, la referencia puede quedar con una versión posterior. Si la caja aplica una página y pierde la red, esa venta se rechaza (`TAX_NOT_CONFIGURED`, código desconocido, cajero sin permisos) hasta la siguiente. Falla cerrada, pero va contra la regla 1. Por eso solo se borran filas de más de 30 días, con el reloj de la base: ese estado queda para la carga inicial, los pulls desde 0 de las migraciones locales y las cajas que llevan más de 30 días sin red. La base local no tiene llaves foráneas en los datos maestros, y la venta resuelve las referencias al vender.
+  - Revisa hasta la versión mayor anterior al horizonte al empezar, por lotes de versiones (10.000 por defecto), cada uno en su sentencia. No toma el bloqueo de la bitácora: borrar una fila que tiene otra más nueva no cambia el orden de commit. Se puede correr en horario de venta, y repetirla no cambia nada.
+  - Con `--all` recorre los comercios `ACTIVE` y `SUSPENDED` uno tras otro; el fallo de uno no detiene a los demás (salida 1).
+  - Índice `(entity, entityId, version)` (migración `20261217150000_change_log_compaction_index`, solo agrega). Sin él cada lote sería lentísimo: un tenant que aún no recibe la migración falla con `INDEX_MISSING` sin tocar nada, y con `--all` se reporta y se sigue con el siguiente.
+  - Por ahora se corre a mano. Programarla y podar las filas de borrado son otra entrega.
 
 **Lote de `syncPush`** (decidido el 30 nov 2026; tipos en `libs/shared/contracts/src/lib/sync-push.ts`):
 
@@ -475,7 +484,7 @@ Pendientes de esta entrega:
 
 - Un token emitido a una caja antes de reemplazarla con `--replace` sigue sirviendo hasta que vence (15 min). En la práctica no pasa: esa caja perdió su credencial.
 - Ya llega por `syncPull` lo que hacía falta para vender de verdad: impuestos (12 dic 2026, salvo los saludables), códigos de barras, y usuarios con PIN y roles (14 dic 2026).
-- Podar la bitácora y la recarga completa cuando la caja quedó por debajo de lo podado.
+- Compactar la bitácora ya existe (17 dic 2026, `compact-change-log`). Falta programarla, podar las filas de borrado y la recarga completa cuando la caja quedó por debajo de lo podado.
 
 **Login de app-admin (decidido el 11 dic 2026).** Segunda entrega del paso 1: las personas entran a app-admin con correo y contraseña. Los permisos por rol son la tercera (abajo).
 

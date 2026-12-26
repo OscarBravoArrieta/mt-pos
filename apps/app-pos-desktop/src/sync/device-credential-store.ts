@@ -18,13 +18,7 @@
  * Las operaciones van de a una (`serial`): emparejar y el ciclo de sync no se
  * mezclan.
  */
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-} from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import {
   createSerialQueue,
@@ -85,7 +79,8 @@ export class SafeStorageDeviceCredentialStore implements DeviceCredentialStore {
 
   restoreRejected(expectedSecret: string): Promise<boolean> {
     return this.serial(async () => {
-      if (existsSync(this.file)) return false;
+      // Si no se sabe si la activa existe (permisos), no se pisa.
+      if (fileExists(this.file) !== false) return false;
       const rejected = await this.read(this.rejectedFile).catch(() => null);
       if (rejected?.deviceSecret !== expectedSecret) return false;
       renameSync(this.rejectedFile, this.file);
@@ -94,24 +89,37 @@ export class SafeStorageDeviceCredentialStore implements DeviceCredentialStore {
   }
 
   private async read(file: string): Promise<DeviceCredential | null> {
-    if (!existsSync(file)) return null;
-    let plain: string;
+    let bytes: Buffer;
     try {
-      const decrypted = await this.storage.decryptStringAsync(
-        readFileSync(file),
+      bytes = readFileSync(file);
+    } catch (error) {
+      // Solo «no existe» es «sin credencial». Otro error (permisos, disco)
+      // no lo es: la caja no debe actuar como si nunca se hubiera emparejado.
+      if (isMissing(error)) return null;
+      throw new DeviceCredentialUnreadableError(
+        'El sistema operativo no dejó leer la credencial de la caja',
       );
+    }
+    let plain: string;
+    let reEncrypt: boolean;
+    try {
+      const decrypted = await this.storage.decryptStringAsync(bytes);
       plain = decrypted.result;
-      if (decrypted.shouldReEncrypt) {
-        // El sistema rotó su llave: se guarda de nuevo con la actual.
-        await this.write(file, plain);
-      }
+      reEncrypt = decrypted.shouldReEncrypt;
     } catch {
       // Sin detalles: el mensaje del sistema podría incluir el contenido.
       throw new DeviceCredentialUnreadableError(
         'El sistema operativo no pudo descifrar la credencial de la caja',
       );
     }
-    const parsed = JSON.parse(plain) as Partial<DeviceCredential>;
+    let parsed: Partial<DeviceCredential>;
+    try {
+      parsed = JSON.parse(plain) as Partial<DeviceCredential>;
+    } catch {
+      throw new DeviceCredentialUnreadableError(
+        'La credencial guardada de la caja está dañada',
+      );
+    }
     if (
       typeof parsed.deviceId !== 'string' ||
       typeof parsed.tenantId !== 'string' ||
@@ -120,6 +128,12 @@ export class SafeStorageDeviceCredentialStore implements DeviceCredentialStore {
       throw new DeviceCredentialUnreadableError(
         'La credencial guardada de la caja está incompleta',
       );
+    }
+    if (reEncrypt) {
+      // El sistema rotó su llave: se guarda de nuevo con la actual. Si no se
+      // puede escribir (disco lleno, solo lectura), la credencial descifrada
+      // sirve igual y se reintenta en la siguiente lectura: no es ilegible.
+      await this.write(file, plain).catch(() => undefined);
     }
     return {
       deviceId: parsed.deviceId,
@@ -145,5 +159,19 @@ export class SafeStorageDeviceCredentialStore implements DeviceCredentialStore {
         'El almacén de llaves del sistema guarda en texto plano (basic_text)',
       );
     }
+  }
+}
+
+function isMissing(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException | null)?.code === 'ENOENT';
+}
+
+/** `true` o `false`; `null` si no se sabe (permisos u otro error de disco). */
+function fileExists(file: string): boolean | null {
+  try {
+    statSync(file);
+    return true;
+  } catch (error) {
+    return isMissing(error) ? false : null;
   }
 }

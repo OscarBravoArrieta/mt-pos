@@ -18,6 +18,9 @@
  * - `not-paired`: nunca se emparejó.
  * - `pairing-required`: el servidor rechazó su credencial (revocada o
  *   reemplazada); hay que emparejarla de nuevo.
+ * - `credential-unreadable`: la credencial existe pero este equipo no la
+ *   puede leer (otra llave del sistema, archivo dañado). El servidor no la
+ *   rechazó: el problema es local. Se empareja de nuevo con `--replace`.
  * - `suspended`: el comercio está suspendido; el sync espera a que se
  *   reactive. La credencial se conserva.
  * - `auth`: el servidor rechazó el token por otra razón; se reintenta.
@@ -33,6 +36,7 @@ export type SyncProblem =
   | 'not-configured'
   | 'not-paired'
   | 'pairing-required'
+  | 'credential-unreadable'
   | 'suspended'
   | 'auth'
   | 'offline'

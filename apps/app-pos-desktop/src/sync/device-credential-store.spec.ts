@@ -1,5 +1,6 @@
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -140,5 +141,53 @@ describe('SafeStorageDeviceCredentialStore', () => {
     await expect(store.load()).rejects.toBeInstanceOf(
       DeviceCredentialUnreadableError,
     );
+  });
+
+  it('un JSON dañado tras descifrar también es ilegible', async () => {
+    writeFileSync(
+      file,
+      Buffer.concat([Buffer.from('ENC:'), Buffer.from('{roto').reverse()]),
+    );
+    await expect(store.load()).rejects.toBeInstanceOf(
+      DeviceCredentialUnreadableError,
+    );
+  });
+
+  it('si el sistema rotó la llave y no se puede reescribir, la lee igual y reintenta después', async () => {
+    await store.save(credential);
+    let writes = 0;
+    const base = fakeStorage();
+    const rotating: SecretStorage = {
+      ...base,
+      decryptStringAsync: async (encrypted) => ({
+        ...(await base.decryptStringAsync(encrypted)),
+        shouldReEncrypt: true,
+      }),
+      encryptStringAsync: async (plain) => {
+        writes++;
+        if (writes === 1) throw new Error('disco lleno');
+        return base.encryptStringAsync(plain);
+      },
+    };
+    const rotated = new SafeStorageDeviceCredentialStore(file, rotating);
+    // La reescritura falla: no es ilegible.
+    await expect(rotated.load()).resolves.toEqual(credential);
+    // La siguiente lectura la reescribe.
+    await expect(rotated.load()).resolves.toEqual(credential);
+    expect(writes).toBe(2);
+  });
+
+  it('un error de disco que no es «no existe» es ilegible, y no deja restaurar la rechazada', async () => {
+    await store.save(credential);
+    await store.reject(credential.deviceSecret);
+    // Un directorio en lugar del archivo: leerlo falla con EISDIR, no ENOENT.
+    mkdirSync(file);
+    await expect(store.load()).rejects.toBeInstanceOf(
+      DeviceCredentialUnreadableError,
+    );
+    await expect(store.restoreRejected(credential.deviceSecret)).resolves.toBe(
+      false,
+    );
+    expect(existsSync(`${file}.rejected`)).toBe(true);
   });
 });

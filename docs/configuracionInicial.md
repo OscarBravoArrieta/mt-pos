@@ -184,7 +184,7 @@ Estas decisiones no estaban en `arquitectura.md`. Conviene confirmarlas.
 - **Fuentes de marca.** Acumin Variable Concept, Neuropolitical y Myriad Pro tienen licencia comercial. Hasta licenciarlas para web, se usan las fuentes del sistema.
 - **Pantalla de arranque de Android.** El splash de `app-pos-mobile` sigue siendo el genérico de Capacitor.
 - **Nombres de las apps.** Los nombres de los manifest y de los títulos son provisionales.
-- **Autenticación de `app-admin`:** resuelta el 11 dic 2026 (ver `docs/arquitectura.md` §5, «Login de app-admin»). Falta CASL por rol.
+- **Autenticación de `app-admin`:** resuelta el 11 dic 2026 (ver `docs/arquitectura.md` §5, «Login de app-admin» y «Permisos por rol»).
 - **spartan 1.11.** Actualizar `@spartan-ng/brain` cuando la versión se estabilice; cambia su API.
 - **`prisma.config.ts`** para las URLs de migración (Prisma 7).
 - **Librerías restantes de la sección 1:** `pos/hardware`, `backend/authz`. Se crean cuando las pidan las pruebas de concepto.
@@ -250,7 +250,7 @@ Estos comandos también quedaron en la sección «Comandos» de `CLAUDE.md`.
 `npx nx serve app-admin` manda `/api` a `http://localhost:3000` (`apps/app-admin/proxy.conf.json`), así que también hay que levantar `npx nx serve app-backend`. Para tener una cuenta:
 
 1. El backend necesita `CONTROL_PLANE_DATABASE_URL`, las llaves de `TENANT_SECRETS_*` y `ACCESS_TOKEN_*`, y `ADMIN_BASE_URL` (ver `.env.example`), con la migración del plano de control aplicada.
-2. Invitar a la persona (`libs/backend/tenancy/README.md`): `npx nx run app-backend:invite-user -- --tenant <slug> --email <correo> --name "<nombre>" --operator <correo de soporte> --owner`.
+2. Invitar a la persona (`libs/backend/tenancy/README.md`): `npx nx run app-backend:invite-user -- --tenant <slug> --email <correo> --name "<nombre>" --operator <correo de soporte> --owner`. Para probar otros permisos, `--role supervisor` o `--role cajero` (sin `--owner`).
 3. Abrir el enlace que imprime (`http://localhost:4200/activar#…`), elegir la contraseña e ingresar en `/ingresar`.
 
 Las demás apps Angular se levantan igual:

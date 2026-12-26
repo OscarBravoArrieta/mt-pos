@@ -32,8 +32,14 @@ import { ButtonComponent } from '../../../shared/components/ui/button/button.com
 export class TaSidebarComponent implements OnInit, OnDestroy {
   // Menú provisto por la app con provideSidebarMenu().
   private readonly menu = inject(TA_SIDEBAR_MENU);
-  readonly navItems: TaNavItem[] = this.menu.main;
-  readonly othersItems: TaNavItem[] = this.menu.others ?? [];
+  // Solo las opciones visibles (p. ej. según los permisos de la persona). Si
+  // `visible` lee signals, el menú se actualiza cuando cambian.
+  get navItems(): TaNavItem[] {
+    return this.menu.main.filter(isVisible);
+  }
+  get othersItems(): TaNavItem[] {
+    return (this.menu.others ?? []).filter(isVisible);
+  }
 
   // Logotipo: blanco sobre el fondo oscuro del sidebar, a color en modo claro.
   private readonly theme = inject(ThemeService);
@@ -202,4 +208,8 @@ export class TaSidebarComponent implements OnInit, OnDestroy {
       })
       .unsubscribe();
   }
+}
+
+function isVisible(item: TaNavItem): boolean {
+  return item.visible?.() ?? true;
 }

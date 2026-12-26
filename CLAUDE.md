@@ -19,7 +19,7 @@ Arquitectura completa y el porqué de cada decisión: `docs/arquitectura.md`. L�
 
 ## Estructura (resumen)
 
-- `libs/shared/*`: dominio puro, contratos, motor de impuestos (`tax`), fiscal Colombia (`fiscal-co`), UI. Se ejecuta en la caja y en el backend: debe dar el mismo resultado en ambos.
+- `libs/shared/*`: dominio puro, contratos, motor de impuestos (`tax`), fiscal Colombia (`fiscal-co`), permisos CASL (`authz`), UI. Se ejecuta en la caja y en el backend: debe dar el mismo resultado en ambos.
 - `libs/shared/ui` (marca, tema claro/oscuro, íconos) y `libs/shared/tailadmin` (TailAdmin adaptado: layout de administración y componentes). Para aplicarlos a una app, usa la skill `aplicar-diseno-marca`.
 - `libs/pos/*`: `sync`, `local-db` (SQLite), `hardware` (`HardwarePort`), `feature-*`.
 - `libs/backend/*`: `tenancy`, `authz`, `feature-*`.

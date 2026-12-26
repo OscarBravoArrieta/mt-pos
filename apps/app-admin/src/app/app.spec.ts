@@ -8,7 +8,7 @@ import { provideRouter, Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { provideSidebarMenu } from '@mt-pos/shared-tailadmin';
 import { App } from './app';
-import { ADMIN_MENU } from './app.menu';
+import { adminMenu } from './app.menu';
 import { appRoutes } from './app.routes';
 
 describe('App', () => {
@@ -21,7 +21,7 @@ describe('App', () => {
       imports: [App],
       providers: [
         provideRouter(appRoutes),
-        provideSidebarMenu(ADMIN_MENU),
+        provideSidebarMenu(adminMenu),
         provideHttpClient(),
         provideHttpClientTesting(),
       ],

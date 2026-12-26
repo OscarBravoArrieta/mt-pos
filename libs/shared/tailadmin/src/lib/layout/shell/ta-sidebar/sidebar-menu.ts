@@ -22,6 +22,11 @@ export interface TaNavItem {
   path?: string;
   new?: boolean;
   subItems?: TaNavSubItem[];
+  /**
+   * Si devuelve `false`, la opción no se muestra (p. ej. sin permiso). Puede
+   * leer signals. Ocultar no protege: la ruta y el servidor deciden.
+   */
+  visible?: () => boolean;
 }
 
 /** Menú del sidebar: sección principal y, opcionalmente, «Otros». */
@@ -37,7 +42,15 @@ export const TA_SIDEBAR_MENU = new InjectionToken<TaSidebarMenu>(
   },
 );
 
-/** Registra el menú del sidebar de la app (en `app.config.ts`). */
-export function provideSidebarMenu(menu: TaSidebarMenu): Provider {
-  return { provide: TA_SIDEBAR_MENU, useValue: menu };
+/**
+ * Registra el menú del sidebar de la app (en `app.config.ts`). Con una
+ * función, se arma en un contexto de inyección (p. ej. para usar los permisos
+ * de la sesión en `visible`).
+ */
+export function provideSidebarMenu(
+  menu: TaSidebarMenu | (() => TaSidebarMenu),
+): Provider {
+  return typeof menu === 'function'
+    ? { provide: TA_SIDEBAR_MENU, useFactory: menu }
+    : { provide: TA_SIDEBAR_MENU, useValue: menu };
 }

@@ -1,3 +1,4 @@
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { TaSidebarComponent } from './ta-sidebar.component';
@@ -33,6 +34,35 @@ describe('TaSidebarComponent', () => {
     const root = render({ main: [{ name: 'Inicio', icon: ICON, path: '/' }] });
     expect(texts(root, '.menu-item-text')).toEqual(['Inicio']);
     expect(root.textContent).toContain('Menú');
+  });
+
+  it('oculta las opciones con visible() en false y reacciona a signals', async () => {
+    const allowed = signal(false);
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([]),
+        provideSidebarMenu(() => ({
+          main: [
+            { name: 'Inicio', icon: ICON, path: '/' },
+            {
+              name: 'Reportes',
+              icon: ICON,
+              path: '/reportes',
+              visible: allowed,
+            },
+          ],
+        })),
+      ],
+    });
+    const fixture = TestBed.createComponent(TaSidebarComponent);
+    fixture.componentInstance.sidebarService.setExpanded(true);
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    expect(texts(root, '.menu-item-text')).toEqual(['Inicio']);
+    allowed.set(true);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(texts(root, '.menu-item-text')).toEqual(['Inicio', 'Reportes']);
   });
 
   it('oculta la sección «Otros» si la app no la define', () => {

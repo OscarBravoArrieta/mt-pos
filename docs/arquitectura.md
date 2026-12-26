@@ -80,8 +80,9 @@ libs/
   pos/local-db/       SQLite + migraciones locales
   pos/hardware/       HardwarePort + adaptadores (ESC/POS, cajón, báscula)
   pos/feature-*/      Venta, caja, mesas, comandas, KDS
+  shared/authz/       Vocabulario CASL, roles de sistema y reglas (caja, admin y backend)
   backend/tenancy/    Resolución de tenant y PrismaClient por tenant
-  backend/authz/      Habilidades CASL compartidas con el frontend
+  backend/authz/      Habilidades CASL del backend (@CheckAbility, accessibleBy)
   backend/feature-*/  Inventario, catálogo, CRM, reportes, fiscal
 ```
 
@@ -287,7 +288,7 @@ Se mantiene la base de datos por cliente, implementada como un proyecto de Neon 
 
 El backend en ejecución usa `ControlPlaneTenantResolver` con el tenant del JWT de la caja. El job de migraciones usa `resolveDirectDatabaseUrl` con ids explícitos. `EnvSingleTenantResolver` queda solo para las pruebas que van directo a una base.
 
-**Autenticación de la caja (decidido el 9 dic 2026).** Es la primera entrega del paso 1: la caja como dispositivo, solo en el camino del sync. El login de app-admin se describe más abajo; CASL por rol viene después.
+**Autenticación de la caja (decidido el 9 dic 2026).** Es la primera entrega del paso 1: la caja como dispositivo, solo en el camino del sync. El login de app-admin y los permisos por rol se describen más abajo.
 
 1. **Emparejamiento.** El comando `npx nx run app-backend:pair-device -- --tenant <slug> --terminal <Terminal.id> --operator <correo>` emite un código de un solo uso.
    - Vale 10 minutos y tiene la forma `XXXX-XXXX` (Crockford base32, 40 bits).
@@ -325,11 +326,11 @@ Pendientes de esta entrega:
 - Que el resultado del worker distinga el error de autenticación, para avisar en pantalla «hay que emparejar de nuevo». También una espera antes de reintentar en ese caso.
 - Guardar la credencial rechazada como respaldo en vez de borrarla, para el caso de un backend mal configurado.
 
-**Login de app-admin (decidido el 11 dic 2026).** Segunda entrega del paso 1: las personas entran a app-admin con correo y contraseña. CASL por rol viene después.
+**Login de app-admin (decidido el 11 dic 2026).** Segunda entrega del paso 1: las personas entran a app-admin con correo y contraseña. Los permisos por rol son la tercera (abajo).
 
-1. **Invitación.** No hay registro abierto. El comando `npx nx run app-backend:invite-user -- --tenant <slug> --email <correo> --name "<nombre>" --operator <correo> [--owner]` invita a una persona.
+1. **Invitación.** No hay registro abierto. El comando `npx nx run app-backend:invite-user -- --tenant <slug> --email <correo> --name "<nombre>" --operator <correo> [--role admin|supervisor|cajero] [--owner]` invita a una persona.
    - Lo usa un operador de soporte (`isStaff`) o el dueño activo del comercio, para un tenant `ACTIVE`.
-   - En la base del tenant crea o reutiliza el `User` (por correo) y le da el rol de sistema `admin` (`[{ action: 'manage', subject: 'all' }]`) en todas las sucursales.
+   - En la base del tenant crea o reutiliza el `User` (por correo) y le da el rol de sistema pedido (`admin` por defecto) en todas las sucursales. Los roles se suman: invitar de nuevo con otro rol no quita el anterior. El dueño (`--owner`) tiene que ser `admin`.
    - En el plano de control crea el `PlatformUser`, sin contraseña utilizable (`!`), y la `TenantMembership`. `--owner` la marca como dueña; invitar sin `--owner` no le quita esa marca.
    - Si la persona aún no tiene contraseña, imprime un enlace de activación de un solo uso, válido 24 horas: `${ADMIN_BASE_URL}/activar#<token>`. El token va en el fragmento: el navegador no lo manda al servidor ni en `Referer`. En `UserActivation` solo queda su SHA-256.
    - Es idempotente: repetirlo no duplica nada y emite un enlace nuevo. Activar con uno gasta los demás.
@@ -349,11 +350,32 @@ Al navegador solo le llega `{ code }` (`INVALID_CREDENTIALS`, `NO_TENANT_ACCESS`
 
 Pendientes de esta entrega:
 
-- CASL por rol: calcular las habilidades con los roles del `User` del token.
 - Recuperar la contraseña por correo (hoy: `invite-user` de nuevo no sirve si ya tiene contraseña; soporte la reinicia). Requiere un proveedor de correo.
 - Límite de intentos por correo, además de por IP, y contadores compartidos entre réplicas (hoy viven en memoria de cada réplica).
 - MFA (`PlatformUser.mfaSecret` ya existe).
 - Pantalla para invitar personas desde app-admin, encima de la misma lógica de `invite-user`.
+
+**Permisos por rol (decidido el 11 dic 2026).** Tercera entrega del paso 1. CASL con las reglas como datos en `Role.rules`.
+
+1. **`libs/shared/authz`** (agnóstica: backend, app-admin y, más adelante, la caja sin red). Define las acciones (CRUD más `void`, `refund`, `discount`, `open`, `close`), los temas (nombres de modelos del tenant, más `Report` y `all`) y los roles de sistema del MVP (§7):
+
+   | Rol          | Permisos                                                                                                                                   |
+   | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+   | `admin`      | Todo (`manage all`)                                                                                                                        |
+   | `supervisor` | Vender, anular, devolver y dar descuentos; abrir y cerrar caja; entradas y salidas de efectivo; ajustar inventario; ver reportes; clientes |
+   | `cajero`     | Vender, y abrir, cerrar y mover efectivo solo en su propio turno (`cashierId`, `openedBy`, `userId` = él); ver productos; clientes         |
+   - Las condiciones son solo igualdades simples, con el marcador `${user.id}`. Se leen igual con el intérprete de CASL (navegador, caja) y con `@casl/prisma` (backend).
+   - `parseRules` valida el JSON de `Role.rules`: una regla con acciones, temas, campos u operadores desconocidos falla entera, y el rol se ignora con aviso. Mejor un permiso de menos que uno de más.
+
+2. **Backend (`libs/backend/authz`).** `AbilityService` arma la habilidad de la persona del token con sus roles vigentes en la base del tenant. Usuario inactivo o borrado: sin habilidad.
+   - Las reglas se guardan en caché 30 s por usuario: un cambio de rol se nota a más tardar en ese tiempo, sin esperar a que venza el token.
+   - `@CheckAbility(acción, tema)` protege una operación: comprueba el tipo y responde `FORBIDDEN`. Las filas se filtran en la consulta con `accessibleBy` de `@casl/prisma/runtime` (el cliente del tenant no está en `@prisma/client`).
+   - Un token de caja no tiene persona: `FORBIDDEN` en todo lo protegido. El sync ya está limitado a su terminal.
+   - MVP: una sucursal. Los roles con `branchId` se suman sin distinguir sucursal.
+3. **Consultas.** `me` entrega las reglas de la persona, ya con su id. `roles` (solo quien puede leer `Role`) es la primera operación protegida.
+4. **app-admin.** `PermissionsService` carga `me` con cada token nuevo y expone `can()`, que se puede leer como signal. El menú oculta opciones con `visible` y las rutas se protegen con `requirePermission`. Ocultar no protege: decide el servidor.
+
+Pendientes: permisos de cada módulo de negocio al construirlo; roles personalizados en pantalla (fase 2); reglas en la caja sin red, que viajan por sync (§2), y el PIN para autorizar acciones de supervisor.
 
 **Alta de un cliente.** Comando portable `npx nx run app-backend:provision-tenant` (`libs/backend/tenancy/src/lib/provisioning`):
 

@@ -3,7 +3,6 @@ import { hashSecret } from '../device-auth/device-secrets';
 import {
   ACTIVATION_TTL_MS,
   activationLink,
-  ADMIN_ROLE,
   type InviteControlPlane,
   InviteError,
   type InviteErrorCode,
@@ -60,6 +59,7 @@ function setup(status: TenantStatus = 'ACTIVE') {
 
   const users = new Map<string, { email: string; name: string }>();
   const roles = new Map<string, string>();
+  const roleRules = new Map<string, unknown>();
   const userRoles = new Set<string>();
   const tenantDb: InviteTenantDb = {
     findUserByEmail: async (email) =>
@@ -67,8 +67,9 @@ function setup(status: TenantStatus = 'ACTIVE') {
     upsertUser: async ({ id, email, name }) => {
       users.set(id, { email, name: users.get(id)?.name ?? name });
     },
-    ensureSystemRole: async (name) => {
+    ensureSystemRole: async (name, rules) => {
       if (!roles.has(name)) roles.set(name, `rol-${name}`);
+      if (!roleRules.has(name)) roleRules.set(name, rules);
       return roles.get(name) as string;
     },
     ensureUserRole: async (userId, roleId) => {
@@ -94,6 +95,7 @@ function setup(status: TenantStatus = 'ACTIVE') {
     activations,
     users,
     roles,
+    roleRules,
     userRoles,
   };
 }
@@ -121,8 +123,10 @@ describe('inviteUser', () => {
       email: 'ana@tiendadelsol.co',
       name: 'Ana Pérez',
     });
-    expect(ctx.roles.get(ADMIN_ROLE.name)).toBeDefined();
-    expect(ADMIN_ROLE.rules).toEqual([{ action: 'manage', subject: 'all' }]);
+    expect([...ctx.roles.keys()]).toEqual(['admin']);
+    expect(ctx.roleRules.get('admin')).toEqual([
+      { action: 'manage', subject: 'all' },
+    ]);
     expect(ctx.userRoles.size).toBe(1);
 
     expect(result.activationToken).toMatch(/^[\w-]{43}$/);
@@ -189,6 +193,36 @@ describe('inviteUser', () => {
     expect(ctx.platformUsers.size).toBe(0);
     expect(ctx.users.size).toBe(0);
     await rejectsWith(setup('SUSPENDED').invite(), 'TENANT_NOT_ACTIVE');
+  });
+});
+
+describe('inviteUser con --role', () => {
+  it('crea el rol de sistema pedido con sus reglas y los roles se suman', async () => {
+    const ctx = setup();
+    const result = await ctx.invite({ role: 'cajero', owner: false });
+    expect([...ctx.roles.keys()]).toEqual(['cajero']);
+    expect(ctx.roleRules.get('cajero')).toContainEqual({
+      action: 'create',
+      subject: 'Sale',
+      conditions: { cashierId: '${user.id}' },
+    });
+    await ctx.invite({ role: 'supervisor', owner: false });
+    expect(ctx.userRoles).toEqual(
+      new Set([
+        `${result.tenantUserId}:rol-cajero`,
+        `${result.tenantUserId}:rol-supervisor`,
+      ]),
+    );
+  });
+
+  it('rechaza roles desconocidos y un dueño que no sea admin', async () => {
+    const ctx = setup();
+    await rejectsWith(
+      ctx.invite({ role: 'mesero' as 'cajero', owner: false }),
+      'INVALID_INPUT',
+    );
+    await rejectsWith(ctx.invite({ role: 'cajero' }), 'INVALID_INPUT');
+    expect(ctx.platformUsers.size).toBe(0);
   });
 });
 

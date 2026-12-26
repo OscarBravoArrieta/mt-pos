@@ -14,6 +14,12 @@ export const appRoutes: Route[] = [
         loadComponent: () =>
           import('./pages/home/home-page').then((m) => m.HomePage),
       },
+      {
+        path: 'mi-pin',
+        title: $localize`:Título de la pestaña@@admin.title.myPin:Mi PIN de caja · MT Administración`,
+        loadComponent: () =>
+          import('./pages/my-pin/my-pin-page').then((m) => m.MyPinPage),
+      },
     ],
   },
   {

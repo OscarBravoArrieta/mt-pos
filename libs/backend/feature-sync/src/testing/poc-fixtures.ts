@@ -10,7 +10,8 @@ import {
   type SaleCompletedPayload,
   type SyncEvent,
 } from '@mt-pos/shared-contracts';
-import type { TenantPrismaClient } from '@mt-pos/backend-tenancy';
+import type { Prisma, TenantPrismaClient } from '@mt-pos/backend-tenancy';
+import { hashPin, SYSTEM_ROLES } from '@mt-pos/shared-authz';
 
 export const POC_IDS = {
   branchId: '0193a3e0-0000-7000-8000-00000000b001',
@@ -296,6 +297,48 @@ export async function seedBarcodes(prisma: TenantPrismaClient) {
       create: { id, variantId, code, kind, packQuantity },
     });
   }
+}
+
+/**
+ * Cajero de la prueba (docs/arquitectura.md §5, «Usuarios con PIN en la
+ * caja»): el `cashierId` de las ventas como `User` del comercio, con el rol
+ * de sistema `cajero` y un PIN conocido. Solo para pruebas.
+ */
+export const POC_CASHIER_PIN = '482913';
+
+/** Requiere nada más. Idempotente; el PIN se vuelve a poner en cada corrida. */
+export async function seedCashier(prisma: TenantPrismaClient) {
+  const role = await prisma.role.upsert({
+    where: { name: 'cajero' },
+    update: { deletedAt: null },
+    create: {
+      name: 'cajero',
+      isSystem: true,
+      rules: SYSTEM_ROLES.cajero as unknown as Prisma.InputJsonValue,
+    },
+    select: { id: true },
+  });
+  await prisma.user.upsert({
+    where: { id: POC_IDS.cashierId },
+    update: { active: true, deletedAt: null },
+    create: { id: POC_IDS.cashierId, name: 'Cajera de prueba' },
+  });
+  // Siempre un hash nuevo: una prueba puede haberlo borrado o cambiado.
+  await prisma.user.update({
+    where: { id: POC_IDS.cashierId },
+    data: { pinHash: await hashPin(POC_CASHIER_PIN) },
+  });
+  // `branchId` nulo: el UNIQUE no lo cubre (NULL distinto de NULL).
+  const existing = await prisma.userRole.findFirst({
+    where: { userId: POC_IDS.cashierId, roleId: role.id, branchId: null },
+    select: { id: true },
+  });
+  if (!existing) {
+    await prisma.userRole.create({
+      data: { userId: POC_IDS.cashierId, roleId: role.id, branchId: null },
+    });
+  }
+  return { cajeroRoleId: role.id };
 }
 
 export interface PocTerminal {

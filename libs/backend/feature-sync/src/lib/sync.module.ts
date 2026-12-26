@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
 import { DeviceAuthResolver } from './device-auth.resolver';
-import { GqlThrottlerGuard } from './gql-throttler.guard';
+import { GqlThrottlerGuard } from '@mt-pos/backend-authz';
 import { SYNC_EVENT_HANDLERS } from './event-handler';
 import { SaleCompletedHandler } from './handlers/sale-completed.handler';
 import { SyncResolver } from './sync.resolver';

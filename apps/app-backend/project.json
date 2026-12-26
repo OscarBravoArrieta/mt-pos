@@ -63,6 +63,14 @@
         "command": "node dist/apps/app-backend/invite-user.js",
         "cwd": "{workspaceRoot}"
       }
+    },
+    "set-pin": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["build"],
+      "options": {
+        "command": "node dist/apps/app-backend/set-pin.js",
+        "cwd": "{workspaceRoot}"
+      }
     }
   }
 }

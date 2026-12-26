@@ -58,11 +58,11 @@ Usa las mismas variables que la simulación. Empaqueta `desktop-sync-caja.ts` co
 1. Arranca sin servidor configurado y avisa `not-configured`.
 2. Sin emparejar, mide el reloj. Como no está enrolada, no puede vender.
 3. Rechaza un código falso y se empareja con el de `pair-device`.
-4. Se enrola sola por `syncPull`: terminal, catálogo, medio de pago, rango DIAN, tarifas de impuestos y códigos de barras.
+4. Se enrola sola por `syncPull`: terminal, catálogo, medio de pago, rango DIAN, tarifas de impuestos, códigos de barras y el cajero con el hash de su PIN y su rol. Entra con el PIN del cajero; cinco PIN errados lo bloquean y, cinco minutos después, vuelve a entrar.
 5. Vende `SALES` veces (5 por defecto). También vende una gaseosa de $2.380 con IVA 19 % incluido y dos bolsas: impuesto 526 (IVA 380 + INC 146). La bolsa está asignada a la tarifa de 2025 ($70) y se cobra a la de 2026 ($73), la vigente de su serie. Después vende escaneando el EAN-13 del agua, su paca x6 y una etiqueta de báscula de tomate de 1.250 g, con el formato por defecto (cantidades 1, 6 y 1,25). Se reinicia y envía lo pendiente.
 6. El orquestador cambia el precio en el servidor cuando las dos cajas están al día. Cada caja lo recibe por `syncPull`, vende de nuevo y envía.
 
-Al final se verifica en el servidor que cada terminal tenga todas sus ventas, unas con el precio viejo y otras con el nuevo. También se verifica que la venta con impuestos tenga el mismo `taxTotal` y cada `SaleLineTax` que calculó la caja, con la clase y el código DIAN del tributo, y que la venta escaneada llegue con las mismas cantidades. La base de prueba necesita las migraciones `20261211150000_change_log_triggers`, `20261212150000_change_log_taxes`, `20261212160000_sale_line_tax_dian_code`, `20261214150000_scale_label_format` y `20261214150100_change_log_barcodes`. El backend usa el puerto `PORT` (3402 por defecto).
+Al final se verifica en el servidor que cada terminal tenga todas sus ventas, unas con el precio viejo y otras con el nuevo. También se verifica que la venta con impuestos tenga el mismo `taxTotal` y cada `SaleLineTax` que calculó la caja, con la clase y el código DIAN del tributo, y que la venta escaneada llegue con las mismas cantidades. La base de prueba necesita las migraciones `20261211150000_change_log_triggers`, `20261212150000_change_log_taxes`, `20261212160000_sale_line_tax_dian_code`, `20261214150000_scale_label_format` y `20261214150100_change_log_barcodes` y `20261214170000_change_log_users`. El backend usa el puerto `PORT` (3402 por defecto).
 
 ## Verificar tipos
 

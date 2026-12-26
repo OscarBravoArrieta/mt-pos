@@ -133,6 +133,21 @@ export class UserAuthService {
     };
   }
 
+  /**
+   * ¿La contraseña es la de esta persona? Para acciones sensibles con la
+   * sesión ya abierta (p. ej. poner el PIN de la caja). Siempre verifica un
+   * hash, aunque la persona no exista: mismo tiempo.
+   */
+  async confirmPassword(
+    platformUserId: string,
+    password: string,
+  ): Promise<boolean> {
+    const user = await this.registry.findUser(platformUserId);
+    const stored = user?.passwordHash ?? (await dummyPasswordHash());
+    const valid = await verifyPassword(password, stored);
+    return Boolean(user) && valid;
+  }
+
   /** Rota el refresh token y entrega un token de acceso nuevo. */
   refresh(refreshToken: string): Promise<AuthResult> {
     return this.rotate(refreshToken, (current) => current.tenantId);

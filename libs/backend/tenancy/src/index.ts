@@ -89,3 +89,11 @@ export {
   inviteUserFromEnv,
   type InviteUserReport,
 } from './lib/user-auth/run-from-env';
+// PIN de la caja: el comando `set-pin` (soporte y pruebas).
+export {
+  SetPinError,
+  setPinFromEnv,
+  type SetPinErrorCode,
+  type SetPinInput,
+  type SetPinResult,
+} from './lib/user-auth/set-pin';

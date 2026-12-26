@@ -67,3 +67,37 @@ export function openNodeLocalDatabase(
     raw,
   };
 }
+
+/**
+ * Usuario de la caja con un rol propio, como si hubiera llegado por syncPull
+ * (pruebas). `rules` son reglas crudas de CASL (p. ej. `SYSTEM_ROLES.cajero`
+ * de libs/shared/authz); `pinHash` es opcional.
+ */
+export function seedPosUser(
+  raw: DatabaseSync,
+  user: {
+    readonly id: string;
+    readonly name: string;
+    readonly rules: readonly unknown[];
+    readonly pinHash?: string | null;
+    readonly active?: boolean;
+  },
+): void {
+  const roleId = `rol-${user.id}`;
+  raw
+    .prepare(
+      'INSERT INTO pos_user (id, name, pin_hash, active) VALUES (?, ?, ?, ?)',
+    )
+    .run(
+      user.id,
+      user.name,
+      user.pinHash ?? null,
+      user.active === false ? 0 : 1,
+    );
+  raw
+    .prepare('INSERT INTO pos_role (id, name, rules) VALUES (?, ?, ?)')
+    .run(roleId, `rol de ${user.name}`, JSON.stringify(user.rules));
+  raw
+    .prepare('INSERT INTO pos_user_role (user_id, role_id) VALUES (?, ?)')
+    .run(user.id, roleId);
+}

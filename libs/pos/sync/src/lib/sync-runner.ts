@@ -185,7 +185,13 @@ export class SyncRunner {
       if (error instanceof SyncTransportError) {
         if (error.kind === 'network') return { ok: false, failure: 'OFFLINE' };
         if (error.kind === 'auth') {
-          return { ok: false, failure: 'INVALID_CODE' };
+          return {
+            ok: false,
+            failure:
+              error.code === 'LOCAL_DATA_STALE'
+                ? 'STALE_LOCAL_DATA'
+                : 'INVALID_CODE',
+          };
         }
       }
       return { ok: false, failure: 'SERVER' };

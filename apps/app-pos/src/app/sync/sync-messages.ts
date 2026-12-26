@@ -7,6 +7,8 @@ export function pairingFailureMessage(failure: PairingFailure): string {
       return $localize`:Error de emparejamiento@@pos.pairing.invalidFormat:El código tiene 8 letras o números, por ejemplo ABCD-2345.`;
     case 'INVALID_CODE':
       return $localize`:Error de emparejamiento@@pos.pairing.invalidCode:El código no es válido o ya venció. Pida uno nuevo a la persona que administra el comercio.`;
+    case 'STALE_LOCAL_DATA':
+      return $localize`:Error de emparejamiento@@pos.pairing.staleLocalData:Esta caja tiene una copia vieja de sus datos y no puede volver como esta terminal. Llame a soporte para enrolarla como terminal nueva.`;
     case 'OFFLINE':
       return $localize`:Error de emparejamiento@@pos.pairing.offline:No hay conexión con el servidor. Revise la red e intente de nuevo.`;
     case 'SERVER':

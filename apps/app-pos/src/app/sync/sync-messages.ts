@@ -1,0 +1,42 @@
+import { PairingFailure, SyncStatus } from '@mt-pos/pos-sync';
+
+/** Mensaje para el cajero cuando el emparejamiento falla. */
+export function pairingFailureMessage(failure: PairingFailure): string {
+  switch (failure) {
+    case 'INVALID_FORMAT':
+      return $localize`:Error de emparejamiento@@pos.pairing.invalidFormat:El código tiene 8 letras o números, por ejemplo ABCD-2345.`;
+    case 'INVALID_CODE':
+      return $localize`:Error de emparejamiento@@pos.pairing.invalidCode:El código no es válido o ya venció. Pida uno nuevo a la persona que administra el comercio.`;
+    case 'OFFLINE':
+      return $localize`:Error de emparejamiento@@pos.pairing.offline:No hay conexión con el servidor. Revise la red e intente de nuevo.`;
+    case 'SERVER':
+      return $localize`:Error de emparejamiento@@pos.pairing.server:El servidor no pudo emparejar la caja. Intente de nuevo en unos minutos.`;
+    case 'UNAVAILABLE':
+      return $localize`:Error de emparejamiento@@pos.pairing.unavailable:Esta caja no puede emparejarse todavía. Llame a soporte.`;
+  }
+}
+
+/**
+ * Texto corto del indicador de sync, o `null` si todo está al día. Sin red la
+ * caja sigue vendiendo: solo se avisa cuántas operaciones esperan.
+ */
+export function syncStatusMessage(status: SyncStatus): string | null {
+  switch (status.problem) {
+    case null:
+      return null;
+    case 'not-paired':
+      return $localize`:Estado de sync@@pos.sync.notPaired:Esta caja no está emparejada. Las ventas se guardan aquí hasta emparejarla.`;
+    case 'pairing-required':
+      return $localize`:Estado de sync@@pos.sync.pairingRequired:El servidor ya no reconoce esta caja. Emparéjela de nuevo; las ventas pendientes se conservan.`;
+    case 'auth':
+      return $localize`:Estado de sync@@pos.sync.auth:El servidor rechazó la sesión de la caja. Se reintentará en unos minutos.`;
+    case 'offline':
+      return $localize`:Estado de sync@@pos.sync.offline:Sin conexión. ${status.pending}:pending: operaciones esperan para enviarse.`;
+    case 'server':
+      return $localize`:Estado de sync@@pos.sync.server:El servidor no responde bien. ${status.pending}:pending: operaciones esperan para enviarse.`;
+    case 'not-configured':
+      return $localize`:Estado de sync@@pos.sync.notConfigured:Falta la dirección del servidor en esta caja. Llame a soporte.`;
+    case 'local-db':
+      return $localize`:Estado de sync@@pos.sync.localDb:No se pudo abrir la base de datos local. Llame a soporte.`;
+  }
+}

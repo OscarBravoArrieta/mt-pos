@@ -40,3 +40,14 @@ export {
   type SyncWorkerContext,
   type SyncWorkerOptions,
 } from './lib/sync-worker';
+export {
+  normalizePairingInput,
+  SYNC_BRIDGE_KEY,
+  SYNC_IPC,
+  type PairingFailure,
+  type PairingResult,
+  type SyncBridge,
+  type SyncProblem,
+  type SyncStatus,
+} from './lib/sync-bridge';
+export { SyncRunner, type SyncRunnerOptions } from './lib/sync-runner';

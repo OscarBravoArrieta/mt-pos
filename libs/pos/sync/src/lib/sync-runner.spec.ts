@@ -1,0 +1,337 @@
+import { newId } from '@mt-pos/shared-domain';
+import type { DeviceCredential, DeviceCredentialStore } from './device-session';
+import type { FetchLike } from './graphql-client';
+import { appendToOutbox } from './outbox';
+import { normalizePairingInput } from './sync-bridge';
+import { SyncRunner } from './sync-runner';
+import { openTestDatabase } from '../testing/test-database';
+
+const DEVICE = '0193a5c2-8c2f-7d4b-8e3a-5f6b7c8d9e0f';
+const TENANT = '0193a5c2-7b1e-7c3a-9d2f-4e5a6b7c8d9e';
+const NOW = new Date('2026-12-11T15:00:00Z');
+
+class MemoryStore implements DeviceCredentialStore {
+  constructor(public value: DeviceCredential | null = null) {}
+  async load() {
+    return this.value;
+  }
+  async save(credential: DeviceCredential) {
+    this.value = credential;
+  }
+  async clear() {
+    this.value = null;
+  }
+}
+
+type Reply = { status?: number; body: unknown } | Error;
+
+/** Servidor simulado por operación de GraphQL. */
+function fakeServer(handlers: Record<string, (variables: never) => Reply>) {
+  const calls: string[] = [];
+  const fetch: FetchLike = async (_url, init) => {
+    const { query, variables } = JSON.parse(init.body) as {
+      query: string;
+      variables: never;
+    };
+    const operation = /(?:mutation|query)\s+(\w+)/.exec(query)?.[1] ?? '';
+    calls.push(operation);
+    const reply = handlers[operation]?.(variables) ?? {
+      status: 500,
+      body: {},
+    };
+    if (reply instanceof Error) throw reply;
+    const status = reply.status ?? 200;
+    return { ok: status < 400, status, json: async () => reply.body };
+  };
+  return { fetch, calls };
+}
+
+const gqlError = (code: string): Reply => ({
+  body: { data: null, errors: [{ message: 'x', extensions: { code } }] },
+});
+
+const ONLINE = {
+  SyncServerInfo: (): Reply => ({
+    body: {
+      data: {
+        syncServerInfo: { serverTime: NOW.toISOString(), serverProtocolMin: 1 },
+      },
+    },
+  }),
+  DeviceToken: (): Reply => ({
+    body: {
+      data: {
+        deviceToken: {
+          accessToken: 'jwt',
+          expiresAt: new Date(NOW.getTime() + 15 * 60_000).toISOString(),
+        },
+      },
+    },
+  }),
+  SyncPush: (variables: {
+    input: { events: { eventId: string }[] };
+  }): Reply => ({
+    body: {
+      data: {
+        syncPush: {
+          serverTime: NOW.toISOString(),
+          serverProtocolMin: 1,
+          results: variables.input.events.map((e) => ({
+            eventId: e.eventId,
+            status: 'APPLIED',
+          })),
+        },
+      },
+    },
+  }),
+};
+
+/** Temporizador manual: guarda lo programado sin correrlo. */
+function manualSchedule() {
+  const scheduled: { run: () => void; ms: number; cancelled: boolean }[] = [];
+  return {
+    scheduled,
+    schedule: (run: () => void, ms: number) => {
+      const entry = { run, ms, cancelled: false };
+      scheduled.push(entry);
+      return {
+        cancel: () => {
+          entry.cancelled = true;
+        },
+      };
+    },
+    last: () => scheduled[scheduled.length - 1],
+  };
+}
+
+async function sell(
+  db: ReturnType<typeof openTestDatabase>['db'],
+  count: number,
+) {
+  await db.transaction(async (tx) => {
+    for (let i = 0; i < count; i++) {
+      await appendToOutbox(
+        tx,
+        { terminalId: DEVICE, now: () => NOW },
+        {
+          eventType: 'SaleCompleted',
+          aggregateType: 'Sale',
+          aggregateId: newId(),
+          payload: { n: i },
+        },
+      );
+    }
+  });
+}
+
+function setup(
+  handlers: Record<string, (variables: never) => Reply>,
+  credential: DeviceCredential | null = {
+    deviceId: DEVICE,
+    tenantId: TENANT,
+    deviceSecret: 'secreto',
+  },
+) {
+  const { db } = openTestDatabase();
+  const store = new MemoryStore(credential);
+  const server = fakeServer(handlers);
+  const timer = manualSchedule();
+  const runner = new SyncRunner({
+    db,
+    store,
+    endpoint: { url: 'http://servidor/api/graphql', fetch: server.fetch },
+    platform: 'windows',
+    appVersion: '0.1.0',
+    now: () => NOW,
+    schedule: timer.schedule,
+  });
+  return { db, store, server, timer, runner };
+}
+
+describe('SyncRunner', () => {
+  it('emparejada y con red: envía el outbox y queda sin problemas', async () => {
+    const { db, runner, server, timer } = setup(ONLINE);
+    await sell(db, 3);
+    expect(await runner.status()).toMatchObject({ pending: 3, problem: null });
+    runner.start();
+    expect(timer.last().ms).toBe(0);
+    await runner.runNow();
+    expect(server.calls).toEqual(['SyncServerInfo', 'DeviceToken', 'SyncPush']);
+    expect(await runner.status()).toEqual({
+      paired: true,
+      terminalId: DEVICE,
+      pending: 0,
+      needsReview: 0,
+      lastSyncAt: NOW.toISOString(),
+      online: true,
+      problem: null,
+    });
+    // El siguiente ciclo, en 15 s.
+    expect(timer.last().ms).toBe(15_000);
+    runner.stop();
+    expect(timer.last().cancelled).toBe(true);
+  });
+
+  it('sin emparejar solo mide el reloj (la venta lo exige) y pide emparejar', async () => {
+    const { db, runner, server } = setup(ONLINE, null);
+    await sell(db, 1);
+    await runner.runNow();
+    // Ni token ni envío: el latido es público (docs/arquitectura.md §5).
+    expect(server.calls).toEqual(['SyncServerInfo']);
+    const [clock] = await db.transaction((tx) =>
+      tx.query<{ clock_skew_ms: number | null }>(
+        'SELECT clock_skew_ms FROM sync_state WHERE id = 1',
+        [],
+      ),
+    );
+    expect(clock?.clock_skew_ms).toBe(0);
+    expect(await runner.status()).toMatchObject({
+      paired: false,
+      terminalId: null,
+      pending: 1,
+      online: true,
+      problem: 'not-paired',
+    });
+  });
+
+  it('sin emparejar y sin red sigue pidiendo emparejar', async () => {
+    const { runner } = setup(
+      { SyncServerInfo: () => new TypeError('fetch failed') },
+      null,
+    );
+    await runner.runNow();
+    expect(await runner.status()).toMatchObject({
+      online: false,
+      problem: 'not-paired',
+    });
+  });
+
+  it('sin red: los eventos esperan y el estado dice offline', async () => {
+    const { db, runner } = setup({
+      SyncServerInfo: () => new TypeError('fetch failed'),
+    });
+    await sell(db, 2);
+    await runner.runNow();
+    expect(await runner.status()).toMatchObject({
+      pending: 2,
+      online: false,
+      problem: 'offline',
+    });
+  });
+
+  it('si el servidor rechaza el secreto, borra la credencial, pide emparejar de nuevo y espera 5 min', async () => {
+    const { db, runner, store, timer } = setup({
+      ...ONLINE,
+      DeviceToken: () => gqlError('DEVICE_AUTH_FAILED'),
+    });
+    await sell(db, 2);
+    runner.start();
+    await runner.runNow();
+    expect(store.value).toBeNull();
+    expect(await runner.status()).toMatchObject({
+      paired: false,
+      pending: 2,
+      problem: 'pairing-required',
+    });
+    expect(timer.last().ms).toBe(5 * 60_000);
+    runner.stop();
+  });
+
+  it('otro rechazo de identidad: reintenta en 5 min sin borrar la credencial', async () => {
+    const { db, runner, store, timer } = setup({
+      ...ONLINE,
+      SyncPush: () => gqlError('UNAUTHENTICATED'),
+    });
+    await sell(db, 1);
+    runner.start();
+    await runner.runNow();
+    expect(store.value).not.toBeNull();
+    expect(await runner.status()).toMatchObject({ problem: 'auth' });
+    expect(timer.last().ms).toBe(5 * 60_000);
+    runner.stop();
+  });
+
+  it('pair valida la forma, empareja y dispara un ciclo enseguida', async () => {
+    const { runner, store, timer } = setup(
+      {
+        ...ONLINE,
+        PairDevice: (variables: { input: { code: string } }) => {
+          expect(variables.input.code).toBe('K7QM-3XPD');
+          return {
+            body: {
+              data: {
+                pairDevice: {
+                  deviceId: DEVICE,
+                  tenantId: TENANT,
+                  deviceSecret: 's',
+                },
+              },
+            },
+          };
+        },
+      },
+      null,
+    );
+    runner.start();
+    await expect(runner.pair('no')).resolves.toEqual({
+      ok: false,
+      failure: 'INVALID_FORMAT',
+    });
+    await expect(runner.pair(' k7qm 3xpd ')).resolves.toEqual({
+      ok: true,
+      terminalId: DEVICE,
+    });
+    expect(store.value?.deviceId).toBe(DEVICE);
+    expect(timer.last().ms).toBe(0);
+    runner.stop();
+  });
+
+  it('pair traduce los fallos sin detalles', async () => {
+    const invalid = setup(
+      { PairDevice: () => gqlError('PAIRING_CODE_INVALID') },
+      null,
+    );
+    await expect(invalid.runner.pair('K7QM-3XPD')).resolves.toEqual({
+      ok: false,
+      failure: 'INVALID_CODE',
+    });
+    const offline = setup(
+      { PairDevice: () => new TypeError('fetch failed') },
+      null,
+    );
+    await expect(offline.runner.pair('K7QM-3XPD')).resolves.toEqual({
+      ok: false,
+      failure: 'OFFLINE',
+    });
+    const broken = setup(
+      { PairDevice: () => ({ status: 500, body: {} }) },
+      null,
+    );
+    await expect(broken.runner.pair('K7QM-3XPD')).resolves.toEqual({
+      ok: false,
+      failure: 'SERVER',
+    });
+  });
+});
+
+describe('normalizePairingInput', () => {
+  it('acepta el código con o sin guion y espacios, en minúsculas', () => {
+    expect(normalizePairingInput('K7QM-3XPD')).toBe('K7QM-3XPD');
+    expect(normalizePairingInput('k7qm3xpd')).toBe('K7QM-3XPD');
+    expect(normalizePairingInput(' k7qm 3xpd ')).toBe('K7QM-3XPD');
+  });
+
+  it('rechaza lo que no tiene la forma', () => {
+    for (const bad of [
+      '',
+      'K7QM-3XP',
+      'K7QM-3XPD9',
+      'K7QM_3XPD',
+      12345678,
+      null,
+    ]) {
+      expect(normalizePairingInput(bad)).toBeNull();
+    }
+    expect(normalizePairingInput('A'.repeat(40))).toBeNull();
+  });
+});

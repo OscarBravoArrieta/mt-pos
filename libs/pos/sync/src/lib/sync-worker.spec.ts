@@ -262,6 +262,8 @@ describe('SyncWorker', () => {
     expect(await worker.pushOnce()).toMatchObject({
       serverError: true,
       networkError: false,
+      authError: false,
+      authCode: null,
     });
     expect(raw.prepare('SELECT online FROM sync_state').get()).toEqual({
       online: 1,
@@ -288,7 +290,9 @@ describe('SyncWorker', () => {
         applied: 0,
         rejected: 0,
         networkError: false,
-        serverError: true,
+        serverError: false,
+        authError: true,
+        authCode: code,
       });
       // Nada se pierde ni se da por confirmado: se reenvía al emparejar.
       expect(

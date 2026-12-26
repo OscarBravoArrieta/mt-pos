@@ -3,6 +3,9 @@
  * `ipcRenderer`). Expone el puente de `HardwarePort` sin direcciones ni
  * puertos: la interfaz pide imprimir en una impresora por su id y el proceso
  * principal decide cómo llegar a ella (regla 11).
+ *
+ * También expone el puente de sync: estado y emparejamiento, sin secretos,
+ * tokens ni la URL del servidor.
  */
 import { contextBridge, ipcRenderer } from 'electron';
 import {
@@ -10,6 +13,7 @@ import {
   HARDWARE_IPC,
   type HardwareBridge,
 } from '@mt-pos/pos-hardware';
+import { SYNC_BRIDGE_KEY, SYNC_IPC, type SyncBridge } from '@mt-pos/pos-sync';
 
 const bridge: HardwareBridge = {
   listPrinters: () => ipcRenderer.invoke(HARDWARE_IPC.listPrinters),
@@ -18,3 +22,10 @@ const bridge: HardwareBridge = {
 };
 
 contextBridge.exposeInMainWorld(HARDWARE_BRIDGE_KEY, bridge);
+
+const sync: SyncBridge = {
+  status: () => ipcRenderer.invoke(SYNC_IPC.status),
+  pair: (code) => ipcRenderer.invoke(SYNC_IPC.pair, code),
+};
+
+contextBridge.exposeInMainWorld(SYNC_BRIDGE_KEY, sync);

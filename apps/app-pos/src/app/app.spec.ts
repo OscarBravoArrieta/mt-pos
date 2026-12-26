@@ -1,26 +1,73 @@
 import { TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { provideRouter, Router } from '@angular/router';
 import { App } from './app';
+import { appRoutes } from './app.routes';
+import { SYNC_BRIDGE } from './sync/sync-status.service';
+import { FakeSyncBridge, syncStatus } from './sync/testing';
+
+async function render(bridge: FakeSyncBridge | null) {
+  await TestBed.configureTestingModule({
+    imports: [App],
+    providers: [
+      provideRouter(appRoutes),
+      { provide: SYNC_BRIDGE, useValue: bridge },
+    ],
+  }).compileComponents();
+  const fixture = TestBed.createComponent(App);
+  for (let i = 0; i < 3; i++) {
+    await fixture.whenStable();
+    fixture.detectChanges();
+  }
+  return fixture;
+}
 
 describe('App', () => {
-  beforeEach(async () => {
-    await TestBed.configureTestingModule({
-      imports: [App],
-      providers: [provideRouter([])],
-    }).compileComponents();
-  });
+  afterEach(() => TestBed.resetTestingModule());
 
   it('crea el shell con su router-outlet', async () => {
-    const fixture = TestBed.createComponent(App);
-    await fixture.whenStable();
+    const fixture = await render(null);
     const compiled = fixture.nativeElement as HTMLElement;
     expect(compiled.querySelector('router-outlet')).not.toBeNull();
   });
 
   it('incluye el botón de modo oscuro / claro', async () => {
-    const fixture = TestBed.createComponent(App);
-    await fixture.whenStable();
+    const fixture = await render(null);
     const compiled = fixture.nativeElement as HTMLElement;
     expect(compiled.querySelector('ui-theme-toggle button')).not.toBeNull();
+  });
+
+  it('lleva a la pantalla de emparejamiento si la caja nunca se emparejó', async () => {
+    const bridge = new FakeSyncBridge();
+    bridge.current = syncStatus({
+      paired: false,
+      terminalId: null,
+      problem: 'not-paired',
+    });
+    const fixture = await render(bridge);
+
+    expect(TestBed.inject(Router).url).toBe('/emparejar');
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(compiled.querySelector('pos-pairing-page')).not.toBeNull();
+  });
+
+  it('si el servidor rechazó la caja, avisa sin sacarla de la pantalla', async () => {
+    const bridge = new FakeSyncBridge();
+    bridge.current = syncStatus({ problem: 'pairing-required', pending: 4 });
+    const fixture = await render(bridge);
+
+    expect(TestBed.inject(Router).url).toBe('/');
+    const status = (fixture.nativeElement as HTMLElement).querySelector(
+      'pos-sync-indicator [role="status"]',
+    );
+    expect(status?.textContent).toContain('Emparéjela de nuevo');
+    expect(status?.querySelector('a')?.getAttribute('href')).toBe('/emparejar');
+  });
+
+  it('con la caja al día no muestra avisos', async () => {
+    const fixture = await render(new FakeSyncBridge());
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(
+      compiled.querySelector('pos-sync-indicator [role="status"]'),
+    ).toBeNull();
   });
 });

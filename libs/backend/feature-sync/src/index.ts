@@ -9,3 +9,16 @@ export {
   type TxClient,
 } from './lib/event-handler';
 export { SaleCompletedHandler } from './lib/handlers/sale-completed.handler';
+export {
+  applyStockMovements,
+  groupStockDeltas,
+  type StockBalanceDelta,
+  type StockMovementDelta,
+} from './lib/stock/stock-balance';
+export {
+  reconcileStock,
+  type NegativeStock,
+  type StockDifference,
+  type StockKey,
+  type StockReconcileReport,
+} from './lib/stock/stock-reconcile';

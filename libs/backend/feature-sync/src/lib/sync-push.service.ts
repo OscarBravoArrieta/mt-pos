@@ -173,7 +173,16 @@ export class SyncPushService {
         if (error instanceof RejectEventError) {
           return this.reject(prisma, event, error.code, error.detail);
         }
-        if (isKnownError(error, 'P2002') || isKnownError(error, 'P2028')) {
+        if (isKnownError(error, 'P2028')) {
+          // La transacción venció esperando un bloqueo: otro envío del mismo
+          // evento, o una conciliación de StockBalance en curso. Si otro lo
+          // registró, se reevalúa; si no, se reintenta y, si persiste, FAILED
+          // (la caja reintenta). Nunca REJECTED: la venta es válida.
+          if (await this.registeredByAnother(prisma, event)) continue;
+          if (attempt < MAX_ATTEMPTS) continue;
+          return this.fail(prisma, event, error);
+        }
+        if (isKnownError(error, 'P2002')) {
           // ¿Otro envío ya registró este evento (o su localSeq)? Se reevalúa
           // como duplicado o conflicto. La fila FAILED del propio evento no
           // cuenta. Si no, chocó una llave de negocio: se reintenta y, si
@@ -187,13 +196,21 @@ export class SyncPushService {
             `Valor único repetido (${uniqueTarget(error as Prisma.PrismaClientKnownRequestError)})`,
           );
         }
+        if (isWriteConflict(error) && attempt < MAX_ATTEMPTS) {
+          // Interbloqueo o conflicto de serialización (p. ej. dos cajas sobre
+          // el mismo StockBalance): Postgres deshizo la transacción entera.
+          continue;
+        }
         if (isKnownError(error, 'P2003')) {
           return this.dependencyPending(prisma, event, error);
         }
         if (
           error instanceof Prisma.PrismaClientValidationError ||
           (error instanceof Prisma.PrismaClientKnownRequestError &&
-            DATA_ERROR_CODES.has(error.code))
+            DATA_ERROR_CODES.has(error.code)) ||
+          // SQL directo (StockBalance): excepción de datos de Postgres, clase
+          // 22 (p. ej. 22003, cantidad fuera de Decimal(18,4)).
+          rawSqlState(error)?.startsWith('22') === true
         ) {
           return this.reject(
             prisma,
@@ -517,6 +534,30 @@ function reviewRow(event: SyncEvent, reason: string) {
     reason,
     event: event as unknown as Prisma.InputJsonValue,
   };
+}
+
+/**
+ * SQLSTATE de un error de SQL directo (`$executeRaw`/`$queryRaw`): Prisma los
+ * envuelve todos en `P2010` y deja el código de Postgres en
+ * `meta.driverAdapterError.cause.originalCode`. `null` si no es ese caso.
+ */
+export function rawSqlState(error: unknown): string | null {
+  if (!isKnownError(error, 'P2010')) return null;
+  const meta = error.meta as
+    { driverAdapterError?: { cause?: { originalCode?: unknown } } } | undefined;
+  const code = meta?.driverAdapterError?.cause?.originalCode;
+  return typeof code === 'string' ? code : null;
+}
+
+/**
+ * Interbloqueo (`40P01`) o fallo de serialización (`40001`): Postgres deshizo
+ * la transacción entera y repetirla es seguro. Llega como `P2034` desde las
+ * consultas de Prisma y como `P2010` desde el SQL directo.
+ */
+export function isWriteConflict(error: unknown): boolean {
+  if (isKnownError(error, 'P2034')) return true;
+  const state = rawSqlState(error);
+  return state === '40001' || state === '40P01';
 }
 
 function isKnownError(

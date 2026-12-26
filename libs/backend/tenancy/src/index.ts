@@ -91,6 +91,12 @@ export {
   type TenantStatusReport,
 } from './lib/tenant-status/tenant-status';
 export { setTenantStatusFromEnv } from './lib/tenant-status/run-from-env';
+// Base de un comercio para comandos de soporte (p. ej. reconcile-stock).
+export {
+  TenantDatabaseError,
+  withTenantDatabaseFromEnv,
+  type TenantDatabaseErrorCode,
+} from './lib/tenant-database-from-env';
 export { ACCESS_TOKEN_TTL_SECONDS } from './lib/access-token';
 // Login de app-admin: servicio, errores y el comando `invite-user`.
 export {

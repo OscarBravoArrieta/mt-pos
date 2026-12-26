@@ -39,7 +39,7 @@ import {
   readCredential,
 } from './device-session';
 import { type GraphqlEndpoint, SyncTransportError } from './graphql-client';
-import type { LocalDatabase } from './local-database';
+import { BACKGROUND_TRANSACTION, type LocalDatabase } from './local-database';
 import {
   normalizePairingInput,
   type PairingResult,
@@ -62,6 +62,13 @@ export interface SyncRunnerOptions {
   readonly now?: () => Date;
   /** Entre ciclos normales (15 s por defecto). */
   readonly intervalMs?: number;
+  /**
+   * Filas de bitácora por página de `syncPull` (por defecto, las del
+   * servidor: 500). Cada página se aplica en una transacción con tiempo
+   * máximo; en Android cada sentencia cruza el puente de Capacitor y una
+   * página grande puede vencer en un teléfono lento.
+   */
+  readonly pullPageSize?: number;
   /** Espera tras un rechazo de identidad (5 min por defecto). */
   readonly authBackoffMs?: number;
   /** Entre intentos con la credencial rechazada, al principio (5 min). */
@@ -149,31 +156,37 @@ export class SyncRunner {
   async status(): Promise<SyncStatus> {
     const read = await readCredential(this.options.store);
     const credential = read.status === 'ok' ? read.credential : null;
-    const [counts] = await this.options.db.transaction((tx) =>
-      tx.query<{ pending: number; review: number }>(
-        `SELECT
+    const [counts] = await this.options.db.transaction(
+      (tx) =>
+        tx.query<{ pending: number; review: number }>(
+          `SELECT
            COALESCE(SUM(CASE WHEN status IN ('PENDING', 'SENT') AND needs_review = 0 THEN 1 ELSE 0 END), 0) AS pending,
            COALESCE(SUM(CASE WHEN needs_review = 1 THEN 1 ELSE 0 END), 0) AS review
          FROM outbox`,
-        [],
-      ),
+          [],
+        ),
+      BACKGROUND_TRANSACTION,
     );
-    const [state] = await this.options.db.transaction((tx) =>
-      tx.query<{
-        last_sync_at: string | null;
-        online: number | null;
-        stale_since: string | null;
-        initial_pull_at: string | null;
-      }>(
-        'SELECT last_sync_at, online, stale_since, initial_pull_at FROM sync_state WHERE id = 1',
-        [],
-      ),
+    const [state] = await this.options.db.transaction(
+      (tx) =>
+        tx.query<{
+          last_sync_at: string | null;
+          online: number | null;
+          stale_since: string | null;
+          initial_pull_at: string | null;
+        }>(
+          'SELECT last_sync_at, online, stale_since, initial_pull_at FROM sync_state WHERE id = 1',
+          [],
+        ),
+      BACKGROUND_TRANSACTION,
     );
-    const [config] = await this.options.db.transaction((tx) =>
-      tx.query<{ n: number }>(
-        'SELECT COUNT(*) AS n FROM terminal_config WHERE id = 1',
-        [],
-      ),
+    const [config] = await this.options.db.transaction(
+      (tx) =>
+        tx.query<{ n: number }>(
+          'SELECT COUNT(*) AS n FROM terminal_config WHERE id = 1',
+          [],
+        ),
+      BACKGROUND_TRANSACTION,
     );
     const enrolled = Number(config?.n ?? 0) > 0;
     // Enrolarse exige credencial: una caja enrolada sin ella la perdió
@@ -323,7 +336,13 @@ export class SyncRunner {
   private async pull(terminal: string): Promise<number> {
     try {
       if (!this.transport) return this.intervalMs;
-      await pullChanges(this.options.db, this.transport, terminal);
+      await pullChanges(
+        this.options.db,
+        this.transport,
+        terminal,
+        undefined,
+        this.options.pullPageSize,
+      );
       return this.intervalMs;
     } catch (error) {
       if (error instanceof SyncTransportError) {
@@ -371,11 +390,13 @@ export class SyncRunner {
 
   /** Terminal de la base local (`terminal_config`), o `null` sin enrolar. */
   private async localTerminalId(): Promise<string | null> {
-    const [row] = await this.options.db.transaction((tx) =>
-      tx.query<{ terminal_id: string }>(
-        'SELECT terminal_id FROM terminal_config WHERE id = 1',
-        [],
-      ),
+    const [row] = await this.options.db.transaction(
+      (tx) =>
+        tx.query<{ terminal_id: string }>(
+          'SELECT terminal_id FROM terminal_config WHERE id = 1',
+          [],
+        ),
+      BACKGROUND_TRANSACTION,
     );
     return row?.terminal_id ?? null;
   }

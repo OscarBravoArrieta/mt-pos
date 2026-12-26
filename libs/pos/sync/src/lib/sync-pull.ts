@@ -41,7 +41,11 @@ import type {
   TaxRateSyncData,
   TerminalData,
 } from '@mt-pos/shared-contracts';
-import type { LocalDatabase, LocalTransaction } from './local-database';
+import {
+  BACKGROUND_TRANSACTION,
+  type LocalDatabase,
+  type LocalTransaction,
+} from './local-database';
 import { recordServerProgress } from './stale-base';
 
 /** Quien consulta `syncPull` (el transporte GraphQL, o un doble). */
@@ -60,24 +64,34 @@ export class TerminalMismatchError extends Error {
   override readonly name = 'TerminalMismatchError';
 }
 
-/** Trae y aplica páginas hasta quedar al día (o hasta `maxPages`). */
+/**
+ * Trae y aplica páginas hasta quedar al día (o hasta `maxPages`). Cada página
+ * se aplica en una transacción, con el tiempo máximo del adaptador: `pageSize`
+ * la acota donde cada sentencia es lenta (Android, ver `SyncRunnerOptions`).
+ * Sin él, el servidor usa su tamaño por defecto.
+ */
 export async function pullChanges(
   db: LocalDatabase,
   puller: SyncPuller,
   terminalId: string,
   maxPages = 100,
+  pageSize?: number,
 ): Promise<PullResult> {
   let pages = 0;
   let changes = 0;
   let since = await lastPulledVersion(db);
   for (; pages < maxPages;) {
-    const page = await puller.pull({ terminalId, sinceVersion: since });
+    const page = await puller.pull({
+      terminalId,
+      sinceVersion: since,
+      ...(pageSize === undefined ? {} : { limit: pageSize }),
+    });
     const saved = await db.transaction(async (tx) => {
       const version = await applyPullPage(tx, terminalId, page);
       // ¿La base local va atrás de lo que el servidor ya recibió? (regla 6)
       await recordServerProgress(tx, page.lastReceivedSeq, page.serverTime);
       return version;
-    });
+    }, BACKGROUND_TRANSACTION);
     pages++;
     changes += page.changes.length;
     // La terminal cambió de sucursal: se vuelve a pedir desde 0.
@@ -89,11 +103,13 @@ export async function pullChanges(
 }
 
 export async function lastPulledVersion(db: LocalDatabase): Promise<string> {
-  const [row] = await db.transaction((tx) =>
-    tx.query<{ v: number | null }>(
-      'SELECT last_pulled_version AS v FROM sync_state WHERE id = 1',
-      [],
-    ),
+  const [row] = await db.transaction(
+    (tx) =>
+      tx.query<{ v: number | null }>(
+        'SELECT last_pulled_version AS v FROM sync_state WHERE id = 1',
+        [],
+      ),
+    BACKGROUND_TRANSACTION,
   );
   return String(row?.v ?? 0);
 }

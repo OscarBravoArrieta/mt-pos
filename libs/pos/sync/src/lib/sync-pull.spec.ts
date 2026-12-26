@@ -107,6 +107,17 @@ function setup() {
 }
 
 describe('pullChanges', () => {
+  it('pide páginas del tamaño indicado (Android) y, sin él, deja el del servidor', async () => {
+    const { db } = setup();
+    const sized = fakePuller([page('4', [terminal('1')])]);
+    await pullChanges(db, sized.puller, TERMINAL, undefined, 100);
+    expect(sized.requests.map((r) => r.limit)).toEqual([100]);
+
+    const plain = fakePuller([page('5', [])]);
+    await pullChanges(db, plain.puller, TERMINAL);
+    expect(plain.requests[0]).not.toHaveProperty('limit');
+  });
+
   it('la carga inicial enrola la caja y guarda la versión', async () => {
     const { db, query } = setup();
     const { puller, requests } = fakePuller([
@@ -658,8 +669,7 @@ describe('pullChanges', () => {
     });
     await pullChanges(
       db,
-      fakePuller([page('3', [terminal('1'), role, ana('3', [CAJERO])])])
-        .puller,
+      fakePuller([page('3', [terminal('1'), role, ana('3', [CAJERO])])]).puller,
       TERMINAL,
     );
     expect(await query('SELECT role_id FROM pos_user_role')).toEqual([

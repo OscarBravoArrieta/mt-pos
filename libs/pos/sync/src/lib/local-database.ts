@@ -16,9 +16,15 @@
  *    `appendToOutbox` sin `await` que falle deja la venta guardada sin su
  *    evento. Por eso el adaptador (`AsyncSqliteLocalDatabase`) ejecuta las
  *    operaciones de un `tx` en el orden en que se pidieron, espera las que
- *    estén en vuelo antes del commit y hace rollback si alguna falló.
- *    Pendiente: activar `@typescript-eslint/no-floating-promises` en
- *    `libs/pos/*`.
+ *    estén en vuelo antes del commit y hace rollback si alguna falló. Esa
+ *    espera solo alcanza lo que se pide en el mismo turno del bucle de
+ *    eventos: lo que llegue después del commit se rechaza. La garantía real es
+ *    `@typescript-eslint/no-floating-promises`, activa en `libs/pos/*`
+ *    (`posAsyncSafetyConfig` en eslint.config.mjs).
+ *    **Una sentencia que falla deshace la transacción**, aunque `work` atrape
+ *    el error y siga: el adaptador ya la registró como falla y hace rollback
+ *    al final. Para «insertar si no existe», usa SQL (`INSERT … ON CONFLICT DO
+ *    NOTHING`), no un `try`/`catch` alrededor de la sentencia.
  * 2. **Transacciones en serie.** Si llega una `transaction()` mientras otra
  *    está abierta, espera su turno (cola o mutex en el adaptador). Nunca falla
  *    por «transacción dentro de otra» y nunca se anida en la transacción
@@ -33,6 +39,12 @@
  *    tiene y ahí lo corta el tiempo máximo), y aplicar un tiempo máximo por
  *    transacción (unos segundos) con rollback, para que un `work` que nunca
  *    termina no congele la caja.
+ *    Sin detector (Android), cuando una transacción vence se rechazan las que
+ *    se encolaron mientras estaba abierta: podían ser su anidada, y no deben
+ *    confirmar su parte después del rollback de la externa. Las transacciones
+ *    del ciclo de sync se marcan `{ background: true }`: su código nunca anida
+ *    (lo prueban sus pruebas, que corren con detector), así que si vencen no
+ *    arrastran al cobro que esperaba detrás de ellas.
  * 3. **El adaptador controla la transacción.** `execute` y `query` reciben una
  *    sola sentencia y rechazan `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`,
  *    `RELEASE` y `END`, aunque vengan tras un comentario o un `;`. El driver se
@@ -74,8 +86,23 @@ export interface LocalDatabase {
    * commit; si lanza, rollback y el error se propaga. Todo lo escrito con el
    * `tx` recibido (incluido el outbox) se confirma o se descarta junto.
    */
-  transaction<T>(work: (tx: LocalTransaction) => Promise<T>): Promise<T>;
+  transaction<T>(
+    work: (tx: LocalTransaction) => Promise<T>,
+    options?: TransactionOptions,
+  ): Promise<T>;
 }
+
+export interface TransactionOptions {
+  /**
+   * Transacción del ciclo de sync (push, pull, estado), no de una acción del
+   * cajero. Su `work` nunca abre otra transacción, así que si vence por tiempo
+   * no se rechazan las transacciones encoladas durante ella (contrato, punto 2).
+   */
+  readonly background?: boolean;
+}
+
+/** Opciones de las transacciones del ciclo de sync. */
+export const BACKGROUND_TRANSACTION: TransactionOptions = { background: true };
 
 /**
  * Sentencias de control de transacción que solo puede emitir el adaptador.

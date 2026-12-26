@@ -4,6 +4,7 @@ import {
   type LocalTransaction,
   type SqlRow,
   type SqlValue,
+  type TransactionOptions,
 } from '@mt-pos/pos-sync';
 import {
   type AsyncSqliteDriver,
@@ -63,7 +64,9 @@ export class TransactionAbortedError extends Error {
  * 2. Transacciones en serie (cola). Una transacción anidada falla de
  *    inmediato si hay `contextTracker`. Sin él, la corta el tiempo máximo y las
  *    transacciones encoladas mientras estaba abierta se rechazan: una anidada
- *    nunca confirma su parte después del rollback de la externa.
+ *    nunca confirma su parte después del rollback de la externa. Salvo si la
+ *    que venció era del sync (`background`), que nunca anida: entonces las
+ *    encoladas corren (un cobro no cae porque una página de pull tardó).
  * 3. Solo el adaptador emite BEGIN/COMMIT/ROLLBACK.
  * 4. Decimales como TEXT: el adaptador no convierte nada.
  *
@@ -87,7 +90,10 @@ export class AsyncSqliteLocalDatabase implements LocalDatabase {
     this.options = { ...DEFAULTS, ...options };
   }
 
-  transaction<T>(work: (tx: LocalTransaction) => Promise<T>): Promise<T> {
+  transaction<T>(
+    work: (tx: LocalTransaction) => Promise<T>,
+    options: TransactionOptions = {},
+  ): Promise<T> {
     if (this.options.contextTracker?.isActive()) {
       return Promise.reject(
         new NestedTransactionError('Se abrió una transacción dentro de otra'),
@@ -102,7 +108,7 @@ export class AsyncSqliteLocalDatabase implements LocalDatabase {
           ),
         );
       }
-      return this.runTransaction(work);
+      return this.runTransaction(work, options.background === true);
     };
     const result = this.queue.then(run, run);
     this.queue = result.catch(() => undefined);
@@ -111,6 +117,7 @@ export class AsyncSqliteLocalDatabase implements LocalDatabase {
 
   private async runTransaction<T>(
     work: (tx: LocalTransaction) => Promise<T>,
+    background: boolean,
   ): Promise<T> {
     const id = this.nextId++;
     this.running = id;
@@ -211,7 +218,10 @@ export class AsyncSqliteLocalDatabase implements LocalDatabase {
       return result;
     } catch (error) {
       open = false;
-      if (error instanceof TransactionTimeoutError) this.timedOut.add(id);
+      // Una del sync no anida: las encoladas durante ella no son suyas.
+      if (error instanceof TransactionTimeoutError && !background) {
+        this.timedOut.add(id);
+      }
       try {
         // La sentencia en vuelo termina antes del ROLLBACK: con un driver
         // asíncrono, si no, podría ejecutarse después y fuera de la

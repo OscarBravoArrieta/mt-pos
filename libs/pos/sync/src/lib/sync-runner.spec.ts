@@ -1,9 +1,9 @@
 import { newId } from '@mt-pos/shared-domain';
-import type { DeviceCredential } from './device-session';
+import { CredentialBusyError, type DeviceCredential } from './device-session';
 import type { FetchLike } from './graphql-client';
 import { appendToOutbox } from './outbox';
 import { normalizePairingInput } from './sync-bridge';
-import { SyncRunner } from './sync-runner';
+import { BUSY_NOTICE_AFTER_MS, SyncRunner } from './sync-runner';
 import { MemoryCredentialStore as MemoryStore } from '../testing/memory-credential-store';
 import { openTestDatabase } from '../testing/test-database';
 
@@ -462,6 +462,27 @@ describe('SyncRunner', () => {
     expect(tokenCalls()).toBe(afterReject);
   });
 
+  it('negada sin apartar y el archivo ocupado: ni token ni apartarla hasta que se suelte', async () => {
+    const { runner, store, tokenCalls, unlock } =
+      await enrolledThenRevokedLocked();
+    const afterReject = tokenCalls();
+    unlock();
+    store.busy = true;
+    for (let i = 0; i < 3; i++) {
+      advance(15_000);
+      await runner.runNow();
+    }
+    expect(tokenCalls()).toBe(afterReject);
+    expect(store.value?.deviceSecret).toBe('secreto');
+    expect(store.rejectedValue).toBeNull();
+    store.busy = false;
+    advance(15_000);
+    await runner.runNow();
+    expect(store.value).toBeNull();
+    expect(store.rejectedValue?.deviceSecret).toBe('secreto');
+    expect(tokenCalls()).toBe(afterReject);
+  });
+
   it('con la base marcada como vieja no prueba la rechazada', async () => {
     const { db, runner, store, tokenCalls, fix } = await enrolledThenRevoked();
     await db.transaction((tx) =>
@@ -672,12 +693,14 @@ describe('SyncRunner', () => {
   it('credencial ilegible por un momento (archivo ocupado): reintenta en el ciclo normal y se recupera sola', async () => {
     const { db, runner, server, store, timer } = setup(ONLINE);
     await sell(db, 1);
-    // Falla solo la segunda lectura del ciclo: la del token.
+    // Fallan la segunda lectura del ciclo (la del token) y la del estado.
     const load = store.load.bind(store);
     let reads = 0;
     store.load = async () => {
       reads++;
-      if (reads === 2) throw new Error('archivo ocupado');
+      if (reads === 2 || reads === 3) {
+        throw new CredentialBusyError('archivo ocupado');
+      }
       return load();
     };
     runner.start();
@@ -685,8 +708,9 @@ describe('SyncRunner', () => {
     expect(server.calls).not.toContain('SyncPush');
     // Sin la espera de 5 min de los rechazos de identidad.
     expect(timer.last().ms).toBe(15_000);
+    // Pasajero: no pide soporte.
     expect(await runner.status()).toMatchObject({
-      problem: 'credential-unreadable',
+      problem: 'credential-busy',
     });
 
     await runner.runNow();
@@ -696,6 +720,100 @@ describe('SyncRunner', () => {
       problem: null,
     });
     runner.stop();
+  });
+
+  it('archivo de la credencial ocupado: avisa que se reintentará y, tras unos minutos, que revise el antivirus; nunca ofrece emparejar', async () => {
+    const { db, runner, server, store } = setup(ONLINE);
+    await sell(db, 1);
+    await runner.runNow();
+    store.busy = true;
+    // Antes del primer ciclo con el archivo ocupado, el estado ya lo ve.
+    expect(await runner.status()).toMatchObject({ problem: 'credential-busy' });
+    // Ciclos de 15 s hasta justo antes del límite: sigue «se reintentará».
+    await runner.runNow();
+    for (let t = 15_000; t < BUSY_NOTICE_AFTER_MS; t += 15_000) {
+      advance(15_000);
+      await runner.runNow();
+      expect(await runner.status()).toMatchObject({
+        problem: 'credential-busy',
+      });
+    }
+    server.calls.length = 0;
+    advance(15_000);
+    await runner.runNow();
+    // Sigue el latido, sin token ni rechazada.
+    expect(server.calls).toEqual(['SyncServerInfo']);
+    // Nunca `credential-unreadable`: emparejar no arregla un archivo ocupado.
+    expect(await runner.status()).toMatchObject({
+      problem: 'credential-blocked',
+    });
+
+    // Al soltarse el archivo vuelve sola, sin emparejar.
+    store.busy = false;
+    await sell(db, 2);
+    await runner.runNow();
+    expect(await runner.status()).toMatchObject({
+      paired: true,
+      pending: 0,
+      problem: null,
+    });
+    // La cuenta vuelve a empezar.
+    store.busy = true;
+    await runner.runNow();
+    expect(await runner.status()).toMatchObject({ problem: 'credential-busy' });
+  });
+
+  it('archivo ocupado con una rechazada guardada: no la prueba ni la restaura', async () => {
+    const { runner, server, store } = setup(ONLINE);
+    await runner.runNow();
+    const active = store.value;
+    store.rejectedValue = {
+      deviceId: DEVICE,
+      tenantId: TENANT,
+      deviceSecret: 'vieja',
+    };
+    store.busy = true;
+    server.calls.length = 0;
+    await runner.runNow();
+    advance(BUSY_NOTICE_AFTER_MS);
+    await runner.runNow();
+    expect(await runner.status()).toMatchObject({
+      problem: 'credential-blocked',
+    });
+    expect(server.calls.every((c) => c === 'SyncServerInfo')).toBe(true);
+    expect(store.value).toEqual(active);
+    expect(store.rejectedValue?.deviceSecret).toBe('vieja');
+  });
+
+  it('si la credencial ya se lee, el estado no repite el aviso de ilegible del último ciclo', async () => {
+    const { runner, store } = setup(ONLINE);
+    await runner.runNow();
+    store.busy = true;
+    await runner.runNow();
+    advance(BUSY_NOTICE_AFTER_MS);
+    await runner.runNow();
+    expect(await runner.status()).toMatchObject({
+      problem: 'credential-blocked',
+    });
+    store.busy = false;
+    expect(await runner.status()).toMatchObject({
+      paired: true,
+      problem: null,
+    });
+  });
+
+  it('un ciclo que lee la credencial reinicia la medida del tiempo ocupado', async () => {
+    const { runner, store } = setup(ONLINE);
+    await runner.runNow();
+    store.busy = true;
+    await runner.runNow();
+    advance(BUSY_NOTICE_AFTER_MS - 15_000);
+    store.busy = false;
+    await runner.runNow();
+    store.busy = true;
+    advance(15_000);
+    await runner.runNow();
+    expect(await runner.status()).toMatchObject({ problem: 'credential-busy' });
   });
 
   it('comercio suspendido: avisa, conserva credencial y token, y al reactivar vacía el outbox', async () => {

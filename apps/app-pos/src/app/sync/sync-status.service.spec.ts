@@ -44,6 +44,14 @@ describe('SyncStatusService', () => {
     await service.refresh();
     expect(service.needsPairing()).toBe(true);
 
+    // Archivo ocupado (por un momento o por minutos): emparejar no lo arregla.
+    bridge.current = syncStatus({ problem: 'credential-busy' });
+    await service.refresh();
+    expect(service.needsPairing()).toBe(false);
+    bridge.current = syncStatus({ problem: 'credential-blocked' });
+    await service.refresh();
+    expect(service.needsPairing()).toBe(false);
+
     bridge.current = syncStatus({ problem: 'offline', pending: 3 });
     await service.refresh();
     expect(service.needsPairing()).toBe(false);

@@ -30,6 +30,7 @@ export {
   type SyncTransport,
 } from './lib/sync-transport';
 export {
+  CredentialBusyError,
   DeviceSession,
   pairDevice,
   readCredential,
@@ -55,7 +56,11 @@ export {
   type SyncProblem,
   type SyncStatus,
 } from './lib/sync-bridge';
-export { SyncRunner, type SyncRunnerOptions } from './lib/sync-runner';
+export {
+  BUSY_NOTICE_AFTER_MS,
+  SyncRunner,
+  type SyncRunnerOptions,
+} from './lib/sync-runner';
 export {
   applyPullPage,
   lastPulledVersion,

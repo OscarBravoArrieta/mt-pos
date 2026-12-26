@@ -21,13 +21,17 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import {
+  CredentialBusyError,
   createSerialQueue,
   type DeviceCredential,
   type DeviceCredentialStore,
 } from '@mt-pos/pos-sync';
 import { type SecretStorage, writeFileAtomic } from '../local-db/database-key';
 
-/** El archivo existe pero el sistema operativo no lo descifra. */
+/**
+ * El archivo se leyó pero no se descifra o está dañado: no pasa esperando.
+ * Si no se pudo leer el archivo, `CredentialBusyError` (pasajero).
+ */
 export class DeviceCredentialUnreadableError extends Error {
   override readonly name = 'DeviceCredentialUnreadableError';
 }
@@ -39,6 +43,8 @@ export class SafeStorageDeviceCredentialStore implements DeviceCredentialStore {
   constructor(
     private readonly file: string,
     private readonly storage: SecretStorage,
+    /** Solo para las pruebas: simular un archivo bloqueado (EBUSY). */
+    private readonly readFile: (file: string) => Buffer = readFileSync,
   ) {
     this.rejectedFile = `${file}.rejected`;
   }
@@ -99,13 +105,22 @@ export class SafeStorageDeviceCredentialStore implements DeviceCredentialStore {
   private async read(file: string): Promise<DeviceCredential | null> {
     let bytes: Buffer;
     try {
-      bytes = readFileSync(file);
+      bytes = this.readFile(file);
     } catch (error) {
-      // Solo «no existe» es «sin credencial». Otro error (permisos, disco)
-      // no lo es: la caja no debe actuar como si nunca se hubiera emparejado.
+      // Solo «no existe» es «sin credencial». Otro error no lo es: la caja
+      // no debe actuar como si nunca se hubiera emparejado. EBUSY, EPERM,
+      // EACCES y EAGAIN (el antivirus o la copia de seguridad tienen el
+      // archivo) son pasajeros: el archivo sigue ahí y no se sabe nada de su
+      // contenido; si persisten, el runner termina pidiendo soporte. El resto
+      // (EISDIR, EIO: disco dañado) no se arregla esperando.
       if (isMissing(error)) return null;
+      if (isBusy(error)) {
+        throw new CredentialBusyError(
+          'El sistema operativo no dejó leer la credencial de la caja',
+        );
+      }
       throw new DeviceCredentialUnreadableError(
-        'El sistema operativo no dejó leer la credencial de la caja',
+        'El sistema operativo no pudo leer la credencial de la caja',
       );
     }
     let plain: string;
@@ -168,6 +183,18 @@ export class SafeStorageDeviceCredentialStore implements DeviceCredentialStore {
       );
     }
   }
+}
+
+const BUSY_CODES: ReadonlySet<string> = new Set([
+  'EBUSY',
+  'EPERM',
+  'EACCES',
+  'EAGAIN',
+]);
+
+function isBusy(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return code !== undefined && BUSY_CODES.has(code);
 }
 
 function isMissing(error: unknown): boolean {

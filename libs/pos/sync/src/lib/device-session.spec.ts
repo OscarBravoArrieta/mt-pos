@@ -375,6 +375,20 @@ describe('DeviceSession', () => {
     expect(store.rejectedValue).toBeNull();
   });
 
+  it('archivo de la credencial ocupado: CREDENTIAL_BUSY, sin ir a la red ni tocarla', async () => {
+    const server = fakeServer({});
+    const store = new MemoryStore(CREDENTIAL);
+    store.busy = true;
+    const { session: s } = session(server, store);
+    await expect(s.accessToken()).rejects.toMatchObject({
+      kind: 'auth',
+      code: 'CREDENTIAL_BUSY',
+    });
+    expect(server.calls).toHaveLength(0);
+    expect(store.value).toEqual(CREDENTIAL);
+    expect(store.rejectedValue).toBeNull();
+  });
+
   it('secreto rechazado: aparta la credencial como rechazada (hay que emparejar de nuevo)', async () => {
     const server = fakeServer({
       DeviceToken: () => gqlError('DEVICE_AUTH_FAILED'),
@@ -508,6 +522,20 @@ describe('DeviceSession', () => {
   });
 
   describe('recoverRejected', () => {
+    it('con la activa ocupada no prueba la rechazada ni va a la red', async () => {
+      const server = fakeServer({
+        DeviceToken: () => tokenReply('t1', '2026-12-09T15:15:00Z'),
+      });
+      const active = { ...CREDENTIAL, deviceSecret: 'nuevo' };
+      const store = new MemoryStore(active, CREDENTIAL);
+      store.busy = true;
+      const { session: s } = session(server, store);
+      await expect(s.recoverRejected(DEVICE)).resolves.toBe(false);
+      expect(server.calls).toHaveLength(0);
+      expect(store.value).toEqual(active);
+      expect(store.rejectedValue).toEqual(CREDENTIAL);
+    });
+
     it('si el servidor acepta de nuevo la rechazada, la activa y deja su token listo', async () => {
       const server = fakeServer({
         DeviceToken: () => tokenReply('t1', '2026-12-09T15:15:00Z'),

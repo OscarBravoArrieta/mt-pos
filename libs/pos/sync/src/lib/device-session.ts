@@ -105,15 +105,28 @@ const DEVICE_TOKEN_MUTATION = `mutation DeviceToken($input: DeviceTokenInput!) {
  *   el campo y la caja no podría emparejarse.
  */
 /**
+ * Error de `DeviceCredentialStore.load` cuando la credencial existe pero no se
+ * pudo leer en este momento (archivo bloqueado por el antivirus o la copia de
+ * seguridad, permisos pasajeros). No dice nada del contenido: se reintenta
+ * sola. Un archivo que se lee pero no se descifra o está dañado lanza otro
+ * error: ese no se arregla esperando.
+ */
+export class CredentialBusyError extends Error {
+  override readonly name = 'CredentialBusyError';
+}
+
+/**
  * Credencial activa leída sin lanzar: `unreadable` si el archivo existe pero
- * no se puede descifrar o está dañado (otra llave del sistema, disco). Una
- * caja así perdió su credencial: debe emparejarse de nuevo con su base (con
- * `--replace`). No es falta de red, y la venta sigue (regla 1).
+ * no se puede leer. Con `transient` el fallo fue al leer el archivo
+ * (`CredentialBusyError`) y puede pasar solo; sin él, no se pudo descifrar o
+ * está dañado (otra llave del sistema, disco): la caja perdió su credencial y
+ * debe emparejarse de nuevo con su base (con `--replace`). Ninguno es falta de
+ * red, y la venta sigue (regla 1).
  */
 export type CredentialRead =
   | { readonly status: 'ok'; readonly credential: DeviceCredential }
   | { readonly status: 'missing' }
-  | { readonly status: 'unreadable' };
+  | { readonly status: 'unreadable'; readonly transient: boolean };
 
 export async function readCredential(
   store: DeviceCredentialStore,
@@ -121,11 +134,16 @@ export async function readCredential(
   let credential: DeviceCredential | null;
   try {
     credential = await store.load();
-  } catch {
+  } catch (error) {
     // Sin el detalle: el mensaje del sistema podría traer el contenido.
-    return { status: 'unreadable' };
+    return { status: 'unreadable', transient: isCredentialBusy(error) };
   }
   return credential ? { status: 'ok', credential } : { status: 'missing' };
+}
+
+/** Por nombre, no por `instanceof`: puede venir de otra copia del módulo. */
+function isCredentialBusy(error: unknown): boolean {
+  return error instanceof Error && error.name === 'CredentialBusyError';
 }
 
 export async function pairDevice(options: {
@@ -341,7 +359,7 @@ export class DeviceSession implements AccessTokenProvider {
       throw new SyncTransportError(
         'auth',
         'La credencial de la caja no se puede leer',
-        'CREDENTIAL_UNREADABLE',
+        read.transient ? 'CREDENTIAL_BUSY' : 'CREDENTIAL_UNREADABLE',
       );
     }
     if (read.status === 'missing') {

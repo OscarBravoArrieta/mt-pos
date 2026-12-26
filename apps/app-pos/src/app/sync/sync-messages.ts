@@ -48,6 +48,10 @@ export function syncStatusMessage(status: SyncStatus): string | null {
       return $localize`:Estado de sync@@pos.sync.pairingRequired:El servidor ya no reconoce esta caja. Emparéjela de nuevo; las ventas pendientes se conservan.`;
     case 'credential-unreadable':
       return $localize`:Estado de sync@@pos.sync.credentialUnreadable:Este equipo no puede leer la credencial de la caja. Llame a soporte para emparejarla de nuevo; las ventas pendientes se conservan.`;
+    case 'credential-busy':
+      return $localize`:Estado de sync@@pos.sync.credentialBusy:Este equipo no pudo leer la credencial de la caja por un momento (archivo en uso). Se reintentará sola; las ventas pendientes se conservan.`;
+    case 'credential-blocked':
+      return $localize`:Estado de sync@@pos.sync.credentialBlocked:Este equipo lleva varios minutos sin poder leer la credencial de la caja (archivo en uso o sin permisos). Revise el antivirus o los permisos del archivo; si sigue, llame a soporte. Las ventas pendientes se conservan.`;
     case 'suspended':
       return $localize`:Estado de sync@@pos.sync.suspended:El comercio está suspendido. La caja sigue vendiendo; ${status.pending}:pending: operaciones se enviarán cuando se reactive.`;
     case 'auth':

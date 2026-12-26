@@ -13,6 +13,7 @@ import {
   type SyncPushResponse,
 } from '@mt-pos/shared-contracts';
 import {
+  ConflictEventError,
   RejectEventError,
   SYNC_EVENT_HANDLERS,
   type SyncEventHandler,
@@ -62,8 +63,10 @@ const DATA_ERROR_CODES = new Set([
  *   responde con lo guardado, aunque su tipo o versión ya no tengan soporte.
  * - Nuevo: se registra en `ProcessedEvent` y se aplica en la misma transacción.
  * - FAILED anterior: se reclama (`updateMany` sobre FAILED) y se reintenta.
- * - Misma `(terminalId, localSeq)` con otro `eventId`, o el mismo `eventId`
- *   desde otra terminal: CONFLICT, guardado en `SyncConflict`.
+ * - Misma `(terminalId, localSeq)` con otro `eventId`, el mismo `eventId`
+ *   desde otra terminal, o un hecho que ya existe con otro evento
+ *   (`ConflictEventError`, p. ej. `SALE_ID_EXISTS`): CONFLICT, guardado en
+ *   `SyncConflict`, sin reintentos.
  * - Dependencia pendiente (P2003: turno, producto o medio de pago que aún no
  *   llega): FAILED y la caja reintenta; pasadas `dependencyGraceMs` desde el
  *   primer intento, REJECTED para revisión (decidido el 1 dic 2026).
@@ -172,6 +175,9 @@ export class SyncPushService {
       } catch (error) {
         if (error instanceof RejectEventError) {
           return this.reject(prisma, event, error.code, error.detail);
+        }
+        if (error instanceof ConflictEventError) {
+          return this.conflict(prisma, event, error.code, error.detail);
         }
         if (isKnownError(error, 'P2028')) {
           // La transacción venció esperando un bloqueo: otro envío del mismo

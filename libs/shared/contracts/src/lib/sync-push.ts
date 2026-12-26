@@ -26,8 +26,9 @@ export interface SyncPushRequest {
  * - `REJECTED`: regla de negocio; queda en el servidor para revisión. La caja
  *   no lo reenvía.
  * - `FAILED`: error técnico; la caja lo reintenta.
- * - `CONFLICT`: misma `(terminalId, localSeq)` con otro `eventId`, o el mismo
- *   `eventId` desde otra terminal. Queda para revisión y la caja sigue con
+ * - `CONFLICT`: misma `(terminalId, localSeq)` con otro `eventId`, el mismo
+ *   `eventId` desde otra terminal, o una venta cuyo `saleId` ya llegó con
+ *   otro evento (`SALE_ID_EXISTS`). Queda para revisión y la caja sigue con
  *   los eventos siguientes sin detenerse.
  */
 export type SyncEventStatus = 'APPLIED' | 'REJECTED' | 'FAILED' | 'CONFLICT';
@@ -41,6 +42,7 @@ export type SyncErrorCode =
   | 'TERMINAL_MISMATCH' // el evento es de otra terminal que el lote
   | 'EVENT_FROM_OTHER_TERMINAL' // el mismo eventId llegó desde otra terminal
   | 'LOCAL_SEQ_REUSED' // la (terminalId, localSeq) ya la usó otro evento
+  | 'SALE_ID_EXISTS' // la venta (saleId) ya llegó con otro evento
   | 'UNSUPPORTED_EVENT_TYPE'
   | 'UNSUPPORTED_PROTOCOL_VERSION'
   | 'INVALID_PAYLOAD'

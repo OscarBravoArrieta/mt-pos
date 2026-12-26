@@ -13,6 +13,7 @@ import {
 import { Prisma } from '@mt-pos/backend-tenancy';
 import { isUuid, isUuidV7 } from '@mt-pos/shared-domain';
 import {
+  ConflictEventError,
   RejectEventError,
   type SyncEventHandler,
   type TxClient,
@@ -39,6 +40,12 @@ import { applyStockMovements } from '../stock/stock-balance';
  * no puede ser una copia de la caja (negativos, más decimales que la columna)
  * sí se rechaza: Postgres lo redondearía sin avisar.
  *
+ * **Venta que ya existe** (decidido el 22 dic 2026, revisión del PR #35): un
+ * `saleId` que ya llegó con otro evento es CONFLICT `SALE_ID_EXISTS`, sin
+ * reintentos y sin escribir nada. Pasa si una caja con la base cambiada
+ * (respaldo restaurado, base nueva) repite un cobro con el `saleId` que la
+ * pantalla guardó: es un posible doble cobro y va a revisión.
+ *
  * Los campos se copian uno por uno (nunca se propaga el objeto del payload):
  * un campo opcional nuevo de una caja más reciente no rompe la escritura.
  */
@@ -49,6 +56,19 @@ export class SaleCompletedHandler implements SyncEventHandler {
   async apply(tx: TxClient, event: SyncEvent, receivedAt: Date): Promise<void> {
     const p = parsePayload(event);
     const occurredAt = new Date(event.occurredAt);
+
+    // Antes de crear: así el choque se informa como venta repetida y no como
+    // una llave única genérica que se reintenta.
+    const taken = await tx.sale.findUnique({
+      where: { id: p.saleId },
+      select: { terminalId: true, localSeq: true },
+    });
+    if (taken) {
+      throw new ConflictEventError(
+        'SALE_ID_EXISTS',
+        `La venta ${p.saleId} ya existe: la registró la terminal ${taken.terminalId} con localSeq ${taken.localSeq}; posible doble cobro`,
+      );
+    }
 
     await tx.sale.create({
       data: {

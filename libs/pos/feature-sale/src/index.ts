@@ -11,6 +11,15 @@ export {
   type SaleErrorCode,
   type SaleLineInput,
 } from './lib/complete-sale';
+// Cobro en curso tras un reinicio: ¿se confirmó, no ocurrió o no se sabe?
+export {
+  abandonCharge,
+  beginCharge,
+  resolvePendingSale,
+  type PendingSale,
+  type PendingSaleResolution,
+  type PendingSaleUnknownReason,
+} from './lib/pending-sale';
 // Escaneo: código de barras o etiqueta de báscula → variante y cantidad, sin red.
 export {
   ScanError,

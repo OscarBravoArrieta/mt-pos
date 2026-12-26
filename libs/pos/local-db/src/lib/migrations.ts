@@ -1,3 +1,4 @@
+import type { AsyncSqliteDriver } from './async-sqlite-driver';
 import type { SqliteDriver } from './sqlite-driver';
 
 /** Una migración local: número de versión y su SQL. */
@@ -87,4 +88,70 @@ export function runLocalMigrations(
     applied.push(migration.version);
   }
   return applied;
+}
+
+/** Valida el orden y la versión de partida (común a las dos variantes). */
+function pendingMigrations(
+  migrations: readonly LocalMigration[],
+  from: number,
+): LocalMigration[] {
+  const sorted = [...migrations].sort((a, b) => a.version - b.version);
+  sorted.forEach((m, i) => {
+    if (m.version !== i + 1) {
+      throw new Error(
+        `Migraciones locales con huecos: se esperaba la ${i + 1} y llegó la ${m.version}`,
+      );
+    }
+  });
+  const latest = sorted.at(-1)?.version ?? 0;
+  if (from > latest) {
+    throw new Error(
+      `La base local está en la versión ${from} y esta app solo conoce hasta la ${latest}`,
+    );
+  }
+  return sorted.filter((m) => m.version > from);
+}
+
+/**
+ * `runLocalMigrations` para un driver asíncrono (Android): mismas reglas,
+ * cada migración en su transacción, versión en `PRAGMA user_version`.
+ */
+export async function runLocalMigrationsAsync(
+  driver: AsyncSqliteDriver,
+  migrations: readonly LocalMigration[],
+): Promise<number[]> {
+  const [row] = (await driver.all('PRAGMA user_version', [])) as {
+    user_version: number;
+  }[];
+  const applied: number[] = [];
+  for (const migration of pendingMigrations(
+    migrations,
+    row?.user_version ?? 0,
+  )) {
+    await driver.begin();
+    try {
+      await driver.exec(migration.sql);
+      await driver.exec(`PRAGMA user_version = ${migration.version}`);
+      await driver.commit();
+    } catch (error) {
+      try {
+        await driver.rollback();
+      } catch {
+        // Se conserva el error original de la migración.
+      }
+      throw error;
+    }
+    applied.push(migration.version);
+  }
+  return applied;
+}
+
+/**
+ * PRAGMA de conexión para un driver asíncrono: las llaves foráneas, igual
+ * que en escritorio.
+ */
+export async function configureConnectionAsync(
+  driver: AsyncSqliteDriver,
+): Promise<void> {
+  await driver.exec('PRAGMA foreign_keys = ON');
 }

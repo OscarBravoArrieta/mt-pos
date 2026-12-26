@@ -1,0 +1,9 @@
+{
+  "name": "pos-mobile-runtime",
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "libs/pos/mobile-runtime/src",
+  "projectType": "library",
+  "tags": ["scope:pos", "type:data-access", "platform:capacitor"],
+  "// targets": "to see all targets run: nx show project pos-mobile-runtime --web",
+  "targets": {}
+}

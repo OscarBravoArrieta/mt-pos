@@ -53,6 +53,82 @@
           "optimization": false,
           "extractLicenses": false,
           "sourceMap": true
+        },
+        "mobile": {
+          "budgets": [
+            {
+              "type": "initial",
+              "maximumWarning": "500kb",
+              "maximumError": "1mb"
+            },
+            {
+              "type": "anyComponentStyle",
+              "maximumWarning": "4kb",
+              "maximumError": "8kb"
+            }
+          ],
+          "outputHashing": "all",
+          "outputPath": "dist/apps/app-pos-mobile-web",
+          "assets": [
+            {
+              "glob": "**/*",
+              "input": "apps/app-pos/public"
+            },
+            {
+              "glob": "*.{svg,png}",
+              "input": "libs/shared/ui/src/assets/brand",
+              "output": "brand"
+            },
+            {
+              "glob": "*",
+              "input": "libs/shared/ui/src/assets/brand/icons",
+              "output": "."
+            },
+            {
+              "glob": "*.sql",
+              "input": "libs/pos/local-db/migrations",
+              "output": "local-db-migrations"
+            }
+          ],
+          "fileReplacements": [
+            {
+              "replace": "apps/app-pos/src/platform/platform-init.ts",
+              "with": "apps/app-pos/src/platform/platform-init.mobile.ts"
+            }
+          ]
+        },
+        "mobile-development": {
+          "optimization": false,
+          "extractLicenses": false,
+          "sourceMap": true,
+          "outputPath": "dist/apps/app-pos-mobile-web",
+          "assets": [
+            {
+              "glob": "**/*",
+              "input": "apps/app-pos/public"
+            },
+            {
+              "glob": "*.{svg,png}",
+              "input": "libs/shared/ui/src/assets/brand",
+              "output": "brand"
+            },
+            {
+              "glob": "*",
+              "input": "libs/shared/ui/src/assets/brand/icons",
+              "output": "."
+            },
+            {
+              "glob": "*.sql",
+              "input": "libs/pos/local-db/migrations",
+              "output": "local-db-migrations"
+            }
+          ],
+          "fileReplacements": [
+            {
+              "replace": "apps/app-pos/src/platform/platform-init.ts",
+              "with": "apps/app-pos/src/platform/platform-init.mobile-development.ts"
+            }
+          ]
         }
       }
     },

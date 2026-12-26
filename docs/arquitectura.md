@@ -90,11 +90,11 @@ El motor de impuestos y el módulo fiscal viven en `shared/` porque se ejecutan 
 
 **Librerías: no compilables y con tres dimensiones de tags.** Las libs no tienen target `build`: cada app compila su código fuente con su propio bundler y las resuelve por path alias en `tsconfig.base.json` (`@mt-pos/<carpeta>-<nombre>`, p. ej. `@mt-pos/shared-tax`). Cada proyecto lleva tres tags y `@nx/enforce-module-boundaries` (en `eslint.config.mjs`) los hace cumplir:
 
-| Tag         | Valores                                                 | Regla                                                                                                                                                                                       |
-| ----------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `scope:`    | `shared`, `pos`, `backend`, `admin`, `public`, `movil`  | Cada app usa lo suyo y `shared`. `public` y `movil` no usan `pos` ni `domain:fiscal`.                                                                                                       |
-| `type:`     | `app`, `feature`, `ui`, `data-access`, `domain`, `util` | Las capas solo dependen hacia abajo: feature → ui / data-access → domain → util.                                                                                                            |
-| `platform:` | `agnostic`, `angular`, `node`                           | `agnostic` es TypeScript puro: no importa Angular, Ionic, Capacitor, NestJS, Prisma, Electron, rxjs ni módulos de Node, y su `tsconfig` no incluye `dom`. `angular` y `node` no se mezclan. |
+| Tag         | Valores                                                 | Regla                                                                                                                                                                                                                                                                                                                                        |
+| ----------- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scope:`    | `shared`, `pos`, `backend`, `admin`, `public`, `movil`  | Cada app usa lo suyo y `shared`. `public` y `movil` no usan `pos` ni `domain:fiscal`.                                                                                                                                                                                                                                                        |
+| `type:`     | `app`, `feature`, `ui`, `data-access`, `domain`, `util` | Las capas solo dependen hacia abajo: feature → ui / data-access → domain → util.                                                                                                                                                                                                                                                             |
+| `platform:` | `agnostic`, `angular`, `node`, `capacitor`              | `agnostic` es TypeScript puro: no importa Angular, Ionic, Capacitor, NestJS, Prisma, Electron, rxjs ni módulos de Node, y su `tsconfig` no incluye `dom`. `angular` y `node` no se mezclan. `capacitor` corre en el WebView de la caja Android (`libs/pos/mobile-runtime`): no depende de `angular` ni de `node`, y `node` no depende de él. |
 
 `shared/domain`, `contracts`, `tax` y `fiscal-co` son `platform:agnostic`; por eso dan el mismo resultado en la caja y en el backend. Lo que necesite un runtime concreto (hash, SQLite, impresora) entra por un puerto definido en la lib agnóstica y lo implementa la app o una lib `angular`/`node`. Las libs nuevas de TypeScript puro se generan con `nx g @nx/js:library` (valores por defecto en `nx.json`).
 
@@ -102,7 +102,7 @@ El motor de impuestos y el módulo fiscal viven en `shared/` porque se ejecutan 
 
 Cada caja tiene su propia base SQLite y registra todo como eventos inmutables. La nube consolida, pero nunca rechaza una venta: la venta ya ocurrió en el mundo real.
 
-**Base local.** SQLite cifrado con SQLCipher en ambos envoltorios (`better-sqlite3` en Electron, `@capacitor-community/sqlite` en móvil). Las migraciones locales viven en `libs/pos/local-db` y se versionan junto con el esquema Prisma. La caja guarda solo lo que su sucursal necesita:
+**Base local.** SQLite cifrado con SQLCipher en ambos envoltorios (`better-sqlite3` en Electron, `@capacitor-community/sqlite` en móvil). El driver de Android es asíncrono: `AsyncSqliteLocalDatabase` (`libs/pos/local-db`) cumple el mismo contrato que el de escritorio, ejecuta las operaciones de cada transacción en orden y espera las que estén en vuelo antes del commit. Las migraciones locales viven en `libs/pos/local-db` y se versionan junto con el esquema Prisma. La caja guarda solo lo que su sucursal necesita:
 
 | Dato                                            | Dirección      | Quién gana en conflicto                              |
 | ----------------------------------------------- | -------------- | ---------------------------------------------------- |
@@ -393,7 +393,7 @@ El backend en ejecución usa `ControlPlaneTenantResolver` con el tenant del JWT 
    - El canje es atómico: de dos canjes simultáneos, uno gana.
    - `pairDevice` lee la terminal de la base local (`terminal_config`), nunca de quien lo llama. Si la caja ya tiene terminal, manda su `terminalId`. Un código emitido para otra terminal se rechaza sin gastarlo, así que un `--replace` mal dirigido no le quita la credencial a otra caja.
    - `DeviceRegistration.credentialHash` guarda solo el SHA-256 del secreto. Con 256 bits de entropía no hace falta un hash lento.
-   - La caja guarda la credencial cifrada detrás del puerto `DeviceCredentialStore` (`libs/pos/sync`). En escritorio usa Electron `safeStorage` (`apps/app-pos-desktop/src/sync`); en Android usará el Keystore (pendiente, junto con el adaptador SQLite).
+   - La caja guarda la credencial cifrada detrás del puerto `DeviceCredentialStore` (`libs/pos/sync`). En escritorio usa Electron `safeStorage` (`apps/app-pos-desktop/src/sync`); en Android, el Keystore (`capacitor-secure-storage-plugin`, `libs/pos/mobile-runtime`).
 3. **Token (`deviceToken`).** Con red, la caja cambia el secreto por un JWT de 15 minutos, firmado con Ed25519 (`jose`, `alg: EdDSA`).
    - Lleva `tenantId`, `deviceId` (también en `sub`) y `use: device`, que lo distingue de los tokens de usuario.
    - Las llaves vienen del secret manager (`ACCESS_TOKEN_KEYS` y `ACCESS_TOKEN_ACTIVE_KEY`). La activa firma y todas verifican por `kid`, para rotar sin cortar el servicio.
@@ -415,6 +415,18 @@ El backend en ejecución usa `ControlPlaneTenantResolver` con el tenant del JWT 
    - Un rechazo de identidad espera 5 minutos antes de reintentar. Con `DEVICE_AUTH_FAILED` el estado pide emparejar de nuevo, y la caja sigue vendiendo.
    - app-pos muestra un aviso con el problema, o «descargando sus datos» mientras la caja emparejada aún no está enrolada. Una caja que nunca se emparejó abre la pantalla `/emparejar`, que pide el código `XXXX-XXXX`.
    - Al cerrar la app se espera el ciclo en curso antes de cerrar la base local.
+   - **Caja Android (decidido el 15 dic 2026).** Mismo `SyncRunner` y mismo puente `mtPosSync`. En Android no hay proceso principal: `libs/pos/mobile-runtime` arranca en el WebView antes de Angular, abre la base y deja el puente en `window`. Angular sigue viendo solo el puente.
+     - La configuración `mobile` de app-pos reemplaza `platform-init.ts` por ese arranque (`fileReplacements`). El build web y Electron no lo cargan.
+     - Base: `@capacitor-community/sqlite` con SQLCipher. Todas las sentencias pasan por `query` del plugin, dentro de su transacción. `run` y `execute` reescriben el SQL (emulan `RETURNING`, que da el consecutivo DIAN) y abren su propia transacción. La frase de paso se genera en la caja y el plugin la guarda con una llave del Keystore. Si la base existe y la frase de paso no, no se crea otra (estado `local-db`).
+     - Credencial en el Keystore (`capacitor-secure-storage-plugin`). Red con `CapacitorHttp`: la petición la hace Android, el servidor no abre CORS y el `fetch` del WebView queda para los archivos de la app.
+     - La URL del servidor va fija en cada build. Solo HTTPS; el APK de depuración permite HTTP solo hacia `localhost`, que llega al equipo con `adb reverse`. La de producción está pendiente.
+     - La app no se respalda ni se transfiere (`allowBackup="false"`): las llaves del Keystore no viajan, y una copia vieja de la base repetiría consecutivos.
+     - Límites: el ciclo corre con la app en primer plano. `minifyEnabled` sigue apagado hasta probar R8 con los plugins.
+     - Pendientes de la revisión del 15 dic 2026:
+       - Si el COMMIT falla en Android (disco lleno), el plugin puede dejar la conexión con la transacción a medias y cada venta siguiente fallaría hasta reiniciar la app. Falta reabrir la conexión ante ese error.
+       - Si el WebView se recarga entre el COMMIT y la respuesta, la pantalla pierde el resultado y un reintento sería otra venta (doble cobro). La pantalla de venta debe mostrar al arrancar la última venta confirmada; después, `completeSale` idempotente por un `saleId` generado antes de cobrar.
+       - Medir en un equipo de gama baja cuánto tarda aplicar una página de `syncPull`: cada sentencia cruza el puente de Capacitor y la transacción tiene 10 s.
+       - Android usa el journal por defecto (sin WAL), con una sola conexión.
 
 7. **Revocar una caja y suspender un comercio (decidido el 14 dic 2026).**
    - `npx nx run app-backend:revoke-device -- --tenant <slug> --terminal <Terminal.id> --operator <correo> [--reason "<texto>"]` revoca una caja.
@@ -438,7 +450,6 @@ Pendientes de esta entrega:
 - Un token emitido a una caja antes de reemplazarla con `--replace` sigue sirviendo hasta que vence (15 min). En la práctica no pasa: esa caja perdió su credencial.
 - Ya llega por `syncPull` lo que hacía falta para vender de verdad: impuestos (12 dic 2026, salvo los saludables), códigos de barras, y usuarios con PIN y roles (14 dic 2026).
 - Podar la bitácora y la recarga completa cuando la caja quedó por debajo de lo podado.
-- El sync en Android, junto con el adaptador SQLite y el Keystore.
 - Guardar la credencial rechazada como respaldo en vez de borrarla, para el caso de un backend mal configurado.
 
 **Login de app-admin (decidido el 11 dic 2026).** Segunda entrega del paso 1: las personas entran a app-admin con correo y contraseña. Los permisos por rol son la tercera (abajo).
@@ -614,7 +625,7 @@ Antes de construir módulos de negocio hay cuatro pruebas de concepto que pueden
   - **Paso 1 superado el 7 dic 2026, sin proveedor:** CUDE, huella del software y URL del QR en `libs/shared/fiscal-co`, verificados con el ejemplo oficial del anexo técnico.
   - **Hallazgo para el proveedor:** el anexo es ambiguo entre el PIN del software y la clave técnica del rango. En cualquier caso, ese secreto tiene que estar en cada caja para calcular el CUDE sin red.
   - Resultados en `docs/pruebas-de-concepto/fiscal.md`.
-- [x] **Offline:** dos cajas Electron venden el mismo producto sin red durante una hora y, al reconectar, el stock y los consecutivos cuadran. Superada **con salvedades** el 1 dic 2026: la hora se comprimió, la simulación con fallas de red corre en Node con la base cifrada real (dos cajas Electron contra el servidor, sin fallas inyectadas, desde el 11 dic 2026) y Android no se probó. `StockBalance` se materializa desde el 15 dic 2026, con la contención de dos cajas probada. Resultados, salvedades y hallazgos en `docs/pruebas-de-concepto/offline.md`.
+- [x] **Offline:** dos cajas Electron venden el mismo producto sin red durante una hora y, al reconectar, el stock y los consecutivos cuadran. Superada **con salvedades** el 1 dic 2026: la hora se comprimió, la simulación con fallas de red corre en Node con la base cifrada real (dos cajas Electron contra el servidor, sin fallas inyectadas, desde el 11 dic 2026). Android se probó el 16 dic 2026 con una caja en el emulador. `StockBalance` se materializa desde el 15 dic 2026, con la contención de dos cajas probada. Resultados, salvedades y hallazgos en `docs/pruebas-de-concepto/offline.md`.
 - [x] **Neon + Prisma:** crear 200 proyectos por API y medir arranque en frío, memoria por `PrismaClient` y tiempo de una migración en todos. Superada **con salvedades** el 7 dic 2026.
   - **Criterio ajustado (aprobado el 7 dic 2026):** se midió con 90 proyectos en el plan Free y se proyectó a 200. El escalón real de 200 queda para antes de producción, en Scale.
   - **Resultado:** se mantiene la base por cliente, con dos condiciones: el caché de `PrismaClient` necesita un tope, porque cada cliente ocupa unos 7 MB, y el job de migraciones corre en la región de Neon, con reintentos.

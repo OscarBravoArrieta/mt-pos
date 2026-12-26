@@ -5,6 +5,10 @@ import {
   type SqlRow,
   type SqlValue,
 } from '@mt-pos/pos-sync';
+import {
+  type AsyncSqliteDriver,
+  syncDriverAsAsync,
+} from './async-sqlite-driver';
 import { clearHostTimeout, setHostTimeout } from './host-timers';
 import type { SqliteDriver } from './sqlite-driver';
 
@@ -50,8 +54,10 @@ export class TransactionAbortedError extends Error {
 }
 
 /**
- * Adaptador de `LocalDatabase` sobre un driver síncrono de SQLite. Cumple el
- * contrato de libs/pos/sync/src/lib/local-database.ts:
+ * Adaptador de `LocalDatabase` sobre un driver asíncrono de SQLite (Android:
+ * `@capacitor-community/sqlite`). Es el núcleo común: `SqliteLocalDatabase`
+ * lo usa con un driver síncrono envuelto. Cumple el contrato de
+ * libs/pos/sync/src/lib/local-database.ts:
  *
  * 1. Un `tx` nuevo por transacción, cerrado al terminar.
  * 2. Transacciones en serie (cola). Una transacción anidada falla de
@@ -60,8 +66,12 @@ export class TransactionAbortedError extends Error {
  *    nunca confirma su parte después del rollback de la externa.
  * 3. Solo el adaptador emite BEGIN/COMMIT/ROLLBACK.
  * 4. Decimales como TEXT: el adaptador no convierte nada.
+ *
+ * Las sentencias de un `tx` se ejecutan en el orden en que se piden, aunque
+ * `work` no espere alguna. Antes del commit se esperan todas: si una falló,
+ * rollback y se propaga su error (la venta no queda sin su evento).
  */
-export class SqliteLocalDatabase implements LocalDatabase {
+export class AsyncSqliteLocalDatabase implements LocalDatabase {
   private queue: Promise<unknown> = Promise.resolve();
   private readonly options: SqliteLocalDatabaseOptions;
   /** Transacción abierta en este momento (para saber quién se encoló durante ella). */
@@ -71,7 +81,7 @@ export class SqliteLocalDatabase implements LocalDatabase {
   private readonly timedOut = new Set<number>();
 
   constructor(
-    private readonly driver: SqliteDriver,
+    private readonly driver: AsyncSqliteDriver,
     options: Partial<SqliteLocalDatabaseOptions> = {},
   ) {
     this.options = { ...DEFAULTS, ...options };
@@ -116,23 +126,63 @@ export class SqliteLocalDatabase implements LocalDatabase {
       }
     };
     const driver = this.driver;
+    // Cadena de las sentencias del tx: cada una corre al terminar la anterior.
+    let chain: Promise<unknown> = Promise.resolve();
+    // En un objeto: TS no ve las asignaciones hechas dentro de callbacks.
+    const state: { failure: { error: unknown } | null } = { failure: null };
+    const enqueue = <R>(op: () => Promise<R>): Promise<R> => {
+      const next = chain.then(op);
+      chain = next.then(
+        () => undefined,
+        (error: unknown) => {
+          state.failure ??= { error };
+        },
+      );
+      return next;
+    };
     const tx: LocalTransaction = {
-      async execute(sql: string, params: readonly SqlValue[]) {
-        guard(sql);
-        driver.prepare(sql).run(...params);
+      execute(sql: string, params: readonly SqlValue[]) {
+        try {
+          guard(sql);
+        } catch (error) {
+          return Promise.reject(error);
+        }
+        return enqueue(() => driver.run(sql, params));
       },
-      async query<R extends SqlRow = SqlRow>(
+      query<R extends SqlRow = SqlRow>(
         sql: string,
         params: readonly SqlValue[],
       ) {
-        guard(sql);
-        return driver.prepare(sql).all(...params) as R[];
+        try {
+          guard(sql);
+        } catch (error) {
+          return Promise.reject(error);
+        }
+        return enqueue(async () => (await driver.all(sql, params)) as R[]);
       },
     };
+    // Antes del COMMIT: espera hasta que la cadena deje de crecer. Cada vuelta
+    // cede un turno del bucle de eventos, para que corran las continuaciones
+    // que `work` dejó sin `await` (p. ej. `tx.query(…).then(() =>
+    // appendToOutbox(tx, …))`) y sus sentencias entren a la cadena y se
+    // revisen. Después se cierra el `tx`: lo que llegue tarde lo rechaza
+    // `guard` y nunca queda fuera de la transacción.
+    const settle = async () => {
+      let seen: Promise<unknown>;
+      do {
+        seen = chain;
+        await seen;
+        await new Promise<void>((resolve) => setHostTimeout(resolve, 0));
+      } while (seen !== chain);
+      open = false;
+      if (state.failure) throw state.failure.error;
+    };
 
-    driver.exec('BEGIN IMMEDIATE');
     let timer: unknown;
+    let begun = false;
     try {
+      await driver.begin();
+      begun = true;
       const timeout = new Promise<never>((_, reject) => {
         timer = setHostTimeout(
           () =>
@@ -149,15 +199,26 @@ export class SqliteLocalDatabase implements LocalDatabase {
       // Si vence el tiempo, `work` sigue corriendo: su fallo posterior (tx
       // cerrado) no debe quedar como rechazo sin manejar.
       pending.catch(() => undefined);
-      const result = await Promise.race([pending, timeout]);
+      const result = await Promise.race([
+        pending.then(async (value) => {
+          await settle();
+          return value;
+        }),
+        timeout,
+      ]);
       open = false;
-      driver.exec('COMMIT');
+      await driver.commit();
       return result;
     } catch (error) {
       open = false;
       if (error instanceof TransactionTimeoutError) this.timedOut.add(id);
       try {
-        driver.exec('ROLLBACK');
+        // La sentencia en vuelo termina antes del ROLLBACK: con un driver
+        // asíncrono, si no, podría ejecutarse después y fuera de la
+        // transacción. Si el BEGIN mismo falló, igual se intenta: el driver
+        // pudo dejarla abierta a medias.
+        if (begun) await chain;
+        await driver.rollback();
       } catch {
         // Si el COMMIT ya cerró la transacción, no hay nada que deshacer;
         // se conserva el error original.
@@ -168,5 +229,19 @@ export class SqliteLocalDatabase implements LocalDatabase {
       this.running = null;
       clearHostTimeout(timer);
     }
+  }
+}
+
+/**
+ * Adaptador de `LocalDatabase` sobre un driver síncrono de SQLite (Node,
+ * Electron con SQLCipher, pruebas). Mismo comportamiento que
+ * `AsyncSqliteLocalDatabase`.
+ */
+export class SqliteLocalDatabase extends AsyncSqliteLocalDatabase {
+  constructor(
+    driver: SqliteDriver,
+    options: Partial<SqliteLocalDatabaseOptions> = {},
+  ) {
+    super(syncDriverAsAsync(driver), options);
   }
 }

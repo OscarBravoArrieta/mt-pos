@@ -5,11 +5,21 @@ import {
   type SaleCompletedPayload,
 } from '@mt-pos/shared-contracts';
 import { isUuid, newId } from '@mt-pos/shared-domain';
-import { appendToOutbox, type LocalDatabase } from '@mt-pos/pos-sync';
+import {
+  appendToOutbox,
+  type LocalDatabase,
+  type LocalTransaction,
+} from '@mt-pos/pos-sync';
 import {
   TaxEngineError,
   calculateDocument,
+  resolveAssignedRate,
+  type AppliedTax,
+  type LineTaxResult,
+  type TaxCalculation,
+  type TaxKind,
   type TaxLineInput,
+  type TaxRateData,
 } from '@mt-pos/shared-tax';
 
 /** Decimal propio (no toca la configuración global de decimal.js). */
@@ -57,7 +67,9 @@ export type SaleErrorCode =
   | 'UNKNOWN_VARIANT'
   | 'UNKNOWN_PAYMENT_METHOD'
   | 'INSUFFICIENT_PAYMENT'
-  | 'NO_NUMBERING_RANGE';
+  | 'NO_NUMBERING_RANGE'
+  | 'TAX_NOT_CONFIGURED'
+  | 'TAX_EXCEEDS_PRICE';
 
 /**
  * La venta no se pudo cerrar. `code` es para la interfaz, que muestra el
@@ -198,8 +210,11 @@ export async function completeSale(
       );
     }
 
-    // Impuestos. La prueba de concepto aún no carga tarifas en la caja: las
-    // líneas van sin impuestos, pero el cálculo ya pasa por el motor.
+    // Impuestos (regla 10): los que el servidor asignó a cada producto, en
+    // la versión de su tarifa vigente a la hora de la venta. Sin impuestos
+    // asignados, el producto es excluido. Si falta una tarifa asignada, la
+    // venta no se cierra: nunca se cobra sin el impuesto que corresponde.
+    const { taxesOf, dianTaxCodeOf } = await loadTaxes(tx, ids, now);
     const taxInputs: TaxLineInput[] = input.lines.map((l) => {
       const v = byId.get(l.variantId) as {
         price: string;
@@ -209,7 +224,7 @@ export async function completeSale(
         quantity: l.quantity,
         unitPrice: v.price,
         priceIncludesTax: v.price_includes_tax === 1,
-        taxes: [],
+        taxes: taxesOf(l.variantId),
       };
     });
     let doc: ReturnType<typeof calculateDocument>;
@@ -217,10 +232,7 @@ export async function completeSale(
       doc = calculateDocument(taxInputs);
     } catch (error) {
       if (error instanceof TaxEngineError) {
-        throw new SaleError(
-          'INVALID_INPUT',
-          `Cantidad o precio inválido (${error.code})`,
-        );
+        throw saleErrorFromTaxEngine(error);
       }
       throw error;
     }
@@ -289,7 +301,17 @@ export async function completeSale(
         subtotal: r.base,
         taxTotal: r.taxTotal,
         total: r.total,
-        taxes: [],
+        taxes: r.taxes.map((t) => ({
+          id: newId(),
+          taxId: t.taxId,
+          rate: t.rate,
+          amountPerUnit: t.amountPerUnit,
+          base: t.base,
+          taxableUnits: t.taxableUnits,
+          amount: t.amount,
+          kind: t.kind,
+          dianTaxCode: dianTaxCodeOf(t.rateId),
+        })),
       };
     });
     const paymentId = newId();
@@ -388,6 +410,34 @@ export async function completeSale(
         ],
       );
     }
+    // Copia de cada tarifa aplicada (regla 10), igual a lo que va en el evento.
+    for (const [i, line] of lines.entries()) {
+      const results = doc.lines[i]?.taxes ?? [];
+      for (const [j, t] of line.taxes.entries()) {
+        const r = results[j] as LineTaxResult;
+        await tx.execute(
+          `INSERT INTO sale_line_tax (id, sale_line_id, tax_id, tax_code, kind,
+             dian_tax_code, rate_id, calculation, rate, amount_per_unit, base,
+             taxable_units, amount)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            t.id,
+            line.id,
+            t.taxId,
+            r.taxCode,
+            r.kind,
+            t.dianTaxCode ?? null,
+            r.rateId,
+            r.calculation,
+            t.rate,
+            t.amountPerUnit,
+            t.base,
+            t.taxableUnits,
+            t.amount,
+          ],
+        );
+      }
+    }
     await tx.execute(
       `INSERT INTO sale_payment (id, sale_id, payment_method_id, amount, tendered, change)
        VALUES (?, ?, ?, ?, ?, ?)`,
@@ -403,4 +453,158 @@ export async function completeSale(
       isContingency,
     };
   });
+}
+
+type TaxRateRow = {
+  id: string;
+  tax_id: string;
+  tax_code: string;
+  kind: string;
+  dian_tax_code: string | null;
+  name: string;
+  calculation: string;
+  rate: string | null;
+  amount_per_unit: string | null;
+  unit_basis: string | null;
+  series_code: string | null;
+  valid_from: string;
+  valid_to: string | null;
+  active: number;
+};
+
+/**
+ * Impuestos de las variantes de la venta, ya resueltos para `at`. Devuelve
+ * una función por variante; lanza `TAX_NOT_CONFIGURED` si falta una tarifa
+ * asignada o ninguna versión de su serie está vigente.
+ */
+async function loadTaxes(
+  tx: LocalTransaction,
+  variantIds: readonly string[],
+  at: Date,
+): Promise<{
+  taxesOf: (variantId: string) => AppliedTax[];
+  dianTaxCodeOf: (rateId: string) => string | null;
+}> {
+  const marks = variantIds.map(() => '?').join(', ');
+  const assigned = await tx.query<{
+    variant_id: string;
+    tax_id: string;
+    rate_id: string;
+  }>(
+    `SELECT variant_id, tax_id, rate_id FROM variant_tax
+      WHERE variant_id IN (${marks}) ORDER BY variant_id, tax_id`,
+    [...variantIds],
+  );
+  if (assigned.length === 0) {
+    return { taxesOf: () => [], dianTaxCodeOf: () => null };
+  }
+
+  const taxIds = [...new Set(assigned.map((a) => a.tax_id))];
+  const rows = await tx.query<TaxRateRow>(
+    `SELECT id, tax_id, tax_code, kind, dian_tax_code, name, calculation, rate,
+            amount_per_unit,
+            unit_basis, series_code, valid_from, valid_to, active
+       FROM tax_rate WHERE tax_id IN (${taxIds.map(() => '?').join(', ')})`,
+    taxIds,
+  );
+  const rates = rows.map(toTaxRateData);
+  const byId = new Map(rates.map((r) => [r.id, r]));
+  const dianCodes = new Map(rows.map((r) => [r.id, r.dian_tax_code]));
+
+  const taxesOf = (variantId: string): AppliedTax[] =>
+    assigned
+      .filter((a) => a.variant_id === variantId)
+      .map((a) => {
+        const rate = byId.get(a.rate_id);
+        if (!rate) {
+          throw new SaleError(
+            'TAX_NOT_CONFIGURED',
+            `Falta la tarifa ${a.rate_id} del producto ${variantId}`,
+          );
+        }
+        try {
+          return { rate: resolveAssignedRate(rate, rates, at) };
+        } catch (error) {
+          if (error instanceof TaxEngineError) {
+            throw new SaleError(
+              'TAX_NOT_CONFIGURED',
+              `El producto ${variantId} no tiene una tarifa vigente (${error.code})`,
+            );
+          }
+          throw error;
+        }
+      });
+  return {
+    taxesOf,
+    dianTaxCodeOf: (rateId) => dianCodes.get(rateId) ?? null,
+  };
+}
+
+/** Error del motor al calcular la venta, en términos de la caja. */
+function saleErrorFromTaxEngine(error: TaxEngineError): SaleError {
+  switch (error.code) {
+    case 'INVALID_RATE':
+    case 'DUPLICATE_TAX':
+    case 'NO_RATE_IN_EFFECT':
+    case 'OVERLAPPING_RATES':
+      return new SaleError(
+        'TAX_NOT_CONFIGURED',
+        `Impuestos mal configurados (${error.code})`,
+      );
+    case 'PER_UNIT_EXCEEDS_PRICE':
+      return new SaleError(
+        'TAX_EXCEEDS_PRICE',
+        'Los impuestos por unidad superan el precio del producto',
+      );
+    default:
+      return new SaleError(
+        'INVALID_INPUT',
+        `Cantidad o precio inválido (${error.code})`,
+      );
+  }
+}
+
+const TAX_KINDS: readonly string[] = [
+  'VAT',
+  'CONSUMPTION',
+  'HEALTHY',
+  'WITHHOLDING',
+  'OTHER',
+] satisfies readonly TaxKind[];
+const TAX_CALCULATIONS: readonly string[] = [
+  'PERCENT',
+  'PER_UNIT',
+] satisfies readonly TaxCalculation[];
+
+/**
+ * Fila local → tarifa del motor. Una clase o un cálculo que esta versión no
+ * conoce (de un servidor más nuevo) no se adivina: bloquea la venta.
+ */
+function toTaxRateData(row: TaxRateRow): TaxRateData {
+  if (
+    !TAX_KINDS.includes(row.kind) ||
+    !TAX_CALCULATIONS.includes(row.calculation)
+  ) {
+    throw new SaleError(
+      'TAX_NOT_CONFIGURED',
+      `La tarifa ${row.id} tiene una clase o un cálculo desconocido`,
+    );
+  }
+  return {
+    id: row.id,
+    taxId: row.tax_id,
+    taxCode: row.tax_code,
+    kind: row.kind as TaxKind,
+    name: row.name,
+    calculation: row.calculation as TaxCalculation,
+    rate: row.rate,
+    amountPerUnit: row.amount_per_unit,
+    unitBasis: row.unit_basis,
+    seriesCode: row.series_code,
+    validFrom: new Date(row.valid_from),
+    validTo: row.valid_to ? new Date(row.valid_to) : null,
+    // La caja guarda el borrado lógico como `active = 0`; para el motor basta
+    // con que `deletedAt` no sea nulo.
+    deletedAt: row.active === 1 ? null : new Date(row.valid_from),
+  };
 }

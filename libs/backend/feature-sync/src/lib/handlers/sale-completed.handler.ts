@@ -6,6 +6,7 @@ import {
   type SaleCompletedPayload,
   type SaleCompletedPayment,
   type SaleCompletedTax,
+  type SaleCompletedTaxKind,
   type SyncEvent,
 } from '@mt-pos/shared-contracts';
 import type { Prisma } from '@mt-pos/backend-tenancy';
@@ -80,6 +81,8 @@ export class SaleCompletedHandler implements SyncEventHandler {
         base: t.base,
         taxableUnits: t.taxableUnits,
         amount: t.amount,
+        kind: t.kind ?? null,
+        dianTaxCode: t.dianTaxCode ?? null,
       })),
     );
     if (taxes.length > 0) {
@@ -285,7 +288,29 @@ function parseTax(value: unknown, path: string): SaleCompletedTax {
     base: decimal(t, 'base', path),
     taxableUnits: optDecimal(t, 'taxableUnits', path),
     amount: decimal(t, 'amount', path),
+    kind: optTaxKind(t, path),
+    dianTaxCode: t['dianTaxCode'] == null ? null : str(t, 'dianTaxCode', path),
   };
+}
+
+const TAX_KINDS: readonly SaleCompletedTaxKind[] = [
+  'VAT',
+  'CONSUMPTION',
+  'HEALTHY',
+  'WITHHOLDING',
+  'OTHER',
+];
+
+/** Clase del tributo: opcional (cajas anteriores), pero si llega, conocida. */
+function optTaxKind(
+  t: Record<string, unknown>,
+  path: string,
+): SaleCompletedTaxKind | undefined {
+  if (t['kind'] == null) return undefined;
+  const v = str(t, 'kind', path);
+  if (!(TAX_KINDS as readonly string[]).includes(v))
+    invalid(`${path}.kind no es una clase de impuesto conocida`);
+  return v as SaleCompletedTaxKind;
 }
 
 function parseLine(value: unknown, path: string): SaleCompletedLine {

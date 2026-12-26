@@ -13,6 +13,7 @@ import {
   type SyncEntity,
   type SyncPullRequest,
   type SyncPullResponse,
+  type TaxRateSyncData,
   type TerminalData,
 } from '@mt-pos/shared-contracts';
 
@@ -29,6 +30,7 @@ const ENTITIES: ReadonlySet<string> = new Set<SyncEntity>([
   'ProductVariant',
   'PaymentMethod',
   'NumberingRange',
+  'TaxRate',
 ]);
 
 type OwnedRange = NumberingRangeData & { readonly terminalId: string | null };
@@ -38,6 +40,7 @@ interface Loaded {
   readonly ProductVariant: Map<string, ProductVariantData>;
   readonly PaymentMethod: Map<string, PaymentMethodData>;
   readonly NumberingRange: Map<string, OwnedRange>;
+  readonly TaxRate: Map<string, TaxRateSyncData>;
 }
 
 /**
@@ -126,7 +129,7 @@ export class SyncPullService {
   ): Promise<Loaded> {
     const ids = (entity: SyncEntity) =>
       wanted.filter((w) => w.entity === entity).map((w) => w.id);
-    const [terminals, variants, methods, ranges] = await Promise.all([
+    const [terminals, variants, methods, ranges, rates] = await Promise.all([
       prisma.terminal.findMany({ where: { id: { in: ids('Terminal') } } }),
       prisma.productVariant.findMany({
         where: { id: { in: ids('ProductVariant') } },
@@ -137,6 +140,10 @@ export class SyncPullService {
               deletedAt: true,
               isSellable: true,
               priceIncludesTax: true,
+              taxes: {
+                select: { taxId: true, rateId: true },
+                orderBy: { taxId: 'asc' },
+              },
             },
           },
         },
@@ -146,6 +153,19 @@ export class SyncPullService {
       }),
       prisma.numberingRange.findMany({
         where: { id: { in: ids('NumberingRange') } },
+      }),
+      prisma.taxRate.findMany({
+        where: { id: { in: ids('TaxRate') } },
+        include: {
+          tax: {
+            select: {
+              code: true,
+              kind: true,
+              dianTaxCode: true,
+              deletedAt: true,
+            },
+          },
+        },
       }),
     ]);
 
@@ -174,6 +194,10 @@ export class SyncPullService {
               v.product.active &&
               !v.product.deletedAt &&
               v.product.isSellable,
+            taxes: v.product.taxes.map((t) => ({
+              taxId: t.taxId,
+              rateId: t.rateId,
+            })),
           },
         ]),
       ),
@@ -202,6 +226,27 @@ export class SyncPullService {
             validFrom: colombiaDate.format(r.validFrom),
             validTo: colombiaDate.format(r.validTo),
             active: r.active,
+          },
+        ]),
+      ),
+      TaxRate: new Map(
+        rates.map((r) => [
+          r.id,
+          {
+            taxId: r.taxId,
+            taxCode: r.tax.code,
+            kind: r.tax.kind,
+            dianTaxCode: r.tax.dianTaxCode,
+            name: r.name,
+            calculation: r.calculation,
+            // Decimal(9,4) y (18,4): el texto conserva la escala de la base.
+            rate: r.rate?.toFixed(4) ?? null,
+            amountPerUnit: r.amountPerUnit?.toFixed(4) ?? null,
+            unitBasis: r.unitBasis,
+            seriesCode: r.seriesCode,
+            validFrom: r.validFrom.toISOString(),
+            validTo: r.validTo?.toISOString() ?? null,
+            active: !r.deletedAt && !r.tax.deletedAt,
           },
         ]),
       ),
@@ -241,6 +286,13 @@ function toChange(
         entity,
         entityId,
         data: loaded.PaymentMethod.get(entityId) ?? null,
+      };
+    case 'TaxRate':
+      return {
+        version,
+        entity,
+        entityId,
+        data: loaded.TaxRate.get(entityId) ?? null,
       };
     case 'NumberingRange': {
       const range = loaded.NumberingRange.get(entityId);

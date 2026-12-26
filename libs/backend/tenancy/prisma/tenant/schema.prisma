@@ -1213,6 +1213,11 @@ model SaleLineTax {
   /// expand (CLAUDE.md, regla 12): las cajas anteriores no lo envían.
   taxableUnits  Decimal? @db.Decimal(18, 4)
   amount        Decimal  @db.Decimal(18, 2)
+  /// Clase y código DIAN del tributo al vender (copia de la caja). El
+  /// documento fiscal se arma con esto, no con el Tax de hoy. Opcionales
+  /// (expand, regla 12): las cajas anteriores no los envían.
+  kind          TaxKind?
+  dianTaxCode   String?
 }
 
 model SaleLineModifier {

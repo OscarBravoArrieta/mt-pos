@@ -1,6 +1,7 @@
 // Caso de uso «vender» contra SQLite real (node:sqlite) con las migraciones
 // locales del disco. Sin red: nada de esto llama al servidor (regla 1).
 import type { DatabaseSync } from 'node:sqlite';
+import { Decimal } from 'decimal.js';
 import { openNodeLocalDatabase } from '@mt-pos/pos-local-db/testing';
 import { readOutboxEvent } from '@mt-pos/pos-sync';
 import type { SaleCompletedPayload } from '@mt-pos/shared-contracts';
@@ -315,5 +316,426 @@ describe('completeSale', () => {
     expect(
       (event.payload as SaleCompletedPayload).fiscalDocument.issuedAt,
     ).toBe(event.occurredAt);
+  });
+});
+
+// Impuestos en la caja (regla 10). Casos de docs/specs/motor-impuestos.md §6.
+describe('completeSale con impuestos', () => {
+  const IVA = '0193a3e0-0000-7000-8000-00000000d001';
+  const IVA_19 = '0193a3e0-0000-7000-8000-00000000d002';
+  const IVA_19_2027 = '0193a3e0-0000-7000-8000-00000000d003';
+  const BOLSA_TAX = '0193a3e0-0000-7000-8000-00000000d004';
+  const BOLSA_2025 = '0193a3e0-0000-7000-8000-00000000d005';
+  const BOLSA_2026 = '0193a3e0-0000-7000-8000-00000000d006';
+  const GASEOSA = '0193a3e0-0000-7000-8000-00000000d007';
+  const BOLSA = '0193a3e0-0000-7000-8000-00000000d008';
+
+  /** Tarifa con vigencia en medianoche de Colombia (UTC−5). */
+  function rate(
+    raw: DatabaseSync,
+    r: {
+      id: string;
+      taxId: string;
+      taxCode: string;
+      calculation: 'PERCENT' | 'PER_UNIT';
+      rate?: string;
+      amountPerUnit?: string;
+      seriesCode?: string;
+      from: string;
+      to?: string;
+      active?: number;
+      kind?: string;
+    },
+  ) {
+    raw
+      .prepare(
+        `INSERT INTO tax_rate (id, tax_id, tax_code, kind, dian_tax_code, name, calculation,
+           rate, amount_per_unit, series_code, valid_from, valid_to, active)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        r.id,
+        r.taxId,
+        r.taxCode,
+        r.kind ?? (r.taxCode === 'IVA' ? 'VAT' : 'CONSUMPTION'),
+        r.taxCode === 'IVA' ? '01' : '22',
+        r.taxCode,
+        r.calculation,
+        r.rate ?? null,
+        r.amountPerUnit ?? null,
+        r.seriesCode ?? null,
+        `${r.from}T05:00:00.000Z`,
+        r.to ? `${r.to}T05:00:00.000Z` : null,
+        r.active ?? 1,
+      );
+  }
+
+  function product(
+    raw: DatabaseSync,
+    id: string,
+    sku: string,
+    price: string,
+    taxes: [string, string][],
+  ) {
+    raw
+      .prepare(
+        'INSERT INTO catalog_variant (id, sku, name, price) VALUES (?, ?, ?, ?)',
+      )
+      .run(id, sku, sku, price);
+    for (const [taxId, rateId] of taxes) {
+      raw
+        .prepare(
+          'INSERT INTO variant_tax (variant_id, tax_id, rate_id) VALUES (?, ?, ?)',
+        )
+        .run(id, taxId, rateId);
+    }
+  }
+
+  function setupTaxes() {
+    const { db, raw } = openNodeLocalDatabase();
+    enroll(raw);
+    rate(raw, {
+      id: IVA_19,
+      taxId: IVA,
+      taxCode: 'IVA',
+      calculation: 'PERCENT',
+      rate: '19.0000',
+      seriesCode: 'IVA_19',
+      from: '2017-01-01',
+      to: '2027-01-01',
+    });
+    // Versión futura de la misma serie (dato de prueba: 20 % desde 2027).
+    rate(raw, {
+      id: IVA_19_2027,
+      taxId: IVA,
+      taxCode: 'IVA',
+      calculation: 'PERCENT',
+      rate: '20.0000',
+      seriesCode: 'IVA_19',
+      from: '2027-01-01',
+    });
+    rate(raw, {
+      id: BOLSA_2025,
+      taxId: BOLSA_TAX,
+      taxCode: 'INC_BOLSA',
+      calculation: 'PER_UNIT',
+      amountPerUnit: '70.0000',
+      seriesCode: 'INC_BOLSA',
+      from: '2025-01-01',
+      to: '2026-01-01',
+    });
+    rate(raw, {
+      id: BOLSA_2026,
+      taxId: BOLSA_TAX,
+      taxCode: 'INC_BOLSA',
+      calculation: 'PER_UNIT',
+      amountPerUnit: '73.0000',
+      seriesCode: 'INC_BOLSA',
+      from: '2026-01-01',
+    });
+    product(raw, GASEOSA, 'GASEOSA', '2380.00', [[IVA, IVA_19]]);
+    // Caso 12: el producto apunta a la bolsa de 2025 y vende en 2026.
+    product(raw, BOLSA, 'BOLSA', '73.00', [[BOLSA_TAX, BOLSA_2025]]);
+    return { db, raw };
+  }
+
+  const buy = (
+    lines: [string, string][],
+    tendered?: string,
+  ): CompleteSaleInput => ({
+    cashierId: CASHIER,
+    lines: lines.map(([variantId, quantity]) => ({ variantId, quantity })),
+    payment: { paymentMethodId: CASH, tendered },
+  });
+
+  const payloadOf = (raw: DatabaseSync) =>
+    readOutboxEvent(
+      raw.prepare('SELECT local_seq, payload FROM outbox').get() as {
+        local_seq: number;
+        payload: string;
+      },
+    ).payload as SaleCompletedPayload;
+
+  it('caso 1: $2.380 con IVA 19 % incluido → base 2000, IVA 380', async () => {
+    const { db, raw } = setupTaxes();
+    const sale = await completeSale(db, ctx, buy([[GASEOSA, '1']]));
+
+    expect(sale.total).toBe('2380.00');
+    const payload = payloadOf(raw);
+    expect(payload).toMatchObject({
+      subtotal: '2000.00',
+      taxTotal: '380.00',
+      total: '2380.00',
+    });
+    expect(payload.lines[0]?.taxes).toEqual([
+      expect.objectContaining({
+        taxId: IVA,
+        rate: '19.0000',
+        amountPerUnit: null,
+        base: '2000.00',
+        taxableUnits: null,
+        amount: '380.00',
+        kind: 'VAT',
+        dianTaxCode: '01',
+      }),
+    ]);
+    // Copia local de la tarifa aplicada, igual a la del evento.
+    expect(
+      raw
+        .prepare(
+          'SELECT tax_code, kind, dian_tax_code, rate_id, calculation, rate, base, amount FROM sale_line_tax',
+        )
+        .all(),
+    ).toEqual([
+      {
+        tax_code: 'IVA',
+        kind: 'VAT',
+        dian_tax_code: '01',
+        rate_id: IVA_19,
+        calculation: 'PERCENT',
+        rate: '19.0000',
+        base: '2000.00',
+        amount: '380.00',
+      },
+    ]);
+  });
+
+  it('casos 7 y 12: la bolsa cobra la versión de su serie vigente ($73 en 2026)', async () => {
+    const { db, raw } = setupTaxes();
+    await completeSale(db, ctx, buy([[BOLSA, '2']]));
+
+    const payload = payloadOf(raw);
+    expect(payload).toMatchObject({
+      subtotal: '0.00',
+      taxTotal: '146.00',
+      total: '146.00',
+    });
+    expect(payload.lines[0]?.taxes).toEqual([
+      expect.objectContaining({
+        taxId: BOLSA_TAX,
+        kind: 'CONSUMPTION',
+        dianTaxCode: '22',
+        rate: null,
+        amountPerUnit: '73.0000',
+        taxableUnits: '2.0000',
+        amount: '146.00',
+      }),
+    ]);
+    expect(raw.prepare('SELECT rate_id FROM sale_line_tax').get()).toEqual({
+      rate_id: BOLSA_2026,
+    });
+  });
+
+  it('canasta: agua excluida, gaseosa con IVA y bolsa con INC', async () => {
+    const { db, raw } = setupTaxes();
+    const sale = await completeSale(
+      db,
+      ctx,
+      buy([
+        [WATER, '1'],
+        [GASEOSA, '1'],
+        [BOLSA, '1'],
+      ]),
+    );
+
+    expect(sale.total).toBe('4453.00');
+    const payload = payloadOf(raw);
+    expect(payload.taxTotal).toBe('453.00');
+    expect(payload.lines.map((l) => l.taxes.length)).toEqual([0, 1, 1]);
+    expect(
+      payload.lines
+        .reduce(
+          (sum, l) => sum.plus(l.subtotal).plus(l.taxTotal),
+          new Decimal(0),
+        )
+        .toFixed(2),
+    ).toBe('4453.00');
+  });
+
+  it('una tarifa futura se aplica solo desde su fecha', async () => {
+    const { db, raw } = setupTaxes();
+    const newYear = {
+      ...ctx,
+      now: () => new Date('2027-01-01T05:00:00.000Z'), // 00:00 del 1 ene 2027
+    };
+    // El reloj de la caja «avanzó»: se ajusta la última sincronización.
+    raw
+      .prepare('UPDATE sync_state SET last_sync_at = ?')
+      .run('2027-01-01T04:59:00.000Z');
+    await completeSale(db, newYear, buy([[GASEOSA, '1']]));
+
+    expect(payloadOf(raw).lines[0]?.taxes[0]).toMatchObject({
+      rate: '20.0000',
+    });
+    expect(raw.prepare('SELECT rate_id FROM sale_line_tax').get()).toEqual({
+      rate_id: IVA_19_2027,
+    });
+  });
+
+  it('sin la tarifa asignada no vende ni consume el consecutivo', async () => {
+    const { db, raw } = setupTaxes();
+    raw
+      .prepare(
+        'INSERT INTO variant_tax (variant_id, tax_id, rate_id) VALUES (?, ?, ?)',
+      )
+      .run(WATER, IVA, '0193a3e0-0000-7000-8000-00000000d0ff');
+
+    await expect(
+      completeSale(db, ctx, buy([[WATER, '1']])),
+    ).rejects.toMatchObject({ code: 'TAX_NOT_CONFIGURED' });
+    expect(count(raw, 'sale')).toBe(0);
+    expect(count(raw, 'outbox')).toBe(0);
+    expect(
+      raw.prepare('SELECT next_number FROM numbering_cursor').get(),
+    ).toEqual({ next_number: 1 });
+  });
+
+  it('una tarifa borrada sin otra vigente en su serie bloquea la venta', async () => {
+    const { db, raw } = setupTaxes();
+    raw.prepare('UPDATE tax_rate SET active = 0 WHERE tax_id = ?').run(IVA);
+
+    await expect(
+      completeSale(db, ctx, buy([[GASEOSA, '1']])),
+    ).rejects.toMatchObject({ code: 'TAX_NOT_CONFIGURED' });
+  });
+
+  it('el impuesto de una línea es un hecho inmutable (regla 2)', async () => {
+    const { db, raw } = setupTaxes();
+    await completeSale(db, ctx, buy([[GASEOSA, '1']]));
+    expect(() =>
+      raw.prepare("UPDATE sale_line_tax SET amount = '0'").run(),
+    ).toThrow(/inmutable/);
+    expect(() => raw.prepare('DELETE FROM sale_line_tax').run()).toThrow(
+      /inmutable/,
+    );
+  });
+
+  it('caso 10: 23:59:59 del 31 dic aplica todavía la tarifa vieja', async () => {
+    const { db, raw } = setupTaxes();
+    const lastSecond = {
+      ...ctx,
+      now: () => new Date('2027-01-01T04:59:59.000Z'), // 23:59:59 del 31 dic 2026
+    };
+    raw
+      .prepare('UPDATE sync_state SET last_sync_at = ?')
+      .run('2027-01-01T04:59:00.000Z');
+    await completeSale(db, lastSecond, buy([[GASEOSA, '1']]));
+
+    expect(
+      raw.prepare('SELECT rate_id, rate FROM sale_line_tax').get(),
+    ).toEqual({ rate_id: IVA_19, rate: '19.0000' });
+  });
+
+  it('la versión asignada borrada no bloquea si su serie tiene otra vigente', async () => {
+    const { db, raw } = setupTaxes();
+    raw.prepare('UPDATE tax_rate SET active = 0 WHERE id = ?').run(BOLSA_2025);
+    await completeSale(db, ctx, buy([[BOLSA, '1']]));
+
+    expect(
+      raw.prepare('SELECT rate_id, amount FROM sale_line_tax').get(),
+    ).toEqual({ rate_id: BOLSA_2026, amount: '73.00' });
+  });
+
+  it('caso 6: IVA 0 % deja copia con 0.00; el excluido no deja filas', async () => {
+    const { db, raw } = setupTaxes();
+    const IVA_0 = '0193a3e0-0000-7000-8000-00000000d009';
+    const EXENTO = '0193a3e0-0000-7000-8000-00000000d00a';
+    rate(raw, {
+      id: IVA_0,
+      taxId: IVA,
+      taxCode: 'IVA',
+      calculation: 'PERCENT',
+      rate: '0.0000',
+      seriesCode: 'IVA_0',
+      from: '2017-01-01',
+    });
+    product(raw, EXENTO, 'EXENTO', '8500.00', [[IVA, IVA_0]]);
+    await completeSale(
+      db,
+      ctx,
+      buy([
+        [EXENTO, '1'],
+        [WATER, '1'],
+      ]),
+    );
+
+    expect(
+      raw.prepare('SELECT rate, base, amount FROM sale_line_tax').all(),
+    ).toEqual([{ rate: '0.0000', base: '8500.00', amount: '0.00' }]);
+    expect(payloadOf(raw).lines.map((l) => l.taxes.length)).toEqual([1, 0]);
+  });
+
+  it('caso 4: pesado 0,735 kg × $12.990 → base 8023.23, IVA 1524.42', async () => {
+    const { db, raw } = setupTaxes();
+    const QUESO = '0193a3e0-0000-7000-8000-00000000d00b';
+    product(raw, QUESO, 'QUESO', '12990.00', [[IVA, IVA_19]]);
+    const sale = await completeSale(db, ctx, buy([[QUESO, '0.735']]));
+
+    expect(sale.total).toBe('9547.65');
+    expect(payloadOf(raw).lines[0]?.taxes[0]).toMatchObject({
+      base: '8023.23',
+      amount: '1524.42',
+    });
+    expect(raw.prepare('SELECT base, amount FROM sale_line_tax').get()).toEqual(
+      { base: '8023.23', amount: '1524.42' },
+    );
+  });
+
+  it('precio sin impuestos: $2.000 + IVA 19 % → total 2380', async () => {
+    const { db, raw } = setupTaxes();
+    const NETO = '0193a3e0-0000-7000-8000-00000000d00c';
+    product(raw, NETO, 'NETO', '2000.00', [[IVA, IVA_19]]);
+    raw
+      .prepare('UPDATE catalog_variant SET price_includes_tax = 0 WHERE id = ?')
+      .run(NETO);
+    const sale = await completeSale(db, ctx, buy([[NETO, '1']]));
+
+    expect(sale.total).toBe('2380.00');
+    expect(payloadOf(raw)).toMatchObject({
+      subtotal: '2000.00',
+      taxTotal: '380.00',
+    });
+  });
+
+  it('dos versiones vigentes a la vez en la serie bloquean la venta', async () => {
+    const { db, raw } = setupTaxes();
+    rate(raw, {
+      id: '0193a3e0-0000-7000-8000-00000000d00d',
+      taxId: IVA,
+      taxCode: 'IVA',
+      calculation: 'PERCENT',
+      rate: '18.0000',
+      seriesCode: 'IVA_19',
+      from: '2026-06-01',
+    });
+
+    await expect(
+      completeSale(db, ctx, buy([[GASEOSA, '1']])),
+    ).rejects.toMatchObject({ code: 'TAX_NOT_CONFIGURED' });
+    expect(count(raw, 'sale')).toBe(0);
+    expect(
+      raw.prepare('SELECT next_number FROM numbering_cursor').get(),
+    ).toEqual({ next_number: 1 });
+  });
+
+  it('una clase de impuesto desconocida (servidor más nuevo) bloquea la venta', async () => {
+    const { db, raw } = setupTaxes();
+    raw.prepare("UPDATE tax_rate SET kind = 'FUTURO' WHERE id = ?").run(IVA_19);
+
+    await expect(
+      completeSale(db, ctx, buy([[GASEOSA, '1']])),
+    ).rejects.toMatchObject({ code: 'TAX_NOT_CONFIGURED' });
+  });
+
+  it('caso 19: el INC por unidad no puede superar el precio con impuestos', async () => {
+    const { db, raw } = setupTaxes();
+    raw
+      .prepare("UPDATE catalog_variant SET price = '50.00' WHERE id = ?")
+      .run(BOLSA);
+
+    await expect(
+      completeSale(db, ctx, buy([[BOLSA, '1']])),
+    ).rejects.toMatchObject({ code: 'TAX_EXCEEDS_PRICE' });
+    expect(count(raw, 'sale')).toBe(0);
   });
 });

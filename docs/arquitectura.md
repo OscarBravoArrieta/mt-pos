@@ -124,7 +124,7 @@ Cada caja tiene su propia base SQLite y registra todo como eventos inmutables. L
 
 **`syncPull` (decidido el 11 dic 2026; tipos en `libs/shared/contracts/src/lib/sync-pull.ts`):**
 
-- **Bitácora.** Triggers de Postgres escriben `ChangeLog` en la misma transacción que el cambio. Así ningún camino de escritura se la salta: ni app-admin ni los scripts. Cubren la terminal, las variantes (y su producto), los medios de pago y los rangos DIAN. Mover solo `nextNumber` de un rango no se anota.
+- **Bitácora.** Triggers de Postgres escriben `ChangeLog` en la misma transacción que el cambio. Así ningún camino de escritura se la salta: ni app-admin ni los scripts. Cubren la terminal, las variantes (y su producto), los medios de pago, los rangos DIAN y las tarifas de impuestos. Mover solo `nextNumber` de un rango no se anota. Asignar o quitar un impuesto a un producto anota sus variantes; cambiar un impuesto anota todas sus tarifas.
 - **Orden de commit.** Quien escribe en la bitácora toma antes un bloqueo de transacción (`pg_advisory_xact_lock`), una vez por sentencia y antes de tocar filas. Así las versiones se ven en orden de commit, y la caja no se salta una versión que se confirmó tarde. Las escrituras de datos maestros de un tenant van en fila; las ventas no pasan por ahí.
 - **Consulta.** `syncPull(terminalId, sinceVersion, limit)` devuelve `{ toVersion, hasMore, changes[] }`.
   - Cada cambio trae la fila vigente, una sola vez por página y en orden de versión.
@@ -134,6 +134,21 @@ Cada caja tiene su propia base SQLite y registra todo como eventos inmutables. L
   - La primera página enrola la caja (`terminal_config`).
   - Lo borrado queda inactivo, nunca se borra.
   - Un rango nuevo abre su `numbering_cursor`. Uno existente solo cambia tope, vigencia y estado; `next_number` lo mueve únicamente la venta (regla 6).
+- **Impuestos (decidido el 12 dic 2026).**
+  - Llegan todas las versiones de cada tarifa (`TaxRate`, global), con el código, la clase y el código DIAN de su impuesto. Así una tarifa futura ya está en la caja cuando entra en vigencia.
+  - Cada variante trae `taxes: [{ taxId, rateId }]`, los impuestos de su producto.
+  - Al vender, la caja resuelve con `shared/tax` la versión de la serie vigente a la fecha de la venta (medianoche de Colombia). La línea guarda copia en `sale_line_tax` y la envía en `SaleCompleted`.
+  - Un producto sin impuestos asignados queda excluido.
+  - La venta se rechaza sin escribir nada ni consumir el consecutivo en estos casos:
+    - Con `TAX_NOT_CONFIGURED`: la tarifa asignada no existe; su serie no tiene una versión vigente; hay dos versiones vigentes a la vez; o la tarifa trae una clase o un cálculo que esa versión de la caja no conoce.
+    - Con `TAX_EXCEEDS_PRICE`: el impuesto por unidad supera el precio.
+  - Nunca se consulta la red.
+  - Borrar un impuesto sin quitarlo de sus productos bloquea la venta de esos productos en todas las cajas. app-admin debe impedirlo o avisarlo.
+  - La línea copia también la clase y el código DIAN del tributo, para armar el documento fiscal con lo que regía al vender. Viajan en `SaleCompletedTax` (`kind`, `dianTaxCode`) y quedan en `SaleLineTax`. Son opcionales: las ventas de cajas anteriores quedan con nulo.
+  - La migración local 5 vuelve a pedir el pull desde 0: una caja con la versión anterior ya había pasado de largo las tarifas.
+  - La migración del servidor toma el bloqueo de la bitácora antes del relleno.
+  - Pendiente: que el servidor exija que la vigencia empiece a medianoche de Colombia (por ejemplo con un `CHECK` en `TaxRate` o una validación en app-admin).
+  - Alcance actual: IVA, INC e INC de bolsas. Los saludables van en otra entrega.
 
 **Lote de `syncPush`** (decidido el 30 nov 2026; tipos en `libs/shared/contracts/src/lib/sync-push.ts`):
 
@@ -343,7 +358,7 @@ Pendientes de esta entrega:
 
 - Comando para revocar una caja. Mientras tanto: `revokedAt` en `DeviceRegistration`.
 - Bloqueo del sync de un tenant `SUSPENDED`.
-- Llevar por `syncPull` lo que falta para vender de verdad: usuarios con PIN, roles, impuestos de cada producto y códigos de barras.
+- Llevar por `syncPull` lo que falta para vender de verdad: usuarios con PIN, roles y códigos de barras. Los impuestos ya llegan (12 dic 2026), salvo los saludables.
 - Podar la bitácora y la recarga completa cuando la caja quedó por debajo de lo podado.
 - El sync en Android, junto con el adaptador SQLite y el Keystore.
 - Guardar la credencial rechazada como respaldo en vez de borrarla, para el caso de un backend mal configurado.

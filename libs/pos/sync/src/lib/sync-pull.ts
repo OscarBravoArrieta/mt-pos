@@ -8,6 +8,8 @@
  * - Terminal → `terminal_config`: así se enrola una caja recién emparejada.
  * - Variantes y medios de pago → copias locales. Lo borrado queda inactivo;
  *   nunca se borra, porque hay ventas que lo referencian.
+ * - Tarifas → `tax_rate`, con todas sus versiones; los impuestos de cada
+ *   variante → `variant_tax` (regla 10).
  * - Rangos DIAN → `numbering_cursor`. Un rango nuevo abre su cursor; uno que
  *   ya existe solo cambia tope, vigencia y estado. El número siguiente lo
  *   consume solo la caja (regla 6).
@@ -19,6 +21,7 @@ import type {
   SyncChange,
   SyncPullRequest,
   SyncPullResponse,
+  TaxRateSyncData,
   TerminalData,
 } from '@mt-pos/shared-contracts';
 import type { LocalDatabase, LocalTransaction } from './local-database';
@@ -110,6 +113,10 @@ async function applyChange(
       return change.data
         ? applyPaymentMethod(tx, change.entityId, change.data)
         : deactivate(tx, 'payment_method', 'id', change.entityId);
+    case 'TaxRate':
+      return change.data
+        ? applyTaxRate(tx, change.entityId, change.data)
+        : deactivate(tx, 'tax_rate', 'id', change.entityId);
     case 'NumberingRange':
       return change.data
         ? applyRange(tx, change.entityId, change.data)
@@ -172,6 +179,58 @@ async function applyVariant(
       data.active ? 1 : 0,
     ],
   );
+  // Un servidor anterior no envía impuestos: se dejan como están.
+  if (data.taxes) {
+    await tx.execute('DELETE FROM variant_tax WHERE variant_id = ?', [id]);
+    for (const t of data.taxes) {
+      await tx.execute(
+        'INSERT INTO variant_tax (variant_id, tax_id, rate_id) VALUES (?, ?, ?)',
+        [id, t.taxId, t.rateId],
+      );
+    }
+  }
+}
+
+async function applyTaxRate(
+  tx: LocalTransaction,
+  id: string,
+  data: TaxRateSyncData,
+): Promise<void> {
+  await tx.execute(
+    `INSERT INTO tax_rate (id, tax_id, tax_code, kind, dian_tax_code, name, calculation,
+       rate, amount_per_unit, unit_basis, series_code, valid_from, valid_to, active)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (id) DO UPDATE SET
+       tax_id = excluded.tax_id,
+       tax_code = excluded.tax_code,
+       kind = excluded.kind,
+       dian_tax_code = excluded.dian_tax_code,
+       name = excluded.name,
+       calculation = excluded.calculation,
+       rate = excluded.rate,
+       amount_per_unit = excluded.amount_per_unit,
+       unit_basis = excluded.unit_basis,
+       series_code = excluded.series_code,
+       valid_from = excluded.valid_from,
+       valid_to = excluded.valid_to,
+       active = excluded.active`,
+    [
+      id,
+      data.taxId,
+      data.taxCode,
+      data.kind,
+      data.dianTaxCode,
+      data.name,
+      data.calculation,
+      data.rate,
+      data.amountPerUnit,
+      data.unitBasis,
+      data.seriesCode,
+      data.validFrom,
+      data.validTo,
+      data.active ? 1 : 0,
+    ],
+  );
 }
 
 async function applyPaymentMethod(
@@ -229,7 +288,8 @@ async function applyRange(
   );
 }
 
-type Table = 'catalog_variant' | 'payment_method' | 'numbering_cursor';
+type Table =
+  'catalog_variant' | 'payment_method' | 'numbering_cursor' | 'tax_rate';
 
 function deactivate(
   tx: LocalTransaction,

@@ -149,7 +149,10 @@ export interface PosLine {
   /** Unidad (§16.14): `94` unidad, `KGM` kilogramo... */
   readonly unitCode: string;
   readonly description: string;
-  /** Código interno del producto (`SellersItemIdentification`). */
+  /**
+   * Código interno del producto (`SellersItemIdentification`). Obligatorio si
+   * no hay `gtin`: cada línea necesita un código estándar (DEAZ09).
+   */
   readonly sellerCode?: string;
   /** Código de barras GTIN (`StandardItemIdentification`, esquema 010). */
   readonly gtin?: string;

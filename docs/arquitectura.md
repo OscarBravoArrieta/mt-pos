@@ -192,7 +192,7 @@ Además, el cliente siempre puede exigir factura electrónica de venta en lugar 
 
 **Pendiente de validar con un asesor tributario y con el proveedor.** (a) Si el tiquete impreso en contingencia debe usar una numeración distinta a la electrónica. (b) Qué datos mínimos del comprador exige el tiquete POS electrónico. (c) Si el proveedor acepta documentos con el CUDE ya calculado por la caja; si no lo acepta, el tiquete impreso offline no coincidiría con el que valida la DIAN. Todo el módulo se diseña detrás de un puerto `FiscalGateway`, de modo que cambiar de proveedor no toque la caja.
 
-**Detalle del módulo fiscal** (XML del tiquete POS, validaciones y ambigüedades del anexo): `docs/specs/fiscal.md`.
+**Detalle del módulo fiscal** (XML del tiquete POS y de su nota de ajuste, validaciones y ambigüedades del anexo): `docs/specs/fiscal.md`.
 
 ### Anexo: qué es la habilitación ante la DIAN
 

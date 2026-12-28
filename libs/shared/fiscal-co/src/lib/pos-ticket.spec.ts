@@ -1,8 +1,15 @@
-import { DOMParser } from '@xmldom/xmldom';
 import { createHash } from 'node:crypto';
-import * as xpath from 'xpath';
+import {
+  BAGS,
+  COFFEE,
+  PIN,
+  RICE,
+  SECRETS,
+  SODA,
+  TICKET,
+} from '../testing/pos-fixtures';
+import { count, fiscalError, nodes, parse, str } from '../testing/xml';
 import { FINAL_CONSUMER_ID } from './cude';
-import { FiscalError } from './fiscal-error';
 import { FiscalSecret } from './fiscal-secret';
 import { buildPosTicket, type PosTicketSecrets } from './pos-ticket';
 import type { PosLine, PosTicketDocument } from './pos-ticket-types';
@@ -10,187 +17,6 @@ import type { PosLine, PosTicketDocument } from './pos-ticket-types';
 // Implementación independiente (OpenSSL de Node) para contrastar el CUDE.
 const nodeSha384 = (value: string) =>
   createHash('sha384').update(value, 'utf8').digest('hex');
-
-const PIN = 'PIN75315xyz';
-const SECRETS: PosTicketSecrets = {
-  softwarePin: FiscalSecret.softwarePin(PIN),
-  cudeKey: FiscalSecret.softwarePin(PIN),
-};
-
-const BOGOTA = {
-  municipalityCode: '11001',
-  cityName: 'Bogotá, D.C.',
-  departmentCode: '11',
-  departmentName: 'Bogotá',
-  addressLine: 'Calle 45 # 13-20',
-  postalZone: '110311',
-};
-
-/** Gaseosa con IVA 19 %: precio sin IVA y código de barras. */
-const SODA: PosLine = {
-  quantity: '2',
-  unitCode: '94',
-  description: 'Gaseosa 1.5 L',
-  sellerCode: 'GAS-15',
-  gtin: '7702004003508',
-  unitPrice: '4201.68',
-  lineExtensionAmount: '8403.36',
-  taxes: [
-    {
-      kind: 'percent',
-      schemeId: '01',
-      percent: '19',
-      taxableAmount: '8403.36',
-      taxAmount: '1596.64',
-    },
-  ],
-};
-/** Arroz excluido: sin impuestos. */
-const RICE: PosLine = {
-  quantity: '3',
-  unitCode: '94',
-  description: 'Arroz 1 kg',
-  unitPrice: '3500',
-  lineExtensionAmount: '10500.00',
-  taxes: [],
-};
-/** Café con IVA 5 % y descuento del 10 % en la línea. */
-const COFFEE: PosLine = {
-  quantity: '1',
-  unitCode: '94',
-  description: 'Café molido 500 g',
-  unitPrice: '15000',
-  lineExtensionAmount: '13500',
-  discount: {
-    amount: '1500',
-    baseAmount: '15000',
-    percent: '10',
-    reason: 'Promoción',
-  },
-  taxes: [
-    {
-      kind: 'percent',
-      schemeId: '01',
-      percent: '5',
-      taxableAmount: '13500',
-      taxAmount: '675',
-    },
-  ],
-};
-/** Bolsas: INC por unidad (22), sin precio. El valor por unidad es un dato. */
-const BAGS: PosLine = {
-  quantity: '2',
-  unitCode: '94',
-  description: 'Bolsa plástica',
-  unitPrice: '0',
-  lineExtensionAmount: '0',
-  taxes: [
-    {
-      kind: 'perUnit',
-      schemeId: '22',
-      perUnitAmount: '75',
-      baseUnitMeasure: { quantity: '1', unitCode: '94' },
-      taxableAmount: '2',
-      taxAmount: '150',
-    },
-  ],
-};
-
-/** Tiquete del piloto: minimercado en Bogotá, consumidor final, pruebas. */
-const TICKET: PosTicketDocument = {
-  environment: 'testing',
-  // 10:30:00 en Colombia.
-  issuedAt: new Date('2026-12-28T15:30:00.250Z'),
-  number: '1001',
-  numbering: {
-    authorizationNumber: '18760000001',
-    startDate: '2026-01-01',
-    endDate: '2027-12-31',
-    prefix: 'POS',
-    from: '1',
-    to: '1000000',
-  },
-  software: {
-    providerNit: '900111222',
-    softwareId: 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d',
-    manufacturer: {
-      name: 'Ana María Pérez',
-      companyName: 'Marjo Technology S.A.S.',
-      softwareName: 'mt-pos',
-    },
-  },
-  issuer: {
-    nit: '900123456',
-    personType: 'legal',
-    legalName: 'Minimercado La Esquina S.A.S.',
-    tradeName: 'La Esquina',
-    taxLevelCodes: ['R-99-PN'],
-    taxScheme: '01',
-    physicalAddress: BOGOTA,
-    fiscalAddress: BOGOTA,
-    commercialRegistration: '01234567',
-    email: 'facturas@laesquina.co',
-  },
-  cashRegister: {
-    plate: 'CAJA-01',
-    location: 'Entrada principal',
-    cashier: 'Luis Gómez',
-    type: 'Escritorio',
-    saleCode: '0194f2a0-7c1e-7b3a-9d2e-5f6a7b8c9d0e',
-  },
-  payments: [{ meansCode: '10' }],
-  lines: [SODA, RICE, COFFEE, BAGS],
-  taxSubtotals: [
-    {
-      kind: 'percent',
-      schemeId: '01',
-      percent: '19.00',
-      taxableAmount: '8403.36',
-      taxAmount: '1596.64',
-    },
-    {
-      kind: 'percent',
-      schemeId: '01',
-      percent: '5.00',
-      taxableAmount: '13500.00',
-      taxAmount: '675.00',
-    },
-    {
-      kind: 'perUnit',
-      schemeId: '22',
-      perUnitAmount: '75',
-      baseUnitMeasure: { quantity: '1', unitCode: '94' },
-      taxableAmount: '2',
-      taxAmount: '150',
-    },
-  ],
-  totals: {
-    lineExtensionAmount: '32403.36',
-    taxExclusiveAmount: '21903.36',
-    taxInclusiveAmount: '34825.00',
-    payableAmount: '34825.00',
-  },
-};
-
-// --- Lectura del XML con las XPath del anexo ----------------------------------
-
-const NS = {
-  inv: 'urn:oasis:names:specification:ubl:schema:xsd:Invoice-2',
-  cac: 'urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2',
-  cbc: 'urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2',
-  ext: 'urn:oasis:names:specification:ubl:schema:xsd:CommonExtensionComponents-2',
-  sts: 'dian:gov:co:facturaelectronica:Structures-2-1',
-};
-const select = xpath.useNamespaces(NS);
-
-function parse(xml: string): Node {
-  // xmldom y xpath tipan el DOM por separado: límite con librerías externas.
-  return new DOMParser().parseFromString(xml, 'text/xml') as unknown as Node;
-}
-const str = (expr: string, doc: Node) => String(select(`string(${expr})`, doc));
-const count = (expr: string, doc: Node) =>
-  Number(select(`count(${expr})`, doc));
-const nodes = (expr: string, doc: Node) => select(expr, doc) as Node[];
 
 /** Valor de `TaxTotal/TaxAmount` del tributo, o 0.00 (§14.1.4). */
 const taxOf = (doc: Node, id: string) =>
@@ -226,16 +52,6 @@ function cudeFromXml(doc: Node, secret: string): string {
       str('/inv:Invoice/cbc:ProfileExecutionID', doc),
     ].join(''),
   );
-}
-
-function fiscalError(run: () => unknown): FiscalError {
-  try {
-    run();
-  } catch (error) {
-    if (error instanceof FiscalError) return error;
-    throw error;
-  }
-  throw new Error('No lanzó FiscalError');
 }
 
 const withTicket = (patch: Partial<PosTicketDocument>): PosTicketDocument => ({
@@ -490,6 +306,14 @@ describe('buildPosTicket', () => {
     ).toBe('010');
     expect(str(`${soda}/cac:Price/cbc:BaseQuantity`, doc)).toBe('2.0000');
     const rice = '/inv:Invoice/cac:InvoiceLine[2]';
+    // Código interno: esquema 999, con su nombre (DEAZ13) y sin agencia (§16.9).
+    const riceId = `${rice}/cac:Item/cac:StandardItemIdentification/cbc:ID`;
+    expect(str(riceId, doc)).toBe('ARR-1');
+    expect(str(`${riceId}/@schemeID`, doc)).toBe('999');
+    expect(str(`${riceId}/@schemeName`, doc)).toBe(
+      'Estándar de adopción del contribuyente',
+    );
+    expect(count(`${riceId}/@schemeAgencyID`, doc)).toBe(0);
     expect(count(`${rice}/cac:TaxTotal`, doc)).toBe(0);
     const coffee = '/inv:Invoice/cac:InvoiceLine[3]';
     expect(str(`${coffee}/cac:AllowanceCharge/cbc:ChargeIndicator`, doc)).toBe(
@@ -682,6 +506,33 @@ describe('buildPosTicket: rechazos antes de imprimir', () => {
         'INCONSISTENT_TOTALS',
       );
     }
+  });
+
+  it('rechaza un GTIN de longitud o dígito de control inválidos (DEAZ10)', () => {
+    for (const gtin of ['123456789', '7702004003509', '77020040035O8']) {
+      const lines = [{ ...SODA, gtin }, RICE, COFFEE, BAGS];
+      expect(fiscalError(build(withTicket({ lines }))).code).toBe(
+        'INVALID_CODE',
+      );
+    }
+  });
+
+  it('rechaza un municipio que no es del departamento', () => {
+    const issuer = {
+      ...TICKET.issuer,
+      physicalAddress: {
+        ...TICKET.issuer.physicalAddress,
+        municipalityCode: '05001',
+      },
+    };
+    expect(fiscalError(build(withTicket({ issuer }))).code).toBe(
+      'INVALID_CODE',
+    );
+  });
+
+  it('rechaza una línea sin código interno ni GTIN (DEAZ09)', () => {
+    const lines = [SODA, { ...RICE, sellerCode: undefined }, COFFEE, BAGS];
+    expect(fiscalError(build(withTicket({ lines }))).code).toBe('INVALID_LINE');
   });
 
   it('rechaza el mismo tributo y tarifa dos veces en una línea', () => {

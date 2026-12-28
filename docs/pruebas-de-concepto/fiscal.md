@@ -108,4 +108,7 @@ CUDE = SHA-384(NumFac + FecFac + HorFac + ValFac + "01" + ValIva + "04" + ValInc
 - [ ] **Paso 2b:** `FiscalGateway` contra el proveedor elegido.
 - [ ] **Tributos pendientes en el XML:** ICA (03), IBUA (34) y retenciones; y la columna `Tax.dianCode` con el flujo de venta.
 - [ ] **Almacén del secreto en la caja:** columna cifrada en la base local. Lo sincroniza el backend desde el secret manager, nunca desde la interfaz.
-- [ ] **Nota de ajuste:** usa la misma fórmula (§14.1.5); falta su XML.
+- [x] **Nota de ajuste** (28 dic 2026): XML de la nota de tipo crédito (`buildPosAdjustmentNote`); reproduce el ejemplo oficial de §14.1.5. Diseño y pendientes del flujo de devolución en `docs/specs/fiscal.md` §5.
+- [ ] **Al proveedor:** en la nota, a qué documento apunta la URL del QR (NAAB36) y si su numeración necesita autorización de la DIAN (`docs/specs/fiscal.md` §5).
+- [ ] **Al proveedor:** si la DIAN acepta el código interno (esquema 999) en productos sin código de barras (`docs/specs/fiscal.md` §3, punto 10).
+- [ ] **Al proveedor:** con qué fecha firma. La DIAN rechaza un documento cuya fecha de emisión no es la de la firma (DEAD09e, NAAD09c), y una venta sin internet puede firmarse al día siguiente (`docs/specs/fiscal.md` §3).

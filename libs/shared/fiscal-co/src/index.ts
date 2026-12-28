@@ -15,11 +15,17 @@ export { FiscalError, type FiscalErrorCode } from './lib/fiscal-error';
 export { FiscalSecret } from './lib/fiscal-secret';
 export { isValidNitCheckDigit, nitCheckDigit } from './lib/nit';
 export {
+  buildPosAdjustmentNote,
+  type PosAdjustmentNote,
+} from './lib/pos-adjustment-note';
+export type * from './lib/pos-adjustment-note-types';
+export {
   buildPosTicket,
   type PosTicket,
   type PosTicketSecrets,
 } from './lib/pos-ticket';
 export type * from './lib/pos-ticket-types';
+export type { PosDocumentSecrets } from './lib/pos-ubl-parts';
 export {
   computeSoftwareSecurityCode,
   type SoftwareSecurityCodeInput,

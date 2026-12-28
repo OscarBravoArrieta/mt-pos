@@ -2,4 +2,13 @@
 <ui-theme-toggle class="app-theme-toggle" />
 <!-- Aviso de sync: emparejamiento pendiente, sin red o fallas del servidor. -->
 <pos-sync-indicator />
+<!-- Acceso provisional a impresoras, hasta que exista el menú de la caja. -->
+@if (hasPrinters) {
+<a
+  class="app-printers-link text-sm font-semibold text-accent underline"
+  [routerLink]="['/', printersPath]"
+  i18n="Enlace a impresoras@@pos.printers.link"
+  >Impresoras</a
+>
+}
 <router-outlet />

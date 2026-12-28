@@ -12,11 +12,12 @@
 import { app, BrowserWindow, ipcMain, safeStorage, session } from 'electron';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { type PrinterConfig, PrintQueue } from '@mt-pos/pos-hardware';
+import { type PrinterAdmin, PrintQueue } from '@mt-pos/pos-hardware';
 import { DesktopHardware } from './hardware/desktop-hardware';
 import { registerHardwareIpc } from './hardware/hardware-ipc';
 import { registerPrintQueueIpc } from './hardware/print-queue-ipc';
-import { loadPrinterConfig } from './hardware/printer-config';
+import { openDesktopPrinters } from './hardware/desktop-printers';
+import { registerPrinterAdminIpc } from './hardware/printer-admin-ipc';
 import { createSenderPolicy, devServerUrl } from './hardware/sender-policy';
 import { createTcpTransport } from './hardware/tcp-transport';
 import { type DesktopSync, startDesktopSync } from './sync/desktop-sync';
@@ -71,23 +72,6 @@ function createMainWindow(): BrowserWindow {
   return window;
 }
 
-/**
- * Impresoras de printers.json en la carpeta de datos (prueba de concepto; en
- * el producto vendrán de la base local). Si el archivo está dañado, la caja
- * abre igual sin impresoras: imprimir nunca condiciona la venta (regla 1).
- */
-function loadPrinters(): PrinterConfig[] {
-  try {
-    return loadPrinterConfig(join(app.getPath('userData'), 'printers.json'));
-  } catch (error) {
-    console.error(
-      'Configuración de impresoras inválida; la caja abre sin impresoras:',
-      error,
-    );
-    return [];
-  }
-}
-
 let desktopSync: DesktopSync | null = null;
 let printQueue: PrintQueue | null = null;
 
@@ -113,7 +97,6 @@ void app.whenReady().then(async () => {
 
   // Fase 1: solo red (TCP 9100).
   const hardware = new DesktopHardware({
-    printers: loadPrinters(),
     transports: { network: createTcpTransport() },
   });
   registerHardwareIpc(ipcMain, hardware, (event) => senders.isTrusted(event));
@@ -129,7 +112,18 @@ void app.whenReady().then(async () => {
   registerSyncIpc(ipcMain, desktopSync.service, (event) =>
     senders.isTrusted(event),
   );
+  let printerAdmin: PrinterAdmin | null = null;
   if (desktopSync.db) {
+    try {
+      printerAdmin = await openDesktopPrinters({
+        db: desktopSync.db,
+        hardware,
+        legacyFile: join(app.getPath('userData'), 'printers.json'),
+      });
+    } catch (error) {
+      // Imprimir nunca condiciona la venta (regla 1): la caja abre igual.
+      console.error('[impresoras] no se pudieron cargar:', error);
+    }
     printQueue = new PrintQueue({
       db: desktopSync.db,
       hardware,
@@ -140,8 +134,12 @@ void app.whenReady().then(async () => {
       },
       onError: (error) => console.error('[impresión]', error),
     });
-    void printQueue.start();
+    // Después de cargar las impresoras: sin ellas, lo pendiente fallaría.
+    if (printerAdmin) void printQueue.start();
   }
+  registerPrinterAdminIpc(ipcMain, printerAdmin, (event) =>
+    senders.isTrusted(event),
+  );
   registerPrintQueueIpc(ipcMain, printQueue, (event) =>
     senders.isTrusted(event),
   );

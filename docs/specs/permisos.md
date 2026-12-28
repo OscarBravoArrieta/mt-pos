@@ -61,6 +61,8 @@ Pendientes de esta entrega:
 3. **Consultas.** `me` entrega las reglas de la persona, ya con su id. `roles` (solo quien puede leer `Role`) es la primera operación protegida.
 4. **app-admin.** `PermissionsService` carga `me` con cada token nuevo y expone `can()`, que se puede leer como signal. Si `me` falla (sin red, error del servidor o `errors` de GraphQL, que llegan con HTTP 200), reintenta a los 2, 5 y 15 s, y cada `ready()` de un guard vuelve a preguntar: una falla pasajera no deja el menú vacío hasta el próximo token (corregido el 18 dic 2026). Reglas que no se entienden no se reintentan. El menú oculta opciones con `visible` y las rutas se protegen con `requirePermission`. Ocultar no protege: decide el servidor.
 
+**Permiso `Printer` (28 dic 2026).** `update Printer` deja cambiar las impresoras de la caja con PIN; lo tienen el administrador y el supervisor (`hardware.md` §5).
+
 Pendientes: permisos de cada módulo de negocio al construirlo; roles personalizados en pantalla (fase 2). Las reglas ya llegan a la caja sin red, con el PIN (abajo).
 
 ## Usuarios con PIN en la caja

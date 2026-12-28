@@ -37,7 +37,9 @@ Perfiles: `generic-80mm` (por defecto), `generic-58mm`, `generic-80mm-raster-qr`
 
 ## Configuración de impresoras en el escritorio
 
-Mientras no exista la pantalla de configuración, el proceso principal lee `printers.json` de la carpeta de datos de la app (`app.getPath('userData')`):
+Se configuran en la pantalla «Impresoras» de la caja, con el PIN de un supervisor o administrador (`docs/specs/hardware.md` §5).
+
+Una caja que nunca ha tenido impresoras importa una sola vez el `printers.json` de la carpeta de datos (`app.getPath('userData')`), si existe:
 
 ```json
 [

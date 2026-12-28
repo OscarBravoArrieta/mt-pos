@@ -52,6 +52,7 @@ export const SUBJECTS = [
   'User',
   'Role',
   'TenantSettings',
+  'Printer',
 ] as const;
 export type Subject = (typeof SUBJECTS)[number];
 
@@ -78,6 +79,8 @@ export const SYSTEM_ROLES: Readonly<
     { action: ['create', 'read'], subject: 'InventoryMovement' },
     { action: 'read', subject: ['Product', 'Customer', 'Report'] },
     { action: 'create', subject: 'Customer' },
+    // Impresoras de la caja: cambian de IP cuando no hay un administrador.
+    { action: 'update', subject: 'Printer' },
   ],
   cajero: [
     { action: 'create', subject: 'Sale', conditions: { cashierId: OWN } },
@@ -231,16 +234,16 @@ function mayBeInverted(raw: unknown): boolean {
  * prohibición de un rol no la anula el permiso de otro rol que se lea
  * después. Al final, si hace falta, `DENY_ALL_RULE`.
  */
-export function rulesFromRoles(
-  roles: readonly RoleRulesSource[],
-): RolesRules {
+export function rulesFromRoles(roles: readonly RoleRulesSource[]): RolesRules {
   const allowed: AppRule[] = [];
   const denied: AppRule[] = [];
   const problems: string[] = [];
   let deniedAll = false;
   for (const role of roles) {
     if (!Array.isArray(role.rules)) {
-      problems.push(`Rol ${role.id}: las reglas no son una lista; se niega todo`);
+      problems.push(
+        `Rol ${role.id}: las reglas no son una lista; se niega todo`,
+      );
       deniedAll = true;
       continue;
     }

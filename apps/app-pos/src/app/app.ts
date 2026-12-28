@@ -1,13 +1,14 @@
-import { Component, effect, inject } from '@angular/core';
-import { Router, RouterOutlet } from '@angular/router';
+import { Component, DOCUMENT, effect, inject } from '@angular/core';
+import { Router, RouterLink, RouterOutlet } from '@angular/router';
 import { ThemeToggle } from '@mt-pos/shared-ui';
+import { PRINTERS_PATH } from './app.routes';
 import { PAIRING_PATH } from './pages/pairing/pairing-page';
 import { SyncIndicator } from './sync/sync-indicator';
 import { SyncStatusService } from './sync/sync-status.service';
 
 /** Shell raíz de app-pos. Las pantallas llegan como rutas desde libs/. */
 @Component({
-  imports: [RouterOutlet, ThemeToggle, SyncIndicator],
+  imports: [RouterLink, RouterOutlet, ThemeToggle, SyncIndicator],
   selector: 'pos-root',
   templateUrl: './app.html',
   styleUrl: './app.css',
@@ -16,6 +17,15 @@ export class App {
   private readonly router = inject(Router);
   private readonly sync = inject(SyncStatusService);
   private redirected = false;
+
+  protected readonly printersPath = PRINTERS_PATH;
+  /**
+   * Solo la caja de escritorio configura impresoras por ahora. Se mira la
+   * propiedad (`PRINTER_ADMIN_BRIDGE_KEY`) sin importar `pos-hardware`, que
+   * iría en el paquete inicial.
+   */
+  protected readonly hasPrinters =
+    'mtPosPrinterAdmin' in (inject(DOCUMENT).defaultView ?? {});
 
   constructor() {
     // Una caja que nunca se emparejó va directo a la pantalla del código, una

@@ -10,3 +10,5 @@ export * from './lib/hardware-port';
 export * from './lib/hardware-bridge';
 export * from './lib/print-queue';
 export * from './lib/print-queue-bridge';
+export * from './lib/printer-store';
+export * from './lib/printer-admin';

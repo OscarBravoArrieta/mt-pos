@@ -5,8 +5,9 @@
  * convertirlo en texto sale `[REDACTED]`.
  *
  * Hoy es el PIN del software (Anexo DEE v1.0, §14.1.3). Si el proveedor
- * confirma que el CUDE del POS usa la clave técnica del rango (§14.2), solo
- * cambia la fábrica, no quien lo usa (`docs/pruebas-de-concepto/fiscal.md`).
+ * confirma que el CUDE del POS usa la clave técnica del rango (§14.2), se
+ * agrega una fábrica para ella y se pasa como `cudeKey` a `buildPosTicket`;
+ * quien la usa no cambia (`docs/pruebas-de-concepto/fiscal.md`).
  */
 import { FiscalError } from './fiscal-error';
 

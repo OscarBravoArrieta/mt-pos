@@ -1,6 +1,6 @@
 # shared-fiscal-co
 
-Fiscal Colombia: CUDE del documento equivalente electrónico (tiquete POS), huella del software y URL del QR de la DIAN. Es TypeScript puro (`platform:agnostic`): da el mismo resultado en la caja, sin red, y en el backend.
+Fiscal Colombia: XML UBL del tiquete POS electrónico (documento equivalente), CUDE, huella del software y QR de la DIAN. Es TypeScript puro (`platform:agnostic`): da el mismo resultado en la caja, sin red, y en el backend.
 
 ```ts
 import {
@@ -29,7 +29,16 @@ const cude = computeCude(
 const qr = dianQrUrl(cude, 'testing');
 ```
 
-- Los valores monetarios son strings con hasta dos decimales, tal como van en el XML. Nunca `number`.
+Para el tiquete completo, `buildPosTicket` arma el XML sin firmar y calcula el CUDE y el texto del QR:
+
+```ts
+const { xml, cude, qrText } = buildPosTicket(ticketDocument, {
+  softwarePin: FiscalSecret.softwarePin(pin),
+  cudeKey: FiscalSecret.softwarePin(pin),
+});
+```
+
+- Los valores son strings decimales, nunca `number`: montos con hasta 2 decimales, cantidades hasta 4, precio unitario hasta 6 y tarifas hasta 4 (con 2 significativos).
 - El secreto (`FiscalSecret`) va aparte de los datos del documento. Al serializarlo o convertirlo en texto sale `[REDACTED]`.
-- Fuente y hallazgos: `docs/pruebas-de-concepto/fiscal.md`.
+- Diseño, validaciones y ambigüedades del anexo: `docs/specs/fiscal.md`. Fuente y hallazgos: `docs/pruebas-de-concepto/fiscal.md`.
 - Pruebas: `npx nx test shared-fiscal-co`.

@@ -2,12 +2,13 @@
 
 Criterio (`docs/arquitectura.md` §8): **emitir un tiquete POS electrónico y una factura a través del proveedor elegido, en el ambiente de habilitación de la DIAN, incluido un documento en contingencia transmitido después.**
 
-**Estado: paso 1 superado (7 de diciembre de 2026). Los pasos 2 y 3 esperan al proveedor tecnológico.**
+**Estado: paso 1 superado (7 de diciembre de 2026) y paso 2a hecho (28 de diciembre de 2026). El paso 2b y el 3 esperan al proveedor tecnológico.**
 
 | Paso | Qué cubre                                                                   | Necesita                          | Estado    |
 | ---- | --------------------------------------------------------------------------- | --------------------------------- | --------- |
 | 1    | CUDE, huella del software y URL del QR, calculados en la caja sin red       | El anexo técnico de la DIAN       | Superado  |
-| 2    | XML UBL del tiquete POS y `FiscalGateway` contra el proveedor               | Proveedor elegido y su ambiente   | Pendiente |
+| 2a   | XML UBL del tiquete POS y texto completo del QR                             | El anexo técnico de la DIAN       | Hecho     |
+| 2b   | `FiscalGateway` contra el proveedor                                         | Proveedor elegido y su ambiente   | Pendiente |
 | 3    | Tiquete y factura en habilitación; un documento en contingencia transmitido | Proveedor, rango y PIN de pruebas | Pendiente |
 
 ## 1. Fuente normativa
@@ -101,6 +102,10 @@ CUDE = SHA-384(NumFac + FecFac + HorFac + ValFac + "01" + ValIva + "04" + ValInc
 - [ ] **Al proveedor:** si el CUDE del POS va con el PIN del software o con la clave técnica (hallazgo 1), y quién es dueño de ese secreto (hallazgo 2). Se suma a las preguntas de `arquitectura.md` §4.
 - [ ] **Al proveedor:** cómo se identifica a un comprador extranjero en el tiquete POS (hallazgo 4), y si el PIN tiene un formato fijo.
 - [ ] **Al asesor tributario:** la numeración en contingencia (sigue abierta).
-- [ ] **Paso 2:** XML UBL del tiquete POS (`DIAN 2.1: Documento Equivalente POS`) con `cbc:UUID` y `@schemeName = CUDE-SHA384`, y el contenido completo del QR (§14.3). `IssueDate` e `IssueTime` salen solo de `toColombiaIssueDateTime`, igual que en el CUDE.
+- [x] **Paso 2a** (28 dic 2026): XML UBL del tiquete POS (`buildPosTicket`) con `cbc:UUID` y `@schemeName = CUDE-SHA384`, y el contenido completo del QR (§14.3). Diseño, validaciones y ambigüedades del anexo en `docs/specs/fiscal.md`.
+- [ ] **Al proveedor y en habilitación:** las ambigüedades del XML (`docs/specs/fiscal.md` §3): namespace y forma de `FabricanteSoftware` e `InformacionCajaVenta` (la tabla se contradice sobre `PuntoVenta`), etiqueta «CUDE:» del QR, literales con tilde, DEAV06 sin descuento y DEAU04 con bolsas.
+- [ ] **Al proveedor y en habilitación:** cómo aplica la DIAN `round()` en DEAX07 y DEAS07. Un impuesto bien redondeado puede rechazarse ($72 con IVA 19 % incluido); antes de conectar el XML a la venta hay que decidir qué hace la caja en ese caso (`docs/specs/fiscal.md` §2).
+- [ ] **Paso 2b:** `FiscalGateway` contra el proveedor elegido.
+- [ ] **Tributos pendientes en el XML:** ICA (03), IBUA (34) y retenciones; y la columna `Tax.dianCode` con el flujo de venta.
 - [ ] **Almacén del secreto en la caja:** columna cifrada en la base local. Lo sincroniza el backend desde el secret manager, nunca desde la interfaz.
 - [ ] **Nota de ajuste:** usa la misma fórmula (§14.1.5); falta su XML.

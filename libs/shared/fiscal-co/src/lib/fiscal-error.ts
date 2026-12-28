@@ -6,7 +6,15 @@ export type FiscalErrorCode =
   | 'INVALID_IDENTIFICATION'
   | 'INVALID_SOFTWARE_CREDENTIAL'
   | 'INVALID_CUDE'
-  | 'INVALID_ENVIRONMENT';
+  | 'INVALID_ENVIRONMENT'
+  // Tiquete POS (XML UBL)
+  | 'INVALID_TEXT'
+  | 'INVALID_CODE'
+  | 'INVALID_NUMBERING'
+  | 'INVALID_LINE'
+  | 'INVALID_TAX'
+  | 'UNSUPPORTED_TAX'
+  | 'INCONSISTENT_TOTALS';
 
 /**
  * Error de datos fiscales. El mensaje nunca incluye el secreto, la cadena del

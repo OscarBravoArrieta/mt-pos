@@ -1,7 +1,7 @@
 /**
  * URL de consulta del documento en la DIAN (Anexo DEE v1.0, §14.4): el valor
- * de `sts:QRCode`. El contenido completo del QR impreso (§14.3) se define con
- * el XML, en el paso 2 de la prueba fiscal.
+ * de `sts:QRCode`. El contenido completo del QR impreso (§14.3) lo arma
+ * `posTicketQrText` (`pos-qr-text.ts`).
  */
 import { type DianEnvironment, environmentCode } from './cude';
 import { FiscalError } from './fiscal-error';

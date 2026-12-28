@@ -425,7 +425,7 @@ async function main() {
   revived.behavior = 'reset';
   await inPage(
     window,
-    `window.mtPosPrintQueue.enqueue({ printerId: 'caja', kind: 'RECEIPT', bytes: ${bytesLiteral(receipt80)} })`,
+    `window.mtPosPrintQueue.enqueue({ printerId: 'caja', kind: 'RECEIPT', label: 'POS-128', bytes: ${bytesLiteral(receipt80)} })`,
   );
   const review = await until(async () => {
     const [job] = (await list80()).value;
@@ -433,7 +433,10 @@ async function main() {
   });
   revived.behavior = 'normal';
   const [doubtful] = (await list80()).value;
-  check('Cola: conexión cortada → por revisar, sin repetirse', review);
+  check(
+    'Cola: conexión cortada → por revisar con su número, sin repetirse',
+    review && doubtful?.label === 'POS-128',
+  );
   const retried = await inPage<Result & { value?: boolean }>(
     window,
     `window.mtPosPrintQueue.retry('${doubtful?.id}')`,

@@ -153,6 +153,31 @@ describe('PrintQueue', () => {
     expect(await queue.retry(id)).toBe(false);
   });
 
+  it('reimprimir conserva el número y la hora original, y da otros 10 minutos', async () => {
+    const t = setup();
+    const queue = t.create();
+    t.down.set('caja', 'offline');
+    await queue.start();
+    const id = await queue.enqueue({ ...job(1), label: 'POS-128' });
+    await t.settle();
+    await t.advance(PRINT_GIVE_UP_MS + 60_000);
+    await queue.retry(id);
+    await t.settle();
+    await t.advance(PRINT_GIVE_UP_MS - 60_000);
+    const original = {
+      id,
+      label: 'POS-128',
+      createdAt: new Date(START).toISOString(),
+    };
+    expect(await queue.list()).toMatchObject([
+      { ...original, status: 'PENDING' },
+    ]);
+    await t.advance(2 * 60_000);
+    expect(await queue.list()).toMatchObject([
+      { ...original, status: 'FAILED' },
+    ]);
+  });
+
   it.each<[string, PrinterErrorKind | Error, PrinterErrorKind]>([
     ['uncertain', 'uncertain', 'uncertain'],
     ['un error sin tipo', new Error('EPIPE'), 'uncertain'],
@@ -324,6 +349,9 @@ describe('PrintQueue', () => {
       { ...job(1), bytes: new Uint8Array() },
       { ...job(1), bytes: 'texto' as unknown as Uint8Array },
       { ...job(1), bytes: new Uint8Array(MAX_PRINT_BYTES + 1) },
+      { ...job(1), label: '' },
+      { ...job(1), label: 'x'.repeat(41) },
+      { ...job(1), label: 7 as unknown as string },
     ]) {
       await expect(queue.enqueue(bad)).rejects.toMatchObject({
         kind: 'invalid',

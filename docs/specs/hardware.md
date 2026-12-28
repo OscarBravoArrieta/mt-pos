@@ -61,7 +61,7 @@ Aprobado el 28 dic 2026. `PrintQueue` (`libs/pos/hardware`) guarda cada trabajo 
 1. **Se encola después de la venta, no dentro de ella.** Primero se confirma la venta; el trabajo se guarda en otra transacción. Un fallo al armar el tiquete no tumba la venta. Si la caja se apaga entre las dos, se reimprime desde la venta.
 2. **Solo se reintenta lo que seguro no imprimió** (`offline`, `timeout`): a los 2 s, duplicando la espera hasta 1 minuto. Un trabajo nuevo prueba la impresora enseguida.
 3. **Un resultado dudoso lo decide el cajero.** `uncertain`, un error sin tipo o un cierre a mitad del envío dejan el trabajo por revisar y no se repite solo. Para saberlo, `sending_at` se guarda antes de enviar. Lo mismo pasa si la base falla justo al guardar el resultado.
-4. **A los 10 minutos se deja de intentar.** Al prender la impresora no salen de golpe los tiquetes de toda la mañana. El plazo cuenta desde que se encoló, también con la caja cerrada. El cajero puede reimprimir (`retry`), y el plazo empieza de nuevo.
+4. **A los 10 minutos se deja de intentar.** Al prender la impresora no salen de golpe los tiquetes de toda la mañana. El plazo cuenta desde que se encoló, también con la caja cerrada. El cajero puede reimprimir (`retry`), y el plazo empieza de nuevo (`requested_at`); la hora original no cambia.
 5. **El pulso del cajón nunca se encola.** Se envía una sola vez con `HardwarePort.print`. Un reintento tardío abriría el cajón sin nadie al frente. Por eso `renderReceipt` ya no tiene la opción `openDrawer`. Si la impresora está ocupada con otro trabajo, el pulso espera a que termine o venza (10 s).
 6. **Orden por impresora, un trabajo a la vez.** Una impresora caída no frena a las demás. El orden es el de llegada (`rowid`), no la hora: el reloj puede retroceder.
 7. **Limpieza una vez al día:** los impresos se borran a los 7 días y los fallidos a los 30. El tiquete puede traer datos del comprador.
@@ -75,16 +75,25 @@ Aprobado el 28 dic 2026. `PrintQueue` (`libs/pos/hardware`) guarda cada trabajo 
 | `FAILED`  | `uncertain`            | por revisar: pudo haber salido                                |
 | `FAILED`  | otro                   | no salió: venció el plazo, o la impresora no está configurada |
 
-**Datos.** La migración local 14 solo agrega columnas. Los bytes se guardan en hexadecimal, porque el puerto `LocalDatabase` no pasa BLOB. El detalle de los errores trae direcciones: va al registro del envoltorio, no a la base ni a la interfaz.
+**Datos.** Las migraciones locales 14 y 16 solo agregan columnas. `label` lleva el número del tiquete, para que el cajero lo reconozca: hasta 40 caracteres y nunca datos del comprador. Los bytes se guardan en hexadecimal, porque el puerto `LocalDatabase` no pasa BLOB. El detalle de los errores trae direcciones: va al registro del envoltorio, no a la base ni a la interfaz.
 
 **Escritorio.** La interfaz usa `PrintQueuePort` (`enqueue`, `list`, `retry`, `dismiss`) por el puente `mtPosPrintQueue`, con el mismo control de remitente que el hardware. Un fallo de la base llega como `storage`. Al cerrar, la caja espera hasta 3 s el envío en curso; si no termina, el trabajo queda por revisar.
+
+**Pantalla** (`/impresion` en app-pos), aprobada el 28 dic 2026:
+
+- **Aviso en toda la caja**, solo cuando algo necesita al cajero: hay trabajos fallidos, o una impresora lleva 3 intentos sin responder. Un tropiezo corto no avisa.
+- **Por revisar.** Si pudo haber salido, pide mirar el papel: «Sí salió» lo quita e «Imprimir otra vez» lo repite. Si seguro no salió, muestra la causa: «Imprimir» o «Descartar», que pide confirmación. Quitar un trabajo no toca la venta.
+- **En espera.** Solo informa: salen solos.
+- **Sin PIN:** lo resuelve el cajero en plena fila.
+- **Impresora quitada:** el trabajo no se manda a otra, porque los bytes se generaron para el papel y el QR de la original. Solo se puede quitar.
+- Consulta la cola local cada 5 s y después de cada acción. No usa la red.
 
 **Pruebas.** `print-queue.spec.ts` corre contra SQLite real, también con el adaptador asíncrono de Android (`POS_LOCAL_DB_ASYNC=1`). La prueba de humo de Electron encola con la impresora apagada, reinicia la cola sobre la base cifrada y verifica que el tiquete salga una sola vez.
 
 **Pendiente:**
 
-- la pantalla de la cola;
-- conectar la impresión al cobro y la reimpresión desde la venta;
+- conectar la impresión al cobro (con el número del tiquete en `label`) y la reimpresión desde la venta;
+- cómo se marca una copia reimpresa (`dispositivos.md`, va con lo fiscal);
 - las comandas por estación (fase 2).
 
 ## 5. Configuración de impresoras

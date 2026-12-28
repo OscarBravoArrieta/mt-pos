@@ -39,7 +39,12 @@ export interface NewPrintJob {
   readonly kind: PrintJobKind;
   /** Bytes ESC/POS, sin pulso de cajón. */
   readonly bytes: Uint8Array;
+  /** Número del tiquete, para el cajero. Nunca datos del comprador. */
+  readonly label?: string;
 }
+
+/** Largo máximo de `NewPrintJob.label`. */
+export const MAX_PRINT_LABEL = 40;
 
 /** Trabajo que todavía no ha salido, para la interfaz. Sin su contenido. */
 export interface PrintJobInfo {
@@ -51,6 +56,8 @@ export interface PrintJobInfo {
   /** `uncertain`: el tiquete pudo haber salido; hay que mirar el papel. */
   readonly errorKind: PrinterErrorKind | null;
   readonly attempts: number;
+  readonly label: string | null;
+  /** Cuándo se encoló; reimprimir no la cambia. */
   readonly createdAt: string;
 }
 
@@ -95,7 +102,8 @@ interface PendingRow extends Record<string, string | number | null> {
   id: string;
   payload: string;
   attempts: number;
-  created_at: string;
+  /** Desde cuándo cuentan los 10 minutos. */
+  since: string;
   next_attempt_at: string | null;
   sending_at: string | null;
 }
@@ -122,6 +130,13 @@ export function assertPrintJob(job: NewPrintJob): void {
   if (job.bytes.byteLength === 0) fail('El trabajo de impresión está vacío');
   if (job.bytes.byteLength > MAX_PRINT_BYTES) {
     fail('El trabajo de impresión es demasiado grande');
+  }
+  const { label } = job;
+  if (
+    label !== undefined &&
+    (typeof label !== 'string' || !label || label.length > MAX_PRINT_LABEL)
+  ) {
+    fail('Etiqueta del trabajo inválida');
   }
 }
 
@@ -172,9 +187,16 @@ export class PrintQueue implements PrintQueuePort {
     const payload = bytesToHex(job.bytes);
     await this.options.db.transaction(async (tx) => {
       await tx.execute(
-        `INSERT INTO print_job (id, printer_id, kind, payload, created_at)
-         VALUES (?, ?, ?, ?, ?)`,
-        [id, job.printerId, job.kind, payload, this.now().toISOString()],
+        `INSERT INTO print_job (id, printer_id, kind, payload, label, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          job.printerId,
+          job.kind,
+          payload,
+          job.label ?? null,
+          this.now().toISOString(),
+        ],
       );
       await skipWait(tx, job.printerId);
     });
@@ -191,9 +213,11 @@ export class PrintQueue implements PrintQueuePort {
         status: 'PENDING' | 'FAILED';
         last_error_kind: PrinterErrorKind | null;
         attempts: number;
+        label: string | null;
         created_at: string;
       }>(
-        `SELECT id, printer_id, kind, status, last_error_kind, attempts, created_at
+        `SELECT id, printer_id, kind, status, last_error_kind, attempts, label,
+                created_at
          FROM print_job WHERE status IN ('PENDING', 'FAILED') ORDER BY rowid`,
         [],
       ),
@@ -205,17 +229,18 @@ export class PrintQueue implements PrintQueuePort {
       status: row.status,
       errorKind: row.last_error_kind,
       attempts: Number(row.attempts),
+      label: row.label,
       createdAt: row.created_at,
     }));
   }
 
   async retry(jobId: string): Promise<boolean> {
-    // `created_at` nuevo: los 10 minutos cuentan desde que el cajero lo pide.
+    // Los 10 minutos cuentan desde que el cajero lo pide.
     const printerId = await this.options.db.transaction(async (tx) => {
       const [row] = await tx.query<{ printer_id: string }>(
         `UPDATE print_job
          SET status = 'PENDING', attempts = 0, last_error_kind = NULL,
-             next_attempt_at = NULL, sending_at = NULL, created_at = ?
+             next_attempt_at = NULL, sending_at = NULL, requested_at = ?
          WHERE id = ? AND status = 'FAILED'
          RETURNING printer_id`,
         [this.now().toISOString(), jobId],
@@ -294,7 +319,8 @@ export class PrintQueue implements PrintQueuePort {
   private async take(tx: LocalTransaction, printerId: string): Promise<Next> {
     // Por rowid (orden de llegada): el reloj del equipo puede retroceder.
     const [job] = await tx.query<PendingRow>(
-      `SELECT id, payload, attempts, created_at, next_attempt_at, sending_at
+      `SELECT id, payload, attempts, next_attempt_at, sending_at,
+              COALESCE(requested_at, created_at) AS since
        FROM print_job WHERE printer_id = ? AND status = 'PENDING'
        ORDER BY rowid LIMIT 1`,
       [printerId],
@@ -306,7 +332,7 @@ export class PrintQueue implements PrintQueuePort {
     }
     const nowMs = this.now().getTime();
     // Valor absoluto: si el reloj retrocedió, tampoco se intenta por horas.
-    if (Math.abs(nowMs - Date.parse(job.created_at)) >= PRINT_GIVE_UP_MS) {
+    if (Math.abs(nowMs - Date.parse(job.since)) >= PRINT_GIVE_UP_MS) {
       await fail(tx, job.id, null);
       return 'skipped';
     }
@@ -366,7 +392,8 @@ export class PrintQueue implements PrintQueuePort {
       tx.execute(
         `DELETE FROM print_job
          WHERE (status = 'PRINTED' AND printed_at < ?)
-            OR (status = 'FAILED' AND created_at < ?)`,
+            OR (status = 'FAILED'
+                AND COALESCE(requested_at, created_at) < ?)`,
         [
           new Date(nowMs - KEEP_PRINTED_MS).toISOString(),
           new Date(nowMs - KEEP_FAILED_MS).toISOString(),

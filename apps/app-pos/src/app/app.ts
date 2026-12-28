@@ -3,12 +3,19 @@ import { Router, RouterLink, RouterOutlet } from '@angular/router';
 import { ThemeToggle } from '@mt-pos/shared-ui';
 import { PRINTERS_PATH } from './app.routes';
 import { PAIRING_PATH } from './pages/pairing/pairing-page';
+import { PrintQueueIndicator } from './pages/print-queue/print-queue-indicator';
 import { SyncIndicator } from './sync/sync-indicator';
 import { SyncStatusService } from './sync/sync-status.service';
 
 /** Shell raíz de app-pos. Las pantallas llegan como rutas desde libs/. */
 @Component({
-  imports: [RouterLink, RouterOutlet, ThemeToggle, SyncIndicator],
+  imports: [
+    RouterLink,
+    RouterOutlet,
+    ThemeToggle,
+    SyncIndicator,
+    PrintQueueIndicator,
+  ],
   selector: 'pos-root',
   templateUrl: './app.html',
   styleUrl: './app.css',

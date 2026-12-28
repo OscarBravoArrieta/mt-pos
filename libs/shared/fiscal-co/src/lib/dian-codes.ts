@@ -1,5 +1,5 @@
 /**
- * Códigos y literales del Anexo DEE v1.0 que usa el tiquete POS. Son el
+ * Códigos y literales del Anexo DEE v1.0 que usan el tiquete POS y su nota. Son el
  * catálogo de la DIAN, no tarifas: las tarifas llegan como datos (regla 10).
  */
 import type { PartyTaxSchemeCode, PersonType } from './pos-ticket-types';
@@ -12,6 +12,18 @@ export const POS_PROFILE_ID = 'DIAN 2.1: Documento Equivalente POS';
 /** §16.3: tiquete de máquina registradora con sistema P.O.S. */
 export const POS_INVOICE_TYPE_CODE = '20';
 export const CURRENCY = 'COP';
+
+/** §16.4.2: nota de ajuste con referencia a un tiquete POS. */
+export const NOTE_CUSTOMIZATION_ID = '20';
+/** NAAD03 (en el anexo, con un espacio sobrante que tomamos por errata). */
+export const NOTE_PROFILE_ID =
+  'DIAN 2.1: Nota de ajuste crédito al documento equivalente';
+/** §16.3: nota de ajuste de tipo crédito. */
+export const NOTE_TYPE_CODE = '94';
+/** §16.6: concepto de corrección. */
+export const CORRECTION_CODES = ['1', '2', '3', '4', '5'];
+/** §16.12: el precio de referencia es el valor comercial. */
+export const REFERENCE_PRICE_TYPE_CODE = '1';
 
 export const DIAN_AGENCY_ID = '195';
 export const DIAN_AGENCY_NAME =
@@ -56,6 +68,8 @@ export const SUPPORTED_TAX_SCHEMES: Readonly<
   '35': { name: 'ICUI', kind: 'percent' },
 };
 
+/** §16.5.4.1: «No aplica - Otros». */
+export const NO_TAX_LEVEL = 'R-99-PN';
 /** §16.5.4.1. */
 export const TAX_LEVEL_CODES = ['O-13', 'O-15', 'O-23', 'O-47', 'R-99-PN'];
 
@@ -160,7 +174,11 @@ export const PAYMENT_MEANS_CODES = [
 /** §16.9: GTIN, esquema 010, agencia 9, justificado a 14 dígitos. */
 export const GTIN_SCHEME = { id: '010', name: 'GTIN', agencyId: '9' } as const;
 /** §16.9: estándar de adopción del contribuyente (código interno). */
-export const SELLER_STANDARD_SCHEME_ID = '999';
+export const SELLER_STANDARD_SCHEME = {
+  id: '999',
+  /** El valor no se valida, pero su ausencia se rechaza (DEAZ13). */
+  name: 'Estándar de adopción del contribuyente',
+} as const;
 
 /** Atributos de `sts:InvoiceSource/cbc:IdentificationCode` (DEAB14-DEAB17). */
 export const INVOICE_SOURCE = {
@@ -184,4 +202,9 @@ export const NAMESPACES = {
   'xmlns:ds': 'http://www.w3.org/2000/09/xmldsig#',
   'xmlns:xades': 'http://uri.etsi.org/01903/v1.3.2#',
   'xmlns:xades141': 'http://uri.etsi.org/01903/v1.4.1#',
+} as const;
+
+export const CREDIT_NOTE_NAMESPACES = {
+  ...NAMESPACES,
+  xmlns: 'urn:oasis:names:specification:ubl:schema:xsd:CreditNote-2',
 } as const;

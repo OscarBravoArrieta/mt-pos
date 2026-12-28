@@ -6,7 +6,7 @@ Fuente normativa: Anexo Técnico de documento equivalente electrónico v1.0 (Res
 
 ## 1. Qué hace la librería y qué no
 
-- **Calcula en la caja, sin red:** el CUDE (§14.1), la huella del software (§14.5), la URL y el texto del QR (§14.3 y §14.4) y el XML UBL del tiquete POS (§8.2).
+- **Calcula en la caja, sin red:** el CUDE (§14.1), la huella del software (§14.5), la URL y el texto del QR (§14.3 y §14.4), el XML UBL del tiquete POS (§8.2) y el de su nota de ajuste (§8.12.1).
 - **No firma ni transmite.** La firma (`ds:Signature`) y el envío a la DIAN los hace el proveedor tecnológico, detrás de `FiscalGateway` (regla 9). Ningún archivo de la librería nombra al proveedor.
 - **No calcula impuestos.** Los montos vienen del motor de impuestos (`libs/shared/tax`, `docs/specs/motor-impuestos.md`). La librería valida que cumplan las reglas de la DIAN y rechaza con `FiscalError` si no las cumplen; nunca corrige en silencio.
 - **Los secretos viajan aparte** (`FiscalSecret`): al serializarlos sale `[REDACTED]`, y ni el XML ni los mensajes de error los contienen (regla 13).
@@ -31,17 +31,17 @@ buildPosTicket(doc: PosTicketDocument, { softwarePin, cudeKey }) → { xml, cude
 
 ### Contenido
 
-| Parte                | Valores                                                                                                                                                                    |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Encabezado           | `UBL 2.1`, `CustomizationID` 10, `ProfileID` «DIAN 2.1: Documento Equivalente POS», `InvoiceTypeCode` 20, `COP`                                                            |
-| `DianExtensions`     | resolución (número, vigencia, prefijo, rango), país, proveedor y software, huella, DIAN (800197268-4), QR                                                                  |
-| `FabricanteSoftware` | obligatoria: `NombreApellido`, `RazonSocial` (opcional), `NombreSoftware`                                                                                                  |
-| `PuntoVenta`         | `InformacionCajaVenta`: `PlacaCaja`, `UbicaciónCaja`, `Cajero`, `TipoCaja`, `CódigoVenta` y `SubTotal` (el valor sin impuestos)                                            |
-| Emisor               | tipo de persona, nombre comercial, dirección física y fiscal con códigos DANE, NIT con DV, `TaxLevelCode` (O-13, O-15, O-23, O-47, R-99-PN), tributo, prefijo y matrícula  |
-| Adquiriente          | sin comprador: consumidor final `222222222222`, tipo 13, «Consumidor Final», tributo ZZ «No aplica». Con comprador: número de 1 a 13 dígitos (hallazgo 4) y DV si es NIT   |
-| `PaymentMeans`       | `ID` 1 (contado: DEAN02 rechaza otro valor) y el medio de pago de §16.8.2                                                                                                  |
-| `TaxTotal`           | uno por tributo, ordenados por identificador; dentro, un `TaxSubtotal` por tarifa                                                                                          |
-| `InvoiceLine`        | cantidad y unidad (§16.14), descuento de la línea (`AllowanceCharge`), impuestos, descripción, código interno (esquema 999) o GTIN (esquema 010, justificado a 14 dígitos) |
+| Parte                | Valores                                                                                                                                                                                                                     |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Encabezado           | `UBL 2.1`, `CustomizationID` 10, `ProfileID` «DIAN 2.1: Documento Equivalente POS», `InvoiceTypeCode` 20, `COP`                                                                                                             |
+| `DianExtensions`     | resolución (número, vigencia, prefijo, rango), país, proveedor y software, huella, DIAN (800197268-4), QR                                                                                                                   |
+| `FabricanteSoftware` | obligatoria: `NombreApellido`, `RazonSocial` (opcional), `NombreSoftware`                                                                                                                                                   |
+| `PuntoVenta`         | `InformacionCajaVenta`: `PlacaCaja`, `UbicaciónCaja`, `Cajero`, `TipoCaja`, `CódigoVenta` y `SubTotal` (el valor sin impuestos)                                                                                             |
+| Emisor               | tipo de persona, nombre comercial, dirección física y fiscal con códigos DANE, NIT con DV, `TaxLevelCode` (O-13, O-15, O-23, O-47, R-99-PN), tributo, prefijo y matrícula                                                   |
+| Adquiriente          | sin comprador: consumidor final `222222222222`, tipo 13, «Consumidor Final», tributo ZZ «No aplica». Con comprador: número de 1 a 13 dígitos (hallazgo 4) y DV si es NIT                                                    |
+| `PaymentMeans`       | `ID` 1 (contado: DEAN02 rechaza otro valor) y el medio de pago de §16.8.2                                                                                                                                                   |
+| `TaxTotal`           | uno por tributo, ordenados por identificador; dentro, un `TaxSubtotal` por tarifa                                                                                                                                           |
+| `InvoiceLine`        | cantidad y unidad (§16.14), descuento de la línea (`AllowanceCharge`), impuestos, descripción, código interno (esquema 999, con `schemeName`) o GTIN (esquema 010, justificado a 14 dígitos). Uno de los dos es obligatorio |
 
 El orden de los elementos sigue las secuencias del XSD de UBL 2.1, porque la DIAN valida contra el esquema.
 
@@ -71,6 +71,9 @@ Todas fallan con `FiscalError` antes de imprimir: un rechazo al transmitir llega
 | DEAX07, DEAS07 | `round(impuesto) = round(base × tarifa / 100)`; por unidad, `round(impuesto) = round(valor por unidad × unidades)`                       |
 | DEAV06         | `round(valor de la línea) = round(precio × cantidad − descuento)`                                                                        |
 | DEBE06         | el descuento no supera su base                                                                                                           |
+| DEAZ09         | cada línea lleva código interno o GTIN (corregido el 28 dic 2026: antes se aceptaba sin código)                                          |
+| DEAZ10         | el GTIN tiene 8, 12, 13 o 14 dígitos y su dígito de control es correcto                                                                  |
+| DEAJ09, DEAJ12 | el municipio empieza por el código de su departamento                                                                                    |
 | DEAS01, DEAX01 | un mismo tributo y tarifa no se repite                                                                                                   |
 | Resumen        | cada fila de `taxSubtotals` es la suma **exacta** de las líneas con ese tributo y tarifa, y no sobra ni falta ninguna                    |
 | DEAU02         | el valor bruto es la suma **exacta** de las líneas                                                                                       |
@@ -82,12 +85,12 @@ Todas fallan con `FiscalError` antes de imprimir: un rechazo al transmitir llega
 - **Pendiente del flujo de venta:** qué hace la caja cuando `fiscal-co` rechaza una venta que el motor calculó bien. Puede que el anexo se aplique así y la caja deba ajustar la base o el impuesto antes de armar el XML, o puede que la DIAN no lo aplique así. Se decide con la respuesta del proveedor y la habilitación, antes de conectar `buildPosTicket` a la venta (pregunta 3 de `motor-impuestos.md`).
 - Las sumas del resumen y del valor bruto se exigen exactas, más estrictas que la DIAN, porque el motor de impuestos suma sin redondear.
 - **Tarifas del motor:** `percent` y `perUnitAmount` admiten los 4 decimales con que el motor copia la tarifa (`Decimal(9,4)`, p. ej. `19.0000`), pero se rechazan si traen cifras significativas después de la segunda: el XML lleva 2.
+- **Listas cerradas:** la librería no trae las listas de unidades (§16.14) ni de municipios (§16.15.3), solo revisa el formato. La unidad sale de `UnitOfMeasure.dianCode` y el municipio se elige al registrar la sucursal: esas dos pantallas deben ofrecer solo códigos de la lista.
 - La aritmética usa `BigInt` escalado a 6 decimales (`fixed-decimal.ts`): sin `number` y sin dependencias.
 
 ### Fuera de alcance
 
 - **Contingencia** (`InvoiceTypeCode` 07 u 08, `CustomizationID` 20): espera la respuesta del asesor tributario sobre la numeración en contingencia.
-- **Nota de ajuste:** usa la misma fórmula del CUDE; falta su XML.
 - **Cargos y descuentos del documento** (`AllowanceCharge` global), **moneda extranjera** y **retenciones**.
 - **Persistencia:** guardar el XML como hecho inmutable en la base local y en la nube se diseña con el flujo de venta.
 - **Tributo del emisor:** se admiten 01, 04, ZA y ZZ. DEAJ40 dice que para el emisor se usa 01 o 04, pero solo genera una notificación, no un rechazo; una tienda no responsable de IVA (R-99-PN) informaría ZZ. Se confirma en habilitación.
@@ -105,6 +108,11 @@ El anexo no trae un XML de ejemplo del tiquete POS, solo la tabla de §8.2. Esta
 7. **DEAU04 con tributos por unidad: desvío consciente de la regla literal.** El XPath de la regla no es ambiguo: suma la `TaxableAmount` del primer `TaxTotal` de cada línea, y en una línea de bolsas ese es el tributo 22, con las unidades como `TaxableAmount`. `fiscal-co` no suma esas unidades como base. Si la DIAN aplica la regla literal, rechazaría un tiquete con bolsas (en las pruebas, `round(21905.36)` frente a `round(21903.36)`). Es una pregunta para el proveedor y para la habilitación.
 8. **Contacto del consumidor final.** `cac:Contact` es 1..1 para el adquiriente y el correo es opcional para el consumidor final: se envía el grupo vacío.
 
+9. **Fecha de firma igual a la de emisión (DEAD09e en el tiquete, NAAD09c en la nota).** La DIAN rechaza si `IssueDate` no es la fecha de la firma. La firma la pone el proveedor al recibir el documento: una venta sin internet que se sincroniza al día siguiente quedaría firmada con otra fecha. Es una pregunta para el proveedor (¿con qué fecha firma?) y puede obligar a pasar esos documentos por contingencia.
+10. **Código interno, esquema 999.** §16.9 lo admite, pero la tabla de la nota dice que se rechaza una codificación distinta de UNSPSC o GTIN (NAAZ12). Si la DIAN aplica la tabla, se rechazaría toda línea sin código de barras. Es la pregunta más importante para un minimercado: frutas, verduras y productos a granel no tienen GTIN.
+11. **Correo del emisor (DEAJ71).** La validación del tiquete lo marca como rechazo si no se informa; aquí es opcional. En la nota es solo notificación.
+12. **Beneficios del comprador (DEPD11 a DEPD14).** La validación los marca como obligatorios y la tabla como 0..1. No se envían.
+
 ## 4. Pruebas
 
 `pos-ticket.spec.ts`, con un tiquete de minimercado (gaseosa con IVA 19 % y GTIN, arroz excluido, café con IVA 5 % y descuento, dos bolsas):
@@ -114,3 +122,68 @@ El anexo no trae un XML de ejemplo del tiquete POS, solo la tabla de §8.2. Esta
 - El límite de `round()`: $72 con IVA 19 % incluido se rechaza aunque el motor lo calcule bien.
 - Tarifas con los 4 decimales del motor, `null` tratado como ausente y secretos que faltan.
 - Rechazos: cada regla de la tabla de validaciones, tributos no soportados, comprador alfanumérico, consumidor final escrito como comprador, numeración, medio de pago, caracteres de control y montos como `number`.
+
+## 5. XML de la nota de ajuste (`buildPosAdjustmentNote`)
+
+Hecho el 28 dic 2026. Es la forma de corregir o anular un tiquete ya emitido: los documentos fiscales no se editan (regla 2).
+
+```ts
+buildPosAdjustmentNote(doc: PosAdjustmentNoteDocument, { softwarePin, cudeKey }) → { xml, cude, qrText }
+```
+
+Funciona igual que `buildPosTicket`: calcula lo que no puede contradecirse, valida el resto y sale sin firmar. Las dos funciones comparten las partes del XML (`pos-ubl-parts.ts`) y la validación de montos (`checkAmounts`). Las reglas de montos son las mismas del §2; en el anexo cambian de prefijo (DEAX07 → NAAX07, DEAV06 → NAAV06…). También hereda el límite de `round()` descrito allí.
+
+### Diferencias con el tiquete
+
+| Parte               | En la nota                                                                                                                                                        |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Encabezado          | raíz `CreditNote`, `CustomizationID` 20, `CreditNoteTypeCode` 94, `ProfileID` «DIAN 2.1: Nota de ajuste crédito al documento equivalente»                         |
+| Extensiones         | solo `DianExtensions` y el lugar de la firma. Sin resolución (`InvoiceControl`), sin `FabricanteSoftware` y sin `PuntoVenta`                                      |
+| Numeración          | prefijo y consecutivo propios. La librería no valida rango ni vigencia, porque el XML no los lleva                                                                |
+| Concepto            | `DiscrepancyResponse`: 1 devolución parcial, 2 anulación, 3 rebaja o descuento, 4 ajuste de precio, 5 otros (§16.6), con una explicación de 20 a 5000 caracteres  |
+| Tiquete corregido   | `BillingReference/InvoiceDocumentReference`: número, CUDE, fecha y tipo 20. La fecha del tiquete no puede ser posterior a la de la nota (NABG06)                  |
+| Adquiriente         | lleva `TaxLevelCode` (NAAK26): obligatorio si el comprador se identifica con NIT; `R-99-PN` para el consumidor final y para quien se identifica sin NIT           |
+| Líneas              | `CreditNoteLine` con `CreditedQuantity`, en valores positivos. El XSD pone los tributos **antes** del descuento, al revés que en `InvoiceLine`                    |
+| Línea en valor cero | exige `referencePrice`, el valor comercial (`PricingReference`, NAAW01 y NAAW03). Pasa con un regalo o con una bolsa sin precio. En las demás líneas no se admite |
+
+### Decisiones
+
+Aprobadas el 28 dic 2026: las decisiones 1 y 4, la URL del QR (punto 1 de las ambigüedades) y el valor por defecto de `TaxLevelCode` (tabla anterior).
+
+1. **Solo la nota de tipo crédito (94).** Cubre devolución, anulación, rebaja y ajuste de precio hacia abajo. La de tipo débito (`DebitNote`, 93, §8.12.2) aumenta el valor de una venta; un minimercado puede hacer otra venta. Se construye si aparece el caso.
+2. **La nota es por diferencias.** Las líneas llevan lo que se devuelve o se rebaja, no el tiquete corregido.
+3. **La hora no se compara, solo la fecha.** El tiquete pudo salir de otra caja con el reloj unos minutos adelantado.
+4. **La explicación de menos de 20 caracteres se rechaza.** El anexo da la longitud pero no una regla de rechazo. Se exige porque la escribe una persona y se puede corregir en el momento. La pantalla puede ofrecer textos completos por concepto.
+
+### Lo que le toca al flujo de devolución
+
+La librería no conoce el tiquete original, solo su referencia. Quien la llame debe comprobar:
+
+- que el adquiriente es el mismo del tiquete (NABG01);
+- que una anulación (concepto 2) cubre el tiquete completo: la librería no puede detectar una parcial;
+- que la suma de las notas no supera el tiquete, en cantidades y en valor, y que un tiquete anulado no recibe otra nota;
+- que cada caja numera sus notas sin coordinarse con las demás (regla 6). `NumberingRange` exige hoy resolución y vigencia, que el XML de la nota no lleva: falta definir con el proveedor si la DIAN pide autorizar esa numeración;
+- qué hacer si el tiquete original todavía no se ha transmitido: NABG04 rechaza la nota si el CUDE referenciado no existe en la DIAN. La cola debe transmitir primero el tiquete.
+
+### Ambigüedades del anexo
+
+1. **URL del QR (NAAB36).** La tabla pide en `sts:QRCode` la URL con el CUDE «del documento referenciado», y da una XPath que no existe en una nota (`creditnoteDocumentReference`). La validación (§10.12.1) solo exige que el QR esté informado. Se sigue la tabla: la URL apunta al tiquete, y el QR impreso lleva esa misma URL (§14.3) con el CUDE de la nota en su campo. Si el proveedor confirma que debe apuntar a la nota, cambia una línea.
+2. **Identificación del adquiriente (NAAK25).** La tabla dice que se rechaza si el tipo no es 31 (NIT), lo que impediría hacerle una nota al consumidor final. La regla de validación solo comprueba el DV cuando el tipo es 31. Se sigue la regla de validación.
+3. **Dirección fiscal del adquiriente (NAAK28).** La tabla la pide si el adquiriente es responsable; la validación no la incluye. No se envía.
+4. **`ProfileID`.** Trae un espacio sobrante, al final en la tabla y al inicio en la validación. Se toma por errata. El mensaje de error escribe «credito» sin tilde; se usa «crédito», como en la regla.
+5. **`CustomizationID` en `BillingReference` (NABG01).** Menciona un código 21 que no está en §16.4.2. Se usa 20.
+6. **Tributo del emisor (NAAJ40).** En la nota es rechazo; en el tiquete (DEAJ40), notificación. Una tienda no responsable de IVA que informa ZZ podría vender y no poder hacer notas. ZZ está en la lista de §16.5.5, así que debería pasar: se prueba en habilitación.
+7. **Longitudes mínimas.** La tabla da mínimos para la descripción del ítem (5), el nombre del adquiriente (5) y el motivo del descuento (10), sin regla de rechazo. No se exigen: «Pan» es un nombre válido y nadie lo corrige en la caja. En la explicación y las notas sí (decisión 4).
+8. **`sts:InvoiceSource`.** Las reglas NAAB14 a NAAB17 lo llaman `sts:CreditNoteSource`; la tabla, `InvoiceSource`. Se sigue la tabla; son notificaciones.
+
+### Pruebas
+
+`pos-adjustment-note.spec.ts`:
+
+- **Ejemplo oficial:** una nota completa con los datos de §14.1.5 da el hash publicado en el anexo.
+- El CUDE recalculado desde el XML con las XPath de §14.1.6 y OpenSSL.
+- La referencia de la nota coincide, campo por campo, con el XML del tiquete que corrige.
+- Encabezado, orden de elementos, extensiones, consumidor final y comprador con NIT, precio de referencia, QR, determinismo y secretos.
+- Rechazos: tiquete ausente o posterior, CUDE mal formado, concepto, explicación corta, numeración, línea en cero, línea sin código, montos y secretos.
+
+**Validación contra el esquema.** El 28 dic 2026 se validaron con `xmllint` y el XSD oficial de UBL 2.1 (OASIS) dos notas y dos tiquetes, con un elemento de relleno en el lugar de la firma: los cuatro son válidos. Fue una comprobación manual; el XSD no está en el repositorio.

@@ -14,7 +14,9 @@ export type FiscalErrorCode =
   | 'INVALID_LINE'
   | 'INVALID_TAX'
   | 'UNSUPPORTED_TAX'
-  | 'INCONSISTENT_TOTALS';
+  | 'INCONSISTENT_TOTALS'
+  // Nota de ajuste
+  | 'INVALID_REFERENCE';
 
 /**
  * Error de datos fiscales. El mensaje nunca incluye el secreto, la cadena del

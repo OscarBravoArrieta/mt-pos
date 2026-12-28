@@ -1,11 +1,15 @@
 /**
- * Validación del tiquete POS contra las reglas del Anexo DEE v1.0 (§8.2).
+ * Validación del tiquete POS y de su nota de ajuste contra las reglas del Anexo
+ * DEE v1.0 (§8.2 y §8.12.1). Los montos siguen las mismas reglas en los dos: se
+ * citan las del tiquete (DEAX07, DEAV06...) y las de la nota terminan igual
+ * (NAAX07, NAAV06...).
  * No corrige nada: si un monto no cumple una regla de la DIAN, rechaza con
  * `FiscalError` antes de imprimir, porque el rechazo al transmitir llegaría
  * con el cliente ya ido.
  *
  * Los mensajes nunca repiten la identificación ni el nombre del comprador.
  */
+import { hasValidGs1CheckDigit } from '@mt-pos/shared-domain';
 import { SUPPORTED_TAX_SCHEMES, type TaxCalculationKind } from './dian-codes';
 import { FiscalError, type FiscalErrorCode } from './fiscal-error';
 import {
@@ -109,6 +113,10 @@ function decimal(
 export const money = (value: unknown, field: string): Dec =>
   decimal(value, field, MONEY, 2);
 
+/** Precio con hasta 6 decimales. */
+export const price = (value: unknown, field: string): Dec =>
+  decimal(value, field, PRICE, 6);
+
 function positive(dec: Dec, field: string, code: FiscalErrorCode): Dec {
   if (dec.fixed <= 0n) fail(code, `${field}: debe ser mayor que cero`);
   return dec;
@@ -138,12 +146,23 @@ function percentage(value: unknown, field: string, code: FiscalErrorCode): Dec {
   return dec;
 }
 
-/** Texto libre del documento: no vacío y con el tope de longitud del anexo. El mensaje no repite el valor. */
-export function text(value: unknown, field: string, max: number): string {
-  if (typeof value !== 'string' || value.trim() === '' || value.length > max) {
+/** Texto libre del documento, con la longitud del anexo. El mensaje no repite el valor. */
+export function text(
+  value: unknown,
+  field: string,
+  max: number,
+  min = 1,
+): string {
+  if (
+    typeof value !== 'string' ||
+    value.trim().length < min ||
+    value.length > max
+  ) {
     fail(
       'INVALID_TEXT',
-      `${field}: vacío, no es texto o supera ${max} caracteres`,
+      min > 1
+        ? `${field}: debe ser un texto de ${min} a ${max} caracteres`
+        : `${field}: vacío, no es texto o supera ${max} caracteres`,
     );
   }
   return value;
@@ -190,7 +209,6 @@ export function code(
 // --- Líneas ------------------------------------------------------------------
 
 const UNIT_CODE = /^[A-Z0-9]{1,3}$/;
-const GTIN = /^\d{8,14}$/;
 
 function checkTax(
   tax: PosLineTax,
@@ -318,7 +336,7 @@ function groupByScheme(
   });
 }
 
-export function checkLine(line: PosLine, index: number): CheckedLine {
+function checkLine(line: PosLine, index: number): CheckedLine {
   const field = `lines[${index}]`;
   if (typeof line !== 'object' || line === null)
     fail('INVALID_LINE', `${field}: falta la línea`);
@@ -327,7 +345,7 @@ export function checkLine(line: PosLine, index: number): CheckedLine {
     `${field}.quantity`,
     'INVALID_LINE',
   );
-  const unitPrice = decimal(line.unitPrice, `${field}.unitPrice`, PRICE, 6);
+  const unitPrice = price(line.unitPrice, `${field}.unitPrice`);
   const lineExtension = money(
     line.lineExtensionAmount,
     `${field}.lineExtensionAmount`,
@@ -388,13 +406,30 @@ export function checkLine(line: PosLine, index: number): CheckedLine {
     checkTax(tax, `${field}.taxes[${i}]`, quantity),
   );
 
-  const gtin =
-    line.gtin == null ? undefined : code(line.gtin, `${field}.gtin`, GTIN);
+  const gtin: unknown = line.gtin ?? undefined;
+  // DEAZ10: un código propio digitado como GTIN no sigue el estándar 010.
+  if (
+    gtin !== undefined &&
+    (typeof gtin !== 'string' || !hasValidGs1CheckDigit(gtin))
+  ) {
+    fail(
+      'INVALID_CODE',
+      `${field}.gtin: "${String(gtin)}" no es un GTIN de 8, 12, 13 o 14 dígitos con su dígito de control (DEAZ10)`,
+    );
+  }
+  const sellerCode = optionalText(line.sellerCode, `${field}.sellerCode`, 50);
+  // DEAZ09: sin StandardItemIdentification la DIAN rechaza el documento.
+  if (gtin === undefined && sellerCode === undefined) {
+    fail(
+      'INVALID_LINE',
+      `${field}: indique el código interno o el GTIN del producto (DEAZ09)`,
+    );
+  }
   return {
     quantity,
     unitCode: code(line.unitCode, `${field}.unitCode`, UNIT_CODE),
     description: text(line.description, `${field}.description`, 300),
-    sellerCode: optionalText(line.sellerCode, `${field}.sellerCode`, 50),
+    sellerCode,
     gtin: gtin?.padStart(14, '0'),
     unitPrice,
     lineExtension,
@@ -405,12 +440,54 @@ export function checkLine(line: PosLine, index: number): CheckedLine {
 
 // --- Documento ---------------------------------------------------------------
 
+export interface CheckedAmounts {
+  readonly lines: readonly CheckedLine[];
+  readonly taxes: readonly TaxGroup[];
+  readonly totals: CheckedTotals;
+  /** `TaxTotal` de los tributos 01 y 04 (`0.00` si no hay): van en el CUDE. */
+  readonly iva: string;
+  readonly inc: string;
+  /** Suma de los tributos distintos de 01 (`ValOtroIm` del QR). */
+  readonly others: string;
+}
+
+/** Valida líneas, resumen de tributos y totales del documento. */
+export function checkAmounts(doc: {
+  readonly lines: readonly PosLine[];
+  readonly taxSubtotals: readonly PosTaxSubtotal[];
+  readonly totals: PosTotals;
+}): CheckedAmounts {
+  if (!Array.isArray(doc.lines) || doc.lines.length === 0) {
+    fail('INVALID_LINE', 'lines: el documento necesita al menos una línea');
+  }
+  const lines = doc.lines.map(checkLine);
+  const taxes = checkDocumentTaxes(doc.taxSubtotals, lines);
+  const totals = checkTotals(doc.totals, lines, taxes);
+  const taxAmount = (schemeId: string) =>
+    taxes.find((group) => group.schemeId === schemeId)?.amount.text ?? '0.00';
+  return {
+    lines,
+    taxes,
+    totals,
+    iva: taxAmount('01'),
+    inc: taxAmount('04'),
+    others: formatFixed(
+      sum(
+        taxes
+          .filter((group) => group.schemeId !== '01')
+          .map((group) => group.amount.fixed),
+      ),
+      2,
+    ),
+  };
+}
+
 /**
  * Resumen por tributo y tarifa. Cada fila debe ser la suma exacta de las
  * líneas con ese tributo y tarifa, y no puede sobrar ni faltar ninguna: es lo
  * que entrega `taxSummary` del motor de impuestos.
  */
-export function checkDocumentTaxes(
+function checkDocumentTaxes(
   rows: readonly PosTaxSubtotal[],
   lines: readonly CheckedLine[],
 ): TaxGroup[] {
@@ -453,7 +530,7 @@ export function checkDocumentTaxes(
   return groups;
 }
 
-export function checkTotals(
+function checkTotals(
   totals: PosTotals,
   lines: readonly CheckedLine[],
   taxes: readonly TaxGroup[],

@@ -67,3 +67,11 @@ export const GENERIC_58MM_RASTER_QR: PrinterProfile = {
   id: 'generic-58mm-raster-qr',
   qr: 'raster',
 };
+
+/** Perfiles que se pueden elegir. El id queda guardado en la base local. */
+export const PRINTER_PROFILES: readonly PrinterProfile[] = [
+  GENERIC_80MM,
+  GENERIC_58MM,
+  GENERIC_80MM_RASTER_QR,
+  GENERIC_58MM_RASTER_QR,
+];

@@ -15,6 +15,9 @@ import {
   PRINT_QUEUE_BRIDGE_KEY,
   PRINT_QUEUE_IPC,
   type PrintQueueBridge,
+  PRINTER_ADMIN_BRIDGE_KEY,
+  PRINTER_ADMIN_IPC,
+  type PrinterAdminPort,
 } from '@mt-pos/pos-hardware';
 import { SYNC_BRIDGE_KEY, SYNC_IPC, type SyncBridge } from '@mt-pos/pos-sync';
 
@@ -34,6 +37,21 @@ const printQueue: PrintQueueBridge = {
 };
 
 contextBridge.exposeInMainWorld(PRINT_QUEUE_BRIDGE_KEY, printQueue);
+
+const printerAdmin: PrinterAdminPort = {
+  users: () => ipcRenderer.invoke(PRINTER_ADMIN_IPC.users),
+  unlock: (userId, pin) =>
+    ipcRenderer.invoke(PRINTER_ADMIN_IPC.unlock, userId, pin),
+  save: (session, draft) =>
+    ipcRenderer.invoke(PRINTER_ADMIN_IPC.save, session, draft),
+  remove: (session, printerId) =>
+    ipcRenderer.invoke(PRINTER_ADMIN_IPC.remove, session, printerId),
+  openDrawer: (session, printerId) =>
+    ipcRenderer.invoke(PRINTER_ADMIN_IPC.openDrawer, session, printerId),
+  lock: (session) => ipcRenderer.invoke(PRINTER_ADMIN_IPC.lock, session),
+};
+
+contextBridge.exposeInMainWorld(PRINTER_ADMIN_BRIDGE_KEY, printerAdmin);
 
 const sync: SyncBridge = {
   status: () => ipcRenderer.invoke(SYNC_IPC.status),

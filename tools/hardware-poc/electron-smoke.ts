@@ -5,7 +5,7 @@
 // Requiere `npx nx build app-pos-desktop` (usa el preload compilado). Ver README.
 import { app, BrowserWindow, ipcMain } from 'electron';
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -21,10 +21,13 @@ import {
 } from '@mt-pos/pos-hardware';
 import { DesktopHardware } from '../../apps/app-pos-desktop/src/hardware/desktop-hardware';
 import { registerHardwareIpc } from '../../apps/app-pos-desktop/src/hardware/hardware-ipc';
+import { openDesktopPrinters } from '../../apps/app-pos-desktop/src/hardware/desktop-printers';
+import { registerPrinterAdminIpc } from '../../apps/app-pos-desktop/src/hardware/printer-admin-ipc';
 import { registerPrintQueueIpc } from '../../apps/app-pos-desktop/src/hardware/print-queue-ipc';
 import { openEncryptedLocalDatabase } from '../../apps/app-pos-desktop/src/local-db/open-local-database';
 import { createSenderPolicy } from '../../apps/app-pos-desktop/src/hardware/sender-policy';
 import { createTcpTransport } from '../../apps/app-pos-desktop/src/hardware/tcp-transport';
+import { hashPin } from '@mt-pos/shared-authz';
 import { SAMPLE_RECEIPT } from './sample-receipt';
 import { preview, startVirtualPrinter } from './virtual-printer';
 
@@ -57,18 +60,24 @@ async function main() {
       id: 'caja',
       name: 'Caja 80 mm',
       profile: GENERIC_80MM,
+      receipt: false,
+      opensDrawer: false,
       connection: { kind: 'network', host: '127.0.0.1', port: virtual80.port },
     },
     {
       id: 'angosta',
       name: 'Caja 58 mm',
       profile: GENERIC_58MM,
+      receipt: false,
+      opensDrawer: false,
       connection: { kind: 'network', host: '127.0.0.1', port: virtual58.port },
     },
     {
       id: 'sin-qr',
       name: 'Caja 58 mm sin QR nativo',
       profile: GENERIC_58MM_RASTER_QR,
+      receipt: false,
+      opensDrawer: false,
       connection: {
         kind: 'network',
         host: '127.0.0.1',
@@ -80,6 +89,8 @@ async function main() {
       id: 'apagada',
       name: 'Apagada',
       profile: GENERIC_80MM,
+      receipt: false,
+      opensDrawer: false,
       connection: { kind: 'network', host: '127.0.0.1', port: 1 },
     },
     // Dirección que no responde (TEST-NET-1, RFC 5737): agota el tiempo.
@@ -87,12 +98,16 @@ async function main() {
       id: 'perdida',
       name: 'Sin respuesta',
       profile: GENERIC_80MM,
+      receipt: false,
+      opensDrawer: false,
       connection: { kind: 'network', host: '192.0.2.1', port: 9100 },
     },
     {
       id: 'usb',
       name: 'USB',
       profile: GENERIC_80MM,
+      receipt: false,
+      opensDrawer: false,
       connection: { kind: 'windows-spooler', printerName: 'POS-80' },
     },
   ];
@@ -437,6 +452,88 @@ async function main() {
     'Cola: ventana no autorizada y trabajo inválido → rechazados',
     deniedQueue.kind === 'invalid' && badJob.kind === 'invalid',
   );
+  // 9c. Configurar impresoras: PIN, red local y cambio sin reiniciar.
+  const pin = '482915';
+  await current.local.db.transaction(async (tx) => {
+    await tx.execute(
+      'INSERT INTO pos_user (id, name, pin_hash, active) VALUES (?, ?, ?, 1)',
+      ['ana', 'Ana', await hashPin(pin)],
+    );
+    await tx.execute(
+      'INSERT INTO pos_role (id, name, rules) VALUES (?, ?, ?)',
+      ['sup', 'supervisor', '[{"action":"update","subject":"Printer"}]'],
+    );
+    await tx.execute(
+      'INSERT INTO pos_user_role (user_id, role_id) VALUES (?, ?)',
+      ['ana', 'sup'],
+    );
+  });
+  const legacyFile = join(dataDir, 'printers.json');
+  writeFileSync(
+    legacyFile,
+    JSON.stringify([
+      {
+        id: 'vieja',
+        name: 'Vieja',
+        profile: 'generic-80mm',
+        connection: { kind: 'network', host: '127.0.0.1', port: 1 },
+      },
+      {
+        id: 'afuera',
+        name: 'Afuera',
+        profile: 'generic-80mm',
+        connection: { kind: 'network', host: '8.8.8.8' },
+      },
+    ]),
+  );
+  registerPrinterAdminIpc(
+    ipcMain,
+    await openDesktopPrinters({ db: current.local.db, hardware, legacyFile }),
+    (event) => senders.isTrusted(event),
+  );
+  type AdminResult = {
+    ok: boolean;
+    failure?: string;
+    value?: { session: string };
+  };
+  const adminCall = (code: string) =>
+    inPage<AdminResult>(window, `window.mtPosPrinterAdmin.${code}`);
+  const imported = await inPage<{ value: { id: string }[] }>(
+    window,
+    `window.mtPosHardware.listPrinters()`,
+  );
+  check(
+    'Impresoras: importa printers.json y omite la IP pública',
+    imported.value.map((p) => p.id).join() === 'vieja',
+  );
+  const wrongPin = await adminCall(`unlock('ana', '111222')`);
+  const noSession = await adminCall(`remove('x', 'vieja')`);
+  const unlocked = await adminCall(`unlock('ana', '${pin}')`);
+  check(
+    'Impresoras: sin PIN no hay cambios',
+    wrongPin.failure === 'WRONG_PIN' &&
+      noSession.failure === 'SESSION_EXPIRED' &&
+      unlocked.ok,
+  );
+  const saveTo = (host: string) =>
+    adminCall(
+      `save('${unlocked.value?.session}', { id: 'vieja', name: 'Nueva', profileId: 'generic-80mm', connection: { kind: 'network', host: '${host}', port: ${port80} }, receipt: true, opensDrawer: true })`,
+    );
+  const publicIp = await saveTo('8.8.8.8');
+  const moved = await saveTo('127.0.0.1');
+  const jobsBefore = revived.jobs.length;
+  const drawer = await adminCall(
+    `openDrawer('${unlocked.value?.session}', 'vieja')`,
+  );
+  check(
+    'Impresoras: rechaza una IP pública y aplica el cambio sin reiniciar',
+    publicIp.failure === 'INVALID_ADDRESS' &&
+      moved.ok &&
+      drawer.ok &&
+      revived.jobs.length === jobsBefore + 1 &&
+      revived.jobs.at(-1)?.ticket.drawerPulses === 1,
+  );
+
   await current.queue.stop();
   current.local.close();
   rmSync(dataDir, { recursive: true, force: true });

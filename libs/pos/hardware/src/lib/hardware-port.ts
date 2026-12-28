@@ -16,6 +16,10 @@ export interface PrinterConfig {
   readonly name: string;
   readonly profile: PrinterProfile;
   readonly connection: PrinterConnection;
+  /** Es la de tiquetes (máximo una por caja). */
+  readonly receipt: boolean;
+  /** Tiene el cajón conectado. */
+  readonly opensDrawer: boolean;
 }
 
 /** Lo que ve la interfaz: sin direcciones ni puertos. */
@@ -23,6 +27,10 @@ export interface PrinterInfo {
   readonly id: string;
   readonly name: string;
   readonly profile: PrinterProfile;
+  /** Es la de tiquetes (máximo una por caja). */
+  readonly receipt: boolean;
+  /** Tiene el cajón conectado. */
+  readonly opensDrawer: boolean;
 }
 
 /**

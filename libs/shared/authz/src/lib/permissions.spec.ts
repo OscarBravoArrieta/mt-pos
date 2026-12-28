@@ -37,6 +37,7 @@ describe('roles de sistema', () => {
     ] as const) {
       expect(supervisor.can(action, subj)).toBe(true);
     }
+    expect(supervisor.can('update', 'Printer')).toBe(true);
     expect(supervisor.can('read', 'Role')).toBe(false);
     expect(supervisor.can('update', 'TenantSettings')).toBe(false);
     expect(supervisor.can('update', 'Product')).toBe(false);
@@ -56,6 +57,7 @@ describe('roles de sistema', () => {
     }
     expect(cajero.can('create', 'InventoryMovement')).toBe(false);
     expect(cajero.can('read', 'Report')).toBe(false);
+    expect(cajero.can('update', 'Printer')).toBe(false);
   });
 
   it('los nombres de sistema se reconocen', () => {

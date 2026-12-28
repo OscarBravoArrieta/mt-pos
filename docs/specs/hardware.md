@@ -21,7 +21,7 @@ Parte de la arquitectura (`docs/arquitectura.md` §3, «Hardware»). Resultados 
 | `cut`           | `partial`, `full` o `none`                                                       |
 | `drawer`        | Pin y tiempos del pulso del cajón                                                |
 
-Perfiles genéricos (compatibles con Epson): `generic-80mm`, `generic-58mm`, y sus variantes con el QR en imagen `generic-80mm-raster-qr` y `generic-58mm-raster-qr`. En el escritorio se eligen por id en `printers.json` mientras no exista la pantalla de configuración.
+Perfiles genéricos (compatibles con Epson): `generic-80mm`, `generic-58mm`, y sus variantes con el QR en imagen `generic-80mm-raster-qr` y `generic-58mm-raster-qr`. Se eligen en la pantalla de impresoras (§5).
 
 ## 3. QR fiscal: nativo o en imagen
 
@@ -83,6 +83,26 @@ Aprobado el 28 dic 2026. `PrintQueue` (`libs/pos/hardware`) guarda cada trabajo 
 
 **Pendiente:**
 
-- la pantalla de la cola y la configuración de impresoras en la base local;
+- la pantalla de la cola;
 - conectar la impresión al cobro y la reimpresión desde la venta;
 - las comandas por estación (fase 2).
+
+## 5. Configuración de impresoras
+
+Aprobado el 28 dic 2026.
+
+1. **Manda la caja, no el servidor.** La dirección depende del equipo y de la red del local, y se debe poder cambiar sin internet. Vive en la tabla local `printer` (migración 15) y no viaja por sync: una caja reinstalada se configura de nuevo. La tabla `Printer` del servidor queda para las comandas por estación (fase 2).
+2. **PIN y permiso `update Printer`.** Lo tienen el administrador y el supervisor; el cajero no, porque la dirección decide a qué equipo van los tiquetes. El PIN abre una sesión en el proceso principal (`PrinterAdmin`) que vence a los 5 minutos sin uso. Cada cambio se valida allí, no en la pantalla, y guarda quién lo hizo (`updated_by`).
+3. **Solo la red del local.** Se aceptan IPv4 completas de redes privadas, enlace local o el mismo equipo. Una IP pública o un nombre de host se rechazan: un nombre podría resolver a internet. `listPrinters` sigue sin direcciones; solo se entregan con la sesión abierta.
+4. **Una impresora de tiquetes como máximo.** La primera lo es sola, y desmarcarla no deja la caja sin una. Si se quita y queda una sola, esa pasa a serlo; si quedan varias, la pantalla pide elegir, para no mandar los tiquetes a la cocina.
+5. **Sin reiniciar.** Los cambios aplican de inmediato (`DesktopHardware.setPrinters`). Los trabajos en cola usan la dirección nueva en el siguiente intento; los de una impresora quitada fallan y quedan a la vista (§4).
+6. **`printers.json` se importa una sola vez**, si la tabla nunca ha tenido impresoras. Quitar una es un borrado lógico, y por eso no vuelve a importarse. Las entradas inválidas se omiten y se registran. Después, el archivo se ignora.
+
+**Pantalla** (`/impresoras` en app-pos): listar e imprimir una prueba no piden PIN; agregar, editar, quitar y abrir el cajón de prueba, sí. El enlace en la esquina es provisional, hasta que exista el menú de la caja.
+
+**Límites:**
+
+- `HardwarePort.print` acepta cualquier contenido, también un pulso de cajón, porque el cobro lo necesita. El PIN del cajón de prueba protege la pantalla, no el puente. Se cierra con el registro de aperturas sin venta.
+- Los comercios que ya existen no reciben solos el permiso del supervisor (`permisos.md`, cambios en `SYSTEM_ROLES`). El administrador sí puede, porque tiene todos los permisos.
+- Sin usuarios con PIN en la caja no se puede configurar: llegan con la primera descarga.
+- El formulario solo agrega impresoras de red. USB y Bluetooth esperan los equipos.

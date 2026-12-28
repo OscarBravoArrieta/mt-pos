@@ -120,16 +120,6 @@ describe('renderReceipt', () => {
     expect(ticket.drawerPulses).toBe(0);
   });
 
-  it('abre el cajón solo si se pide', () => {
-    const ticket = decodeEscPos(
-      renderReceipt(doc, GENERIC_80MM, { openDrawer: true }),
-      {
-        width: 48,
-      },
-    );
-    expect(ticket.drawerPulses).toBe(1);
-  });
-
   it('el total va en doble alto y vuelve al tamaño normal', () => {
     const ticket = decodeEscPos(renderReceipt(doc, GENERIC_80MM), {
       width: 48,

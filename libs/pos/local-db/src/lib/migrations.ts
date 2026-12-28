@@ -30,6 +30,7 @@ export const LOCAL_MIGRATION_FILES: readonly {
   { version: 11, file: '011-pos-scale-formats-pending.sql' },
   { version: 12, file: '012-pos-pending-charge.sql' },
   { version: 13, file: '013-pos-stale-last-detection.sql' },
+  { version: 14, file: '014-pos-print-queue.sql' },
 ];
 
 /** PRAGMA de conexión: se fijan al abrir, fuera de cualquier transacción. */

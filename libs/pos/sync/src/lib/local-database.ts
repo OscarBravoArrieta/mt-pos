@@ -54,7 +54,8 @@
  * 4. **Decimales como `TEXT`.** Dinero, cantidades y tarifas se guardan y se
  *    leen como `string`, nunca como `REAL` (ver docs/specs/motor-impuestos.md §3).
  * 5. **Nada de red ni hardware dentro de `work`.** La impresión se encola en
- *    `print_job` dentro del `tx` y se envía después del commit (reglas 1 y 11).
+ *    `print_job` después del commit de la venta, en otra transacción: un fallo
+ *    al armar el tiquete no la deshace (docs/specs/hardware.md §4).
  */
 
 /** Valores que se pasan como parámetros a SQLite. Decimales como `string` (TEXT). */

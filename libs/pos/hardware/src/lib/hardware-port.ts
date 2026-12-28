@@ -26,8 +26,9 @@ export interface PrinterInfo {
 }
 
 /**
- * Lo que usa Angular. Los bytes se generan antes con `renderReceipt` o
- * `drawerPulseBytes`; el puerto solo los entrega a la impresora configurada.
+ * Lo que usa Angular. `print` envía una sola vez, sin guardar ni reintentar:
+ * es para el pulso del cajón (`drawerPulseBytes`) y las pruebas de impresora.
+ * Los tiquetes van por la cola (`PrintQueuePort`).
  *
  * Imprimir nunca es parte de la venta (regla 1): se llama después de confirmar
  * la transacción SQLite de la venta, fuera de ella, sin que la venta espere el
@@ -55,9 +56,10 @@ export interface PrinterTransport {
  *   haber impreso. No se reintenta solo: reintentar duplicaría el tiquete.
  * - `unsupported`: el envoltorio no tiene ese tipo de conexión.
  * - `invalid`: la petición no es válida (impresora desconocida, datos vacíos).
+ * - `storage`: la base local no guardó el trabajo en la cola. No se imprimió.
  */
 export type PrinterErrorKind =
-  'offline' | 'timeout' | 'uncertain' | 'unsupported' | 'invalid';
+  'offline' | 'timeout' | 'uncertain' | 'unsupported' | 'invalid' | 'storage';
 
 export class PrinterError extends Error {
   override readonly name = 'PrinterError';

@@ -7,6 +7,7 @@ import {
   GENERIC_58MM_RASTER_QR,
   GENERIC_80MM,
   GENERIC_80MM_RASTER_QR,
+  drawerPulseBytes,
   renderReceipt,
 } from '@mt-pos/pos-hardware';
 import { createTcpTransport } from '../../apps/app-pos-desktop/src/hardware/tcp-transport';
@@ -24,9 +25,10 @@ const profile =
   [GENERIC_58MM, GENERIC_80MM_RASTER_QR, GENERIC_58MM_RASTER_QR].find(
     (p) => p.id === profileArg,
   ) ?? GENERIC_80MM;
-const bytes = renderReceipt(SAMPLE_RECEIPT, profile, {
-  openDrawer: args.includes('--cajon'),
-});
+const bytes = Uint8Array.from([
+  ...(args.includes('--cajon') ? drawerPulseBytes(profile) : []),
+  ...renderReceipt(SAMPLE_RECEIPT, profile),
+]);
 const port = Number(portArg ?? 9100);
 
 const start = Date.now();

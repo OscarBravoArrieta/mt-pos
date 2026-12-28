@@ -12,6 +12,9 @@ import {
   HARDWARE_BRIDGE_KEY,
   HARDWARE_IPC,
   type HardwareBridge,
+  PRINT_QUEUE_BRIDGE_KEY,
+  PRINT_QUEUE_IPC,
+  type PrintQueueBridge,
 } from '@mt-pos/pos-hardware';
 import { SYNC_BRIDGE_KEY, SYNC_IPC, type SyncBridge } from '@mt-pos/pos-sync';
 
@@ -22,6 +25,15 @@ const bridge: HardwareBridge = {
 };
 
 contextBridge.exposeInMainWorld(HARDWARE_BRIDGE_KEY, bridge);
+
+const printQueue: PrintQueueBridge = {
+  enqueue: (job) => ipcRenderer.invoke(PRINT_QUEUE_IPC.enqueue, job),
+  list: () => ipcRenderer.invoke(PRINT_QUEUE_IPC.list),
+  retry: (jobId) => ipcRenderer.invoke(PRINT_QUEUE_IPC.retry, jobId),
+  dismiss: (jobId) => ipcRenderer.invoke(PRINT_QUEUE_IPC.dismiss, jobId),
+};
+
+contextBridge.exposeInMainWorld(PRINT_QUEUE_BRIDGE_KEY, printQueue);
 
 const sync: SyncBridge = {
   status: () => ipcRenderer.invoke(SYNC_IPC.status),

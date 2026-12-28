@@ -36,16 +36,18 @@ export const HARDWARE_IPC = {
 /** Tope de un trabajo de impresión: un tiquete largo con QR ocupa unos KB. */
 export const MAX_PRINT_BYTES = 1024 * 1024;
 
+/** El valor del puente, o su error como `PrinterError`. */
+export function unwrapBridgeResult<T>(result: BridgeResult<T>): T {
+  if (result.ok) return result.value;
+  throw new PrinterError(result.kind, result.message);
+}
+
 /** `HardwarePort` para la interfaz, sobre el puente del envoltorio. */
 export function createBridgeHardwarePort(bridge: HardwareBridge): HardwarePort {
-  const unwrap = <T>(result: BridgeResult<T>): T => {
-    if (result.ok) return result.value;
-    throw new PrinterError(result.kind, result.message);
-  };
   return {
-    listPrinters: async () => unwrap(await bridge.listPrinters()),
+    listPrinters: async () => unwrapBridgeResult(await bridge.listPrinters()),
     print: async (printerId, bytes) => {
-      unwrap(await bridge.print(printerId, bytes));
+      unwrapBridgeResult(await bridge.print(printerId, bytes));
     },
   };
 }
@@ -63,6 +65,7 @@ const PUBLIC_MESSAGES: Readonly<Record<PrinterErrorKind, string>> = {
     'La conexión con la impresora se cortó; el tiquete pudo haber salido',
   unsupported: 'Este equipo no soporta esa conexión de impresora',
   invalid: 'Petición de impresión inválida',
+  storage: 'No se pudo usar la cola de impresión',
 };
 
 /**

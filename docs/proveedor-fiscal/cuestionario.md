@@ -62,6 +62,7 @@ No incluya ningún PIN ni clave real en sus respuestas.
 - b) ¿Qué numeración lleva: la misma autorizada para el tiquete electrónico o un rango de contingencia aparte?
 - c) El tiquete ya se entregó impreso con CUDE y QR. ¿Se conserva ese CUDE al transmitir, o cambia por ser otro tipo de documento?
 - d) El anexo pide una carta firmada por el representante legal para declarar el inconveniente. En la práctica, ¿se exige por cada caída de internet de una tienda? ¿Ustedes la gestionan?
+- e) ¿Y la factura electrónica? Si la caja la emite sin internet, con su CUFE y su QR impresos, ¿se transmite después como factura normal (tipo 01), o tiene que ir como tipo 03 (anexo de factura v1.9, §12.1)?
 
 **1.7 Ambiente de pruebas.** ¿Nos dan acceso a un ambiente de pruebas conectado al de habilitación de la DIAN, antes de firmar contrato? ¿Incluye el tiquete POS y su nota de ajuste?
 
@@ -74,16 +75,16 @@ No incluya ningún PIN ni clave real en sus respuestas.
 - a) ¿La DIAN acepta hoy el código 999 en el tiquete POS y en la nota de ajuste?
 - b) Si no lo acepta, ¿qué usan sus clientes para esos productos?
 
-**2.2 Redondeo.** Las reglas DEAX07 y DEAS07 comparan con `round()` a pesos enteros. Ejemplo: un producto de $72 con IVA del 19 % incluido da una base de 60.50 y un IVA de 11.50. Al recalcular, 60.50 × 19 % = 11.495. La regla compara 12 con 11.
+**2.2 Redondeo.** Las reglas DEAX07 y DEAS07 comparan con `round()` a pesos enteros. Ejemplo: un producto de $72 con IVA del 19 % incluido da una base de 60.50 y un IVA de 11.50. Al recalcular, 60.50 × 19 % = 11.495. La regla compara 12 con 11. El mismo anexo declara una holgura de ±2.00 en los valores monetarios («Holgura en los valores monetarios»), pero las reglas no la mencionan.
 
 - a) ¿La DIAN rechaza ese documento, lo notifica o lo acepta?
-- b) ¿Qué tolerancia aplica de verdad, por línea y en el total por tarifa?
+- b) ¿Qué tolerancia aplica de verdad (¿la holgura de ±2.00?), por línea y en el total por tarifa?
 - c) ¿Qué ajuste recomiendan cuando el precio al público incluye el IVA?
 
 **2.3 Bolsas plásticas.** El impuesto de bolsas (tributo 22) se cobra por unidad.
 
 - a) ¿Nos comparten un XML aceptado que tenga una línea de bolsas junto a líneas con IVA?
-- b) En la regla DEAU04, ¿las unidades de bolsas se suman a la base imponible del documento?
+- b) En la regla DEAU04, ¿las unidades de bolsas se suman a la base imponible del documento? En los ejemplos oficiales de la factura, la línea de bolsas no informa `TaxableAmount`: ¿se puede omitir también en el tiquete?
 
 **2.4 Estructura del XML del tiquete.** ¿Nos comparten un XML de tiquete POS y uno de nota de ajuste, ya aceptados por la DIAN y con los datos anonimizados? Con ellos resolvemos estas dudas:
 

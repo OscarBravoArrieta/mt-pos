@@ -9,6 +9,10 @@ export default defineConfig({
     name: 'backend-tenancy',
     globals: true,
     environment: 'node',
+    // Hashes de contraseña reales y base en Neon: con todo lo afectado corriendo a
+    // la vez pasan de los 5 s por defecto.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
     include: ['src/**/*.{test,spec}.ts'],
     passWithNoTests: true,
     reporters: ['default'],

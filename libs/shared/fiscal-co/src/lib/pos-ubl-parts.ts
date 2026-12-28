@@ -1,9 +1,12 @@
 /**
- * Partes del XML UBL comunes al tiquete POS (`pos-ticket.ts`) y a su nota de
- * ajuste (`pos-adjustment-note.ts`): extensiones de la DIAN, emisor,
- * adquiriente, medios de pago, tributos e ítem. Anexo DEE v1.0, §8.2 y §8.12.1.
+ * Partes del XML UBL comunes al tiquete POS (`pos-ticket.ts`), a su nota de
+ * ajuste (`pos-adjustment-note.ts`) y a la factura (`electronic-invoice.ts`):
+ * numeración, extensiones de la DIAN, emisor, adquiriente, medios de pago,
+ * tributos e ítem. Anexo DEE v1.0, §8.2 y §8.12.1; anexo de factura v1.9, §6.1.
+ * Las reglas se citan con el código del tiquete; en la factura cambia el
+ * prefijo (DEAD05 → FAD05).
  */
-import { FINAL_CONSUMER_ID } from './cude';
+import { FINAL_CONSUMER_ID, validateDocumentNumber } from './cude';
 import {
   BUYER_ID_TYPES,
   CURRENCY,
@@ -20,6 +23,7 @@ import {
   PAYMENT_MEANS_CASH,
   PAYMENT_MEANS_CODES,
   PERSON_TYPE_CODE,
+  REFERENCE_PRICE_TYPE_CODE,
   SELLER_STANDARD_SCHEME,
   TAX_LEVEL_CODES,
 } from './dian-codes';
@@ -31,7 +35,9 @@ import {
   type CheckedTax,
   type CheckedTotals,
   code,
+  type Dec,
   optionalText,
+  price,
   type TaxGroup,
   text,
 } from './pos-ticket-validation';
@@ -41,6 +47,7 @@ import type {
   PosAddress,
   PosBuyer,
   PosIssuer,
+  PosNumbering,
   PosPayment,
   PosSoftware,
 } from './pos-ticket-types';
@@ -62,6 +69,8 @@ export const COUNTER = (max: number) => new RegExp(`^[1-9]\\d{0,${max - 1}}$`);
 export const PREFIX = /^[A-Za-z0-9]{0,4}$/;
 export const NIT = /^\d{1,13}$/;
 const BUYER_ID = /^\d{1,13}$/;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const AUTHORIZATION_NUMBER = /^\d{1,14}$/;
 
 export function checkSecrets(secrets: PosDocumentSecrets): void {
   if (
@@ -93,6 +102,15 @@ export function checkBuyer(buyer: PosBuyer): CheckedBuyer {
       'buyer.id: solo dígitos (1 a 13), sin puntos, guiones ni dígito de verificación',
     );
   }
+  return checkedBuyer(buyer, id, BUYER_ID_TYPES);
+}
+
+/** Partes del comprador comunes a los tres documentos; `id` ya está validado. */
+export function checkedBuyer(
+  buyer: Omit<PosBuyer, 'idType'> & { readonly idType: string },
+  id: string,
+  idTypes: readonly string[],
+): CheckedBuyer {
   if (id === FINAL_CONSUMER_ID) {
     throw new FiscalError(
       'INVALID_IDENTIFICATION',
@@ -100,12 +118,70 @@ export function checkBuyer(buyer: PosBuyer): CheckedBuyer {
     );
   }
   return {
-    idType: code(buyer.idType, 'buyer.idType', BUYER_ID_TYPES),
+    idType: code(buyer.idType, 'buyer.idType', idTypes),
     id,
     name: text(buyer.name, 'buyer.name', 450),
     personType: personType(buyer.personType, 'buyer.personType'),
     taxScheme: partyTaxScheme(buyer.taxScheme ?? 'ZZ', 'buyer.taxScheme'),
     email: optionalText(buyer.email, 'buyer.email', 450),
+  };
+}
+
+export interface CheckedNumbering extends PosNumbering {
+  readonly documentNumber: string;
+}
+
+/** Vigencia y rango de la resolución, y número del documento. */
+export function checkNumbering(
+  numbering: PosNumbering,
+  number: string,
+  issueDate: string,
+): CheckedNumbering {
+  if (typeof numbering !== 'object' || numbering === null) {
+    throw new FiscalError(
+      'INVALID_NUMBERING',
+      'numbering: falta la resolución',
+    );
+  }
+  const authorizationNumber = code(
+    numbering.authorizationNumber,
+    'numbering.authorizationNumber',
+    AUTHORIZATION_NUMBER,
+  );
+  const startDate = code(numbering.startDate, 'numbering.startDate', DATE);
+  const endDate = code(numbering.endDate, 'numbering.endDate', DATE);
+  const prefix = code(numbering.prefix, 'numbering.prefix', PREFIX);
+  const numberingError = { error: 'INVALID_NUMBERING' } as const;
+  const from = code(
+    numbering.from,
+    'numbering.from',
+    COUNTER(9),
+    numberingError,
+  );
+  const to = code(numbering.to, 'numbering.to', COUNTER(9), numberingError);
+  const consecutive = code(number, 'number', COUNTER(16), numberingError);
+  // DEAB07 y DEAB08: la resolución está vigente en la fecha de emisión.
+  if (issueDate < startDate || issueDate > endDate) {
+    throw new FiscalError(
+      'INVALID_NUMBERING',
+      'La fecha de emisión está fuera de la vigencia de la resolución (DEAB07, DEAB08)',
+    );
+  }
+  // DEAD05: el consecutivo está dentro del rango autorizado.
+  if (BigInt(consecutive) < BigInt(from) || BigInt(consecutive) > BigInt(to)) {
+    throw new FiscalError(
+      'INVALID_NUMBERING',
+      `number: ${consecutive} está fuera del rango ${from}-${to} (DEAD05)`,
+    );
+  }
+  return {
+    authorizationNumber,
+    startDate,
+    endDate,
+    prefix,
+    from,
+    to,
+    documentNumber: validateDocumentNumber(prefix + consecutive),
   };
 }
 
@@ -152,7 +228,8 @@ export const ublExtension = (content: XmlElement | null): XmlElement =>
 
 /**
  * `sts:DianExtensions`: origen, proveedor y software, huella, DIAN y URL del
- * QR. `invoiceControl` (la resolución de numeración) solo va en el tiquete.
+ * QR. `invoiceControl` (la resolución de numeración) va en el tiquete y en la factura; la nota
+ * no la lleva.
  */
 export function dianExtensions(
   software: Pick<PosSoftware, 'providerNit' | 'softwareId'>,
@@ -205,6 +282,22 @@ export function dianExtensions(
       ),
     ]),
     el('sts:QRCode', null, qrUrl),
+  ]);
+}
+
+/** `sts:InvoiceControl`: resolución, vigencia y rango. */
+export function invoiceControl(numbering: CheckedNumbering): XmlElement {
+  return el('sts:InvoiceControl', null, [
+    el('sts:InvoiceAuthorization', null, numbering.authorizationNumber),
+    el('sts:AuthorizationPeriod', null, [
+      el('cbc:StartDate', null, numbering.startDate),
+      el('cbc:EndDate', null, numbering.endDate),
+    ]),
+    el('sts:AuthorizedInvoices', null, [
+      numbering.prefix ? el('sts:Prefix', null, numbering.prefix) : null,
+      el('sts:From', null, numbering.from),
+      el('sts:To', null, numbering.to),
+    ]),
   ]);
 }
 
@@ -268,7 +361,11 @@ function taxScheme(id: string, name: string): XmlElement {
 }
 
 /** Responsabilidades fiscales separadas por `;` (§16.5.4.1). */
-export function taxLevelCode(levels: unknown, field: string): string {
+export function taxLevelCode(
+  levels: unknown,
+  field: string,
+  allowed: readonly string[] = TAX_LEVEL_CODES,
+): string {
   if (!Array.isArray(levels) || levels.length === 0) {
     throw new FiscalError(
       'INVALID_CODE',
@@ -276,7 +373,7 @@ export function taxLevelCode(levels: unknown, field: string): string {
     );
   }
   const codes = levels.map((level, i) =>
-    code(level, `${field}[${i}]`, TAX_LEVEL_CODES),
+    code(level, `${field}[${i}]`, allowed),
   );
   // §16.5.4.1: R-99-PN es para quien no tiene ninguna de las otras.
   if (
@@ -291,10 +388,30 @@ export function taxLevelCode(levels: unknown, field: string): string {
   return codes.join(';');
 }
 
+/**
+ * `R-99-PN` para el consumidor final y para quien se identifica sin NIT. Con
+ * NIT no se supone nada (puede ser, p. ej., gran contribuyente): `undefined`.
+ */
+export function buyerTaxLevel(
+  buyer:
+    | { readonly idType: string; readonly taxLevelCodes?: readonly string[] }
+    | null
+    | undefined,
+  allowed?: readonly string[],
+): string | undefined {
+  if (buyer?.taxLevelCodes == null) {
+    return buyer?.idType === NIT_SCHEME_NAME ? undefined : NO_TAX_LEVEL;
+  }
+  return taxLevelCode(buyer.taxLevelCodes, 'buyer.taxLevelCodes', allowed);
+}
+
 export function supplierParty(
-  issuer: PosIssuer,
+  issuer: Omit<PosIssuer, 'taxLevelCodes'> & {
+    readonly taxLevelCodes: readonly string[];
+  },
   nit: string,
   prefix: string,
+  taxLevels?: readonly string[],
 ): XmlElement {
   const legalName = text(issuer.legalName, 'issuer.legalName', 450);
   const scheme = partyTaxScheme(issuer.taxScheme, 'issuer.taxScheme');
@@ -333,7 +450,7 @@ export function supplierParty(
         el(
           'cbc:TaxLevelCode',
           null,
-          taxLevelCode(issuer.taxLevelCodes, 'issuer.taxLevelCodes'),
+          taxLevelCode(issuer.taxLevelCodes, 'issuer.taxLevelCodes', taxLevels),
         ),
         address(
           'cac:RegistrationAddress',
@@ -361,14 +478,21 @@ export function supplierParty(
   ]);
 }
 
-/**
- * Adquiriente. `taxLevel`: `TaxLevelCode` ya unido con `;`; el tiquete no lo
- * lleva y la nota de ajuste lo exige (NAAK26).
- */
+/** Lo que cambia del adquiriente entre documentos. El tiquete no lleva nada. */
+export interface CustomerPartyOptions {
+  /** `TaxLevelCode` ya unido con `;`. La nota de ajuste lo exige (NAAK26). */
+  readonly taxLevel?: string;
+  /** Dirección fiscal (`RegistrationAddress`). */
+  readonly fiscalAddress?: PosAddress;
+  /** `PartyLegalEntity`: obligatorio en la factura (FAK42). */
+  readonly legalEntity?: boolean;
+}
+
 export function customerParty(
   buyer: CheckedBuyer | undefined,
-  taxLevel?: string,
+  options: CustomerPartyOptions = {},
 ): XmlElement {
+  const { taxLevel, fiscalAddress, legalEntity = false } = options;
   const idType = buyer?.idType ?? FINAL_CONSUMER_ID_TYPE;
   const id = buyer?.id ?? FINAL_CONSUMER_ID;
   const name = buyer?.name ?? FINAL_CONSUMER_NAME;
@@ -396,8 +520,21 @@ export function customerParty(
         el('cbc:RegistrationName', null, name),
         companyId(id, idType, isNit),
         taxLevel === undefined ? null : el('cbc:TaxLevelCode', null, taxLevel),
+        fiscalAddress == null
+          ? null
+          : address(
+              'cac:RegistrationAddress',
+              fiscalAddress,
+              'buyer.fiscalAddress',
+            ),
         taxScheme(scheme, PARTY_TAX_SCHEME_NAME[scheme]),
       ]),
+      legalEntity
+        ? el('cac:PartyLegalEntity', null, [
+            el('cbc:RegistrationName', null, name),
+            companyId(id, idType, isNit),
+          ])
+        : null,
       // DEAK51 (1..1); el correo es opcional para el consumidor final.
       el(
         'cac:Contact',
@@ -419,7 +556,8 @@ export function paymentMeans(payments: readonly PosPayment[]): XmlElement[] {
   }
   return payments.map((payment, i) =>
     el('cac:PaymentMeans', null, [
-      // DEAN02: el tiquete POS solo admite contado; la nota lo repite.
+      // DEAN02: el tiquete POS solo admite contado; la nota lo repite. En la
+      // factura el crédito espera a los fiados (docs/specs/fiscal.md §6).
       el('cbc:ID', null, PAYMENT_MEANS_CASH),
       el(
         'cbc:PaymentMeansCode',
@@ -434,10 +572,10 @@ export function paymentMeans(payments: readonly PosPayment[]): XmlElement[] {
   );
 }
 
-function taxSubtotal(tax: CheckedTax): XmlElement {
+function taxSubtotal(tax: CheckedTax, omitUnits: boolean): XmlElement {
   const perUnit = tax.kind === 'perUnit';
   return el('cac:TaxSubtotal', null, [
-    amount('cbc:TaxableAmount', tax.taxable.text),
+    perUnit && omitUnits ? null : amount('cbc:TaxableAmount', tax.taxable.text),
     amount('cbc:TaxAmount', tax.amount.text),
     perUnit && tax.baseUnitMeasure
       ? el(
@@ -456,12 +594,15 @@ function taxSubtotal(tax: CheckedTax): XmlElement {
   ]);
 }
 
-export function taxTotal(group: TaxGroup): XmlElement {
+function buildTaxTotal(group: TaxGroup, omitUnits: boolean): XmlElement {
   return el('cac:TaxTotal', null, [
     amount('cbc:TaxAmount', group.amount.text),
-    ...group.subtotals.map(taxSubtotal),
+    ...group.subtotals.map((tax) => taxSubtotal(tax, omitUnits)),
   ]);
 }
+
+export const taxTotal = (group: TaxGroup): XmlElement =>
+  buildTaxTotal(group, false);
 
 /** Descuento de la línea que afecta la base gravable. */
 export function lineDiscount(line: CheckedLine): XmlElement | null {
@@ -528,5 +669,71 @@ export function linePrice(line: CheckedLine): XmlElement {
   return el('cac:Price', null, [
     amount('cbc:PriceAmount', line.unitPrice.text),
     el('cbc:BaseQuantity', { unitCode: line.unitCode }, line.quantity.text),
+  ]);
+}
+
+/** NAAW01 y NAAW03 (FAW01 y FAW03 en la factura): precio de referencia si, y solo si, la línea vale cero. */
+export function checkReferencePrice(
+  input: { readonly referencePrice?: string },
+  line: CheckedLine,
+  field: string,
+): Dec | undefined {
+  const isFree = line.lineExtension.fixed === 0n;
+  if (input.referencePrice == null) {
+    if (!isFree) return undefined;
+    throw new FiscalError(
+      'INVALID_LINE',
+      `${field}: una línea en cero necesita el valor comercial del producto (NAAW01)`,
+    );
+  }
+  const reference = price(input.referencePrice, field);
+  if (!isFree || reference.fixed === 0n) {
+    throw new FiscalError(
+      'INVALID_LINE',
+      `${field}: solo va en una línea en cero y debe ser mayor que cero (NAAV06, NAAW03)`,
+    );
+  }
+  return reference;
+}
+
+/** `PricingReference`: valor comercial de una línea en cero. */
+export function pricingReference(
+  referencePrice: Dec | undefined,
+): XmlElement | null {
+  if (referencePrice === undefined) return null;
+  return el('cac:PricingReference', null, [
+    el('cac:AlternativeConditionPrice', null, [
+      amount('cbc:PriceAmount', referencePrice.text),
+      el('cbc:PriceTypeCode', null, REFERENCE_PRICE_TYPE_CODE),
+    ]),
+  ]);
+}
+
+/** Lo que cambia de la línea en la factura. El tiquete no lleva nada. */
+export interface InvoiceLineOptions {
+  /** Valor comercial de una línea en cero. */
+  readonly referencePrice?: Dec;
+  /**
+   * No informa `TaxableAmount` en los tributos por unidad de la línea. Así los
+   * ejemplos oficiales de la factura cumplen FAU04, que suma esa base
+   * (`docs/specs/fiscal.md` §6).
+   */
+  readonly omitUnits?: boolean;
+}
+
+export function invoiceLine(
+  line: CheckedLine,
+  index: number,
+  { referencePrice, omitUnits = false }: InvoiceLineOptions = {},
+): XmlElement {
+  return el('cac:InvoiceLine', null, [
+    el('cbc:ID', null, String(index + 1)),
+    el('cbc:InvoicedQuantity', { unitCode: line.unitCode }, line.quantity.text),
+    amount('cbc:LineExtensionAmount', line.lineExtension.text),
+    pricingReference(referencePrice),
+    lineDiscount(line),
+    ...line.taxTotals.map((group) => buildTaxTotal(group, omitUnits)),
+    lineItem(line),
+    linePrice(line),
   ]);
 }

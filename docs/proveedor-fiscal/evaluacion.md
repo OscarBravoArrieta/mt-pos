@@ -90,6 +90,7 @@ Entre los que pasen la parte 1 este es el orden de peso: demostración, continge
 - **Tipo 07, falla del emisor (§15.1).** Durante la falla se expide un documento **físico**, y después se transcribe a uno electrónico. Pide además una **carta firmada por el representante legal** a la DIAN para declarar el inconveniente o su superación.
 - **Tipo 08, falla de la DIAN (§15.2).** Mantiene prefijo y número, pero solo aplica cuando el servicio de la DIAN responde con error. No cubre a una tienda sin internet.
 - **Las notas de ajuste no tienen contingencia** y usan la numeración que establece el facturador. Una devolución sin internet solo se transmite al volver la red.
+- **La factura electrónica tiene el mismo problema** (tipo 03, §12.1 de su anexo), y su transcripción lleva CUDE en vez de CUFE. Hasta tener respuesta, la caja no debe emitir facturas sin red (`docs/specs/fiscal.md` §6).
 
 Pedir una carta por cada corte de internet de cada tienda no es viable. Por eso la pregunta clave es si una venta sin red puede transmitirse después como tiquete normal:
 

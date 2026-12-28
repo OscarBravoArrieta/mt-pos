@@ -15,7 +15,6 @@ import {
   environmentCode,
   FINAL_CONSUMER_ID,
   CUDE_SCHEME_NAME,
-  validateDocumentNumber,
 } from './cude';
 import { dianQrUrl } from './dian-qr';
 import {
@@ -30,28 +29,25 @@ import { FiscalError } from './fiscal-error';
 import { posTicketQrText } from './pos-qr-text';
 import {
   checkAmounts,
-  type CheckedLine,
   type CheckedTotals,
   code,
   optionalText,
   text,
 } from './pos-ticket-validation';
-import type { PosNumbering, PosTicketDocument } from './pos-ticket-types';
+import type { PosTicketDocument } from './pos-ticket-types';
 import {
-  amount,
   checkBuyer,
+  type CheckedNumbering,
+  checkNumbering,
   checkSecrets,
-  COUNTER,
   customerParty,
   dianExtensions,
+  invoiceControl,
+  invoiceLine,
   legalMonetaryTotal,
-  lineDiscount,
-  lineItem,
-  linePrice,
   NIT,
   paymentMeans,
   type PosDocumentSecrets,
-  PREFIX,
   supplierParty,
   taxTotal,
   ublExtension,
@@ -68,9 +64,6 @@ export interface PosTicket {
   /** Contenido del QR impreso (§14.3). */
   readonly qrText: string;
 }
-
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
-const AUTHORIZATION_NUMBER = /^\d{1,14}$/;
 
 export function buildPosTicket(
   doc: PosTicketDocument,
@@ -148,7 +141,7 @@ export function buildPosTicket(
       ...paymentMeans(doc.payments),
       ...taxes.map(taxTotal),
       legalMonetaryTotal(totals),
-      ...lines.map(invoiceLine),
+      ...lines.map((line, i) => invoiceLine(line, i)),
     ]),
   );
 
@@ -167,65 +160,6 @@ export function buildPosTicket(
   });
 
   return { xml, cude, qrText };
-}
-
-// --- Validación de las partes ------------------------------------------------
-
-interface CheckedNumbering extends PosNumbering {
-  readonly documentNumber: string;
-}
-
-function checkNumbering(
-  numbering: PosNumbering,
-  number: string,
-  issueDate: string,
-): CheckedNumbering {
-  if (typeof numbering !== 'object' || numbering === null) {
-    throw new FiscalError(
-      'INVALID_NUMBERING',
-      'numbering: falta la resolución',
-    );
-  }
-  const authorizationNumber = code(
-    numbering.authorizationNumber,
-    'numbering.authorizationNumber',
-    AUTHORIZATION_NUMBER,
-  );
-  const startDate = code(numbering.startDate, 'numbering.startDate', DATE);
-  const endDate = code(numbering.endDate, 'numbering.endDate', DATE);
-  const prefix = code(numbering.prefix, 'numbering.prefix', PREFIX);
-  const numberingError = { error: 'INVALID_NUMBERING' } as const;
-  const from = code(
-    numbering.from,
-    'numbering.from',
-    COUNTER(9),
-    numberingError,
-  );
-  const to = code(numbering.to, 'numbering.to', COUNTER(9), numberingError);
-  const consecutive = code(number, 'number', COUNTER(16), numberingError);
-  // DEAB07 y DEAB08: la resolución está vigente en la fecha de emisión.
-  if (issueDate < startDate || issueDate > endDate) {
-    throw new FiscalError(
-      'INVALID_NUMBERING',
-      'La fecha de emisión está fuera de la vigencia de la resolución (DEAB07, DEAB08)',
-    );
-  }
-  // DEAD05: el consecutivo está dentro del rango autorizado.
-  if (BigInt(consecutive) < BigInt(from) || BigInt(consecutive) > BigInt(to)) {
-    throw new FiscalError(
-      'INVALID_NUMBERING',
-      `number: ${consecutive} está fuera del rango ${from}-${to} (DEAD05)`,
-    );
-  }
-  return {
-    authorizationNumber,
-    startDate,
-    endDate,
-    prefix,
-    from,
-    to,
-    documentNumber: validateDocumentNumber(prefix + consecutive),
-  };
 }
 
 // --- Elementos ----------------------------------------------------------------
@@ -259,18 +193,7 @@ function extensions(
         doc.software,
         securityCode,
         qrUrl,
-        el('sts:InvoiceControl', null, [
-          el('sts:InvoiceAuthorization', null, numbering.authorizationNumber),
-          el('sts:AuthorizationPeriod', null, [
-            el('cbc:StartDate', null, numbering.startDate),
-            el('cbc:EndDate', null, numbering.endDate),
-          ]),
-          el('sts:AuthorizedInvoices', null, [
-            numbering.prefix ? el('sts:Prefix', null, numbering.prefix) : null,
-            el('sts:From', null, numbering.from),
-            el('sts:To', null, numbering.to),
-          ]),
-        ]),
+        invoiceControl(numbering),
       ),
     ),
     // DEAB37-DEAB46: obligatoria en el tiquete POS.
@@ -329,17 +252,5 @@ function extensions(
     ),
     // Para la firma del proveedor (ds:Signature, §8.14).
     ublExtension(null),
-  ]);
-}
-
-function invoiceLine(line: CheckedLine, index: number): XmlElement {
-  return el('cac:InvoiceLine', null, [
-    el('cbc:ID', null, String(index + 1)),
-    el('cbc:InvoicedQuantity', { unitCode: line.unitCode }, line.quantity.text),
-    amount('cbc:LineExtensionAmount', line.lineExtension.text),
-    lineDiscount(line),
-    ...line.taxTotals.map(taxTotal),
-    lineItem(line),
-    linePrice(line),
   ]);
 }

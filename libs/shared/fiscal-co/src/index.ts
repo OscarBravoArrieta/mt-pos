@@ -10,7 +10,14 @@ export {
   type DianEnvironment,
   FINAL_CONSUMER_ID,
 } from './lib/cude';
+export { computeCufe, CUFE_SCHEME_NAME } from './lib/cufe';
 export { dianQrUrl } from './lib/dian-qr';
+export {
+  buildElectronicInvoice,
+  type ElectronicInvoice,
+  type ElectronicInvoiceSecrets,
+} from './lib/electronic-invoice';
+export type * from './lib/electronic-invoice-types';
 export { FiscalError, type FiscalErrorCode } from './lib/fiscal-error';
 export { FiscalSecret } from './lib/fiscal-secret';
 export { isValidNitCheckDigit, nitCheckDigit } from './lib/nit';

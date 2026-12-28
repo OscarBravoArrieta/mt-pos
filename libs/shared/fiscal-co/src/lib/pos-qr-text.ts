@@ -24,7 +24,11 @@ export interface PosQrFields {
   readonly qrUrl: string;
 }
 
-export function posTicketQrText(fields: PosQrFields): string {
+/** `label`: la factura usa los mismos campos con la etiqueta «CUFE» (§11.7). */
+export function posTicketQrText(
+  fields: PosQrFields,
+  label: 'CUDE' | 'CUFE' = 'CUDE',
+): string {
   return [
     `NumFac: ${fields.documentNumber}`,
     `FecFac: ${fields.issueDate}`,
@@ -35,7 +39,7 @@ export function posTicketQrText(fields: PosQrFields): string {
     `ValIva: ${fields.ivaAmount}`,
     `ValOtroIm: ${fields.otherTaxesAmount}`,
     `ValTolFac: ${fields.payableAmount}`,
-    `CUDE: ${fields.cude}`,
+    `${label}: ${fields.cude}`,
     fields.qrUrl,
   ].join('\n');
 }

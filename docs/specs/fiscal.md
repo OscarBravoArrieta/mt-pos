@@ -2,11 +2,11 @@
 
 Parte de la arquitectura (`docs/arquitectura.md` §4, «DIAN sin internet»). Resultados de la prueba de concepto en `docs/pruebas-de-concepto/fiscal.md`. Código en `libs/shared/fiscal-co` (`platform:agnostic`, `domain:fiscal`): corre igual en la caja y en el backend.
 
-Fuente normativa: Anexo Técnico de documento equivalente electrónico v1.0 (Resolución DIAN 000165 de 2023). Las referencias «§» de este documento y del código son de ese anexo.
+Fuente normativa: Anexo Técnico de documento equivalente electrónico v1.0 (Resolución DIAN 000165 de 2023). Las referencias «§» de este documento y del código son de ese anexo, salvo en la factura (§6), que sigue el Anexo Técnico de factura electrónica de venta v1.9.
 
 ## 1. Qué hace la librería y qué no
 
-- **Calcula en la caja, sin red:** el CUDE (§14.1), la huella del software (§14.5), la URL y el texto del QR (§14.3 y §14.4), el XML UBL del tiquete POS (§8.2) y el de su nota de ajuste (§8.12.1).
+- **Calcula en la caja, sin red:** el CUDE (§14.1), la huella del software (§14.5), la URL y el texto del QR (§14.3 y §14.4), el XML UBL del tiquete POS (§8.2), el de su nota de ajuste (§8.12.1) y el de la factura electrónica con su CUFE (§6 de este documento).
 - **No firma ni transmite.** La firma (`ds:Signature`) y el envío a la DIAN los hace el proveedor tecnológico, detrás de `FiscalGateway` (regla 9). Ningún archivo de la librería nombra al proveedor.
 - **No calcula impuestos.** Los montos vienen del motor de impuestos (`libs/shared/tax`, `docs/specs/motor-impuestos.md`). La librería valida que cumplan las reglas de la DIAN y rechaza con `FiscalError` si no las cumplen; nunca corrige en silencio.
 - **Los secretos viajan aparte** (`FiscalSecret`): al serializarlos sale `[REDACTED]`, y ni el XML ni los mensajes de error los contienen (regla 13).
@@ -80,7 +80,7 @@ Todas fallan con `FiscalError` antes de imprimir: un rechazo al transmitir llega
 | DEAU04         | `round(base imponible) = round(suma de las bases por porcentaje del primer TaxTotal de cada línea)`                                      |
 | DEAU06, DEAU14 | `round(valor con tributos) = round(bruto + tributos)` y `round(a pagar) = round(valor con tributos)` (sin cargos ni descuentos globales) |
 
-- **`round()` redondea a pesos enteros, no da una tolerancia de un centavo.** Las reglas del anexo usan sintaxis de XPath 2.0 (`every … satisfies`); `fiscal-co` aplica `round()` como `floor(x + 0.5)` con aritmética decimal exacta. No se sabe si la DIAN calcula en `double`: en los casos de exactamente `.5` el resultado podría diferir. Hay que confirmarlo en habilitación.
+- **`round()` redondea a pesos enteros, no da una tolerancia de un centavo.** (El anexo declara aparte una holgura de ±2.00 que sus reglas no aplican: ver §6, «Hallazgos que también afectan al tiquete».) Las reglas del anexo usan sintaxis de XPath 2.0 (`every … satisfies`); `fiscal-co` aplica `round()` como `floor(x + 0.5)` con aritmética decimal exacta. No se sabe si la DIAN calcula en `double`: en los casos de exactamente `.5` el resultado podría diferir. Hay que confirmarlo en habilitación.
 - **Consecuencia (revisión fiscal del 28 dic 2026):** un impuesto bien redondeado a centavos falla cuando el valor exacto cae entre `k + 0.495` y `k + 0.5`. Ejemplo: $72 con IVA 19 % incluido. El motor da base 60.50 e IVA `round(11.495) = 11.50`, pero DEAX07 compara `round(11.50) = 12` con `round(11.495) = 11`, y la venta se rechaza (`pos-ticket.spec.ts` lo documenta). En el resumen (DEAS07) la diferencia se acumula por tarifa, así que la probabilidad crece con el tamaño del tiquete.
 - **Pendiente del flujo de venta:** qué hace la caja cuando `fiscal-co` rechaza una venta que el motor calculó bien. Puede que el anexo se aplique así y la caja deba ajustar la base o el impuesto antes de armar el XML, o puede que la DIAN no lo aplique así. Se decide con la respuesta del proveedor y la habilitación, antes de conectar `buildPosTicket` a la venta (pregunta 3 de `motor-impuestos.md`).
 - Las sumas del resumen y del valor bruto se exigen exactas, más estrictas que la DIAN, porque el motor de impuestos suma sin redondear.
@@ -105,7 +105,7 @@ El anexo no trae un XML de ejemplo del tiquete POS, solo la tabla de §8.2. Esta
 4. **`sts:SoftwareID`.** La tabla escribe `softwareID`; se usa el nombre del esquema `Structures-2-1` de la DIAN, `SoftwareID`.
 5. **`ProfileID`.** La tabla trae un espacio inicial (`" DIAN 2.1: …"`); se toma por errata.
 6. **DEAV06 sin descuento.** La rama sin cargos ni descuentos está escrita sin `round()` (igualdad exacta entre el valor de la línea y precio × cantidad). Con precio incluido, el precio sin impuestos casi nunca da una igualdad exacta, así que se valida con `round()` como las demás ramas.
-7. **DEAU04 con tributos por unidad: desvío consciente de la regla literal.** El XPath de la regla no es ambiguo: suma la `TaxableAmount` del primer `TaxTotal` de cada línea, y en una línea de bolsas ese es el tributo 22, con las unidades como `TaxableAmount`. `fiscal-co` no suma esas unidades como base. Si la DIAN aplica la regla literal, rechazaría un tiquete con bolsas (en las pruebas, `round(21905.36)` frente a `round(21903.36)`). Es una pregunta para el proveedor y para la habilitación.
+7. **DEAU04 con tributos por unidad: desvío consciente de la regla literal.** El XPath de la regla no es ambiguo: suma la `TaxableAmount` del primer `TaxTotal` de cada línea, y en una línea de bolsas ese es el tributo 22, con las unidades como `TaxableAmount`. `fiscal-co` no suma esas unidades como base. Si la DIAN aplica la regla literal, rechazaría un tiquete con bolsas (en las pruebas, `round(21905.36)` frente a `round(21903.36)`). Es una pregunta para el proveedor y para la habilitación. La factura lo evita sin desvío (§6, decisión 3).
 8. **Contacto del consumidor final.** `cac:Contact` es 1..1 para el adquiriente y el correo es opcional para el consumidor final: se envía el grupo vacío.
 
 9. **Fecha de firma igual a la de emisión (DEAD09e en el tiquete, NAAD09c en la nota).** La DIAN rechaza si `IssueDate` no es la fecha de la firma. La firma la pone el proveedor al recibir el documento: una venta sin internet que se sincroniza al día siguiente quedaría firmada con otra fecha. Es una pregunta para el proveedor (¿con qué fecha firma?) y puede obligar a pasar esos documentos por contingencia.
@@ -187,3 +187,90 @@ La librería no conoce el tiquete original, solo su referencia. Quien la llame d
 - Rechazos: tiquete ausente o posterior, CUDE mal formado, concepto, explicación corta, numeración, línea en cero, línea sin código, montos y secretos.
 
 **Validación contra el esquema.** El 28 dic 2026 se validaron con `xmllint` y el XSD oficial de UBL 2.1 (OASIS) dos notas y dos tiquetes, con un elemento de relleno en el lugar de la firma: los cuatro son válidos. Fue una comprobación manual; el XSD no está en el repositorio.
+
+## 6. XML de la factura electrónica (`buildElectronicInvoice`)
+
+Hecho el 28 dic 2026. El cliente siempre puede pedir factura en vez de tiquete, así que la caja debe emitir los dos documentos. La función trabaja sin red, pero **falta saber si una factura hecha sin red es válida** (ver «Pregunta que bloquea la factura sin red»).
+
+```ts
+buildElectronicInvoice(doc: ElectronicInvoiceDocument, { softwarePin, technicalKey }) → { xml, cufe, qrText }
+```
+
+Fuente: Anexo Técnico de factura electrónica de venta **v1.9** (Resolución DIAN 000165 de 2023) y las tablas de la caja de herramientas de la DIAN (V1.9 – v2026-2). En esta sección, «§» y las reglas `F…` son de ese anexo.
+
+Funciona igual que `buildPosTicket` y comparte con él las partes del XML (`pos-ubl-parts.ts`) y la validación de montos (`checkAmounts`). Las reglas de montos son las del §2 con otro prefijo (DEAX07 → FAX07, DEAV06 → FAV06…), incluido el límite de `round()`.
+
+### Diferencias con el tiquete
+
+| Parte               | En la factura                                                                                                                                           |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Encabezado          | `ProfileID` «DIAN 2.1: Factura Electrónica de Venta», `CustomizationID` 10, `InvoiceTypeCode` 01                                                        |
+| Código único        | CUFE (`CUFE-SHA384`): la fórmula del CUDE con la **clave técnica del rango** en vez del PIN (§11.2). Cada rango nuevo trae otra clave                   |
+| Extensiones         | `DianExtensions`, con la resolución, y el lugar de la firma. Sin `FabricanteSoftware` ni `PuntoVenta`                                                   |
+| Numeración          | rango de **facturación**, distinto del rango del tiquete                                                                                                |
+| Emisor              | correo obligatorio (FAJ71). Admite también las responsabilidades O-48 (IVA) y O-49 (no responsable de IVA)                                              |
+| Adquiriente         | agrega `PartyLegalEntity` (FAK42), `TaxLevelCode` y, si se conoce, la dirección fiscal. Correo obligatorio (FAK55). Sin comprador, consumidor final     |
+| Documento comprador | colombianos (11, 12, 13, 31, 91): 3 a 15 dígitos sin ceros a la izquierda. De extranjeros (21, 22, 41, 42, 47, 48, 50): 3 a 20 letras y dígitos (FAK21) |
+| Línea en valor cero | exige `referencePrice`, igual que la nota (FAW01, FAW03)                                                                                                |
+| Tributo por unidad  | la línea no informa `TaxableAmount`; el resumen del documento sí informa las unidades (ver decisión 3)                                                  |
+| QR                  | los mismos campos, con la etiqueta «CUFE:» (§11.7). Tamaño mínimo impreso: 2 cm                                                                         |
+
+### Decisiones
+
+Aprobadas el 28 dic 2026:
+
+1. **Solo de contado.** El anexo admite crédito (`PaymentMeans/ID` 2 con fecha de vencimiento, FAN04). Se agrega con los fiados, en la fase 2.
+2. **Sin correo no hay factura a un comprador identificado.** La validación rechaza la factura (FAK55); la tabla de §6.1 habla de notificación. Se sigue la más estricta porque la caja puede pedir el correo en el momento, y un rechazo llegaría con el cliente ya ido. Quien no quiera dar su correo recibe un tiquete.
+3. **Las bolsas no informan unidades en la línea.** FAU04 suma la `TaxableAmount` del primer tributo de cada línea. Si la línea de bolsas informa ahí sus unidades, la DIAN las suma como pesos y la base no cuadra. Los ejemplos oficiales con tributos por unidad (bolsas, IBUA, licores, plásticos) omiten ese dato en la línea, y su ausencia es solo una notificación (FAX05). En el resumen sí va: FAS05 lo exige y FAS07 lo usa.
+4. **Con NIT y sin responsabilidades, no se informa `TaxLevelCode`.** Es una notificación (FAK26). No se supone R-99-PN, porque podría ser falso. Sin NIT, R-99-PN.
+
+### Pregunta que bloquea la factura sin red
+
+Para una falla del facturador, el anexo (§12.1, tipo 03) pide lo mismo que en el tiquete: factura de talonario o papel, una carta firmada a la DIAN y transcripción en las 48 horas siguientes. Y agrega una diferencia: esa transcripción no lleva CUFE con la clave técnica, sino **CUDE con el PIN** (§11.4). El tipo 04 solo cubre fallas de la DIAN.
+
+Si la DIAN exige el tipo 03 para una caja sin internet, el número y el CUFE impresos en una factura tipo 01 no servirían. Es la misma duda del tiquete (`docs/proveedor-fiscal/evaluacion.md` §4). Hasta tener respuesta del proveedor y del asesor, **el flujo de venta no debe habilitar la factura sin red**; el tiquete sigue igual.
+
+### Lo que le toca al flujo de venta
+
+- **Dos rangos por caja:** uno para tiquetes y otro para facturas, cada uno con su resolución (regla 6).
+- **Dos secretos por caja:** el PIN y la clave técnica del rango de facturación, cifrados en la base local (regla 13). La clave cambia cada vez que se asigna un rango.
+- **La ficha del cliente** guarda tipo y número de documento, nombre, tipo de persona, correo y, si las da, responsabilidades y dirección.
+
+### Ambigüedades del anexo
+
+1. **FAU04.** El texto de la validación (§8.2) suma las bases de **todos** los tributos de la línea; la tabla (§6.1) y el validador de la DIAN, solo las del **primero**. Se sigue la tabla: con IVA e ICUI en una misma línea, los ejemplos oficiales cuentan la base una sola vez.
+2. **`TaxableAmount` por unidad.** La tabla lo marca 1..1 en la línea y los ejemplos lo omiten (decisión 3).
+3. **Fecha de firma (FAD09e).** El mismo problema del tiquete (§3, punto 9): se rechaza si la firma no es del día de la emisión. Una factura hecha sin internet a última hora puede firmarse al día siguiente.
+4. **Identificación con letras.** `CompanyID` las admite para extranjeros (FAK21), pero `PartyIdentification/ID` figura como numérico (FAK62). Se envía el mismo valor en los dos.
+5. **`ProfileID`.** Trae un espacio inicial que se toma por errata, como en el tiquete.
+6. **Consumidor final sin correo (FAK51, FAK55).** La validación los marca como rechazo sin excepción; la tabla dice que el correo es opcional para el consumidor final. Se sigue la tabla y se envía `cac:Contact` vacío, que el validador de la DIAN notifica (IND5) sin rechazar.
+7. **Ceros a la izquierda en documentos de extranjeros (FAK21).** La tabla los prohíbe sin excepción. Un pasaporte puede empezar por cero y quitarlo cambiaría el número, así que se acepta.
+8. **Descuentos (FBE06, FBE08).** El mensaje de FBE08 rechaza un descuento mayor que el valor total de la factura: una factura de una sola línea con más de la mitad de descuento lo incumpliría. El de FBE06 habla de comparar el descuento con base × porcentaje, pero su texto dice «Sin Validación». No se validan; se prueban en habilitación.
+9. **Regalo de un producto gravado (FAX05).** La base debe ser el valor comercial, y el ejemplo oficial cobra IVA sobre ella. La librería admite esa forma, pero no la exige: también acepta impuesto cero. Es una pregunta para el asesor.
+10. **Bolsas e ICUI en una misma línea sin IVA.** El primer tributo sería el de bolsas (22) y FAU04 no contaría la base del ICUI. No se espera en un minimercado: las bolsas van en su propia línea.
+
+### Hallazgos que también afectan al tiquete
+
+La revisión de este anexo dejó datos nuevos sobre `buildPosTicket` y `buildPosAdjustmentNote`. **No se cambió su comportamiento:** su XML es idéntico al de antes.
+
+- **Bolsas (DEAU04).** Los ejemplos oficiales son de la factura, pero la regla está escrita igual. Omitir las unidades en la línea quitaría el desvío del §3, punto 7. Propuesto; falta aprobarlo.
+- **Tolerancia.** Los dos anexos tienen un apartado, «Holgura en los valores monetarios», que permite un error de ±2.00, y de ±5.00 en el IVA que se aproxima al múltiplo de $10. Con esa holgura, la venta de $72 del §2 pasaría. Pero ni el texto de las reglas ni el validador publicado la aplican: comparan con `round()` sin margen. Se mantiene la validación estricta hasta confirmarlo con el proveedor.
+- **Redondeo.** Los anexos piden aproximar al par (`round-half-to-even`), mientras que las reglas usan `round()` y el motor de impuestos aproxima el 5 hacia arriba (`motor-impuestos.md` §7, pregunta 3).
+- **Código interno (999).** La tabla 13.3.5 vigente de la factura lo admite. Es un buen indicio para el tiquete (§3, punto 10), no una respuesta.
+
+### Pruebas
+
+`electronic-invoice.spec.ts`:
+
+- **Ejemplo oficial:** una factura completa con los datos de §11.2.1 da el CUFE publicado en el anexo.
+- El CUFE recalculado desde el XML con OpenSSL, y la base imponible comprobada con la fórmula literal de FAU04.
+- Encabezado, orden de elementos, extensiones, comprador con NIT, consumidor final, pasaporte con letras, precio de referencia, QR, determinismo y secretos.
+- Rechazos: correos, identificación, numeración, línea en cero, totales, pagos y secretos.
+
+**Validación externa (manual, 28 dic 2026; los archivos de la DIAN no están en el repositorio).** Dos facturas, con un elemento de relleno en el lugar de la firma:
+
+- **Esquema:** válidas con `xmllint` contra el `UBL-Invoice-2.1.xsd` de la caja de herramientas.
+- **Validador (Schematron) de la DIAN:** es de 2019, anterior al anexo 1.9, así que no reemplaza la habilitación. Detectó el problema de las bolsas, ya corregido. En la factura de prueba quedan estos avisos, que no son errores nuestros:
+  - falta la firma, que la pone el proveedor;
+  - no conoce el `ProfileID` de la versión 1.9 ni la responsabilidad O-48, que sí están en el anexo y las tablas vigentes;
+  - notifica el código 1 del precio de referencia, que la tabla 13.3.10 vigente trae así.

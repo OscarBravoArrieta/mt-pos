@@ -60,6 +60,15 @@ Los demás se rechazan con `UNSUPPORTED_TAX` hasta que se diseñen: ICA (03) tie
 
 **De dónde sale el identificador.** `fiscal-co` recibe el identificador de la DIAN ya resuelto. El motor de impuestos usa su propio `taxCode` (`IVA`, `INC_BOLSA`…). Cuando se construya el flujo de venta se agrega la columna `Tax.dianCode` (migración expand, regla 12): el identificador es un dato, no un mapa en el código (regla 10). Decidido el 28 dic 2026.
 
+### Bolsas: las unidades solo van en el resumen
+
+Aprobado el 28 dic 2026 para los tres documentos (tiquete, nota y factura). La línea de bolsas informa el valor por unidad y el impuesto, pero no `TaxableAmount`; el resumen del documento sí informa las unidades.
+
+- **Por qué:** DEAU04 (NAAU04, FAU04) suma la `TaxableAmount` de las líneas. Si la línea informa ahí sus unidades, la DIAN las suma como pesos y la base no cuadra: en el tiquete de prueba, `round(21905.36)` frente a `round(21903.36)`.
+- **Por qué se puede omitir en la línea:** su ausencia es una notificación, no un rechazo (DEAX05, NAAX05, FAX05), y el impuesto por unidad se comprueba con la cantidad de la línea (DEAX07, NAAX07). Los ejemplos oficiales de la factura lo omiten.
+- **Por qué va en el resumen:** ahí es obligatorio (DEAS05, NAAS05, FAS05), y DEAS07 lo usa para comprobar el impuesto.
+- **Queda por probar en habilitación:** la tabla de campos marca `TaxableAmount` como 1..1 en la línea. Se espera un documento aceptado con notificación.
+
 ### Validaciones
 
 Todas fallan con `FiscalError` antes de imprimir: un rechazo al transmitir llegaría con el cliente ya ido. Los mensajes no repiten la identificación ni el nombre del comprador.
@@ -105,7 +114,7 @@ El anexo no trae un XML de ejemplo del tiquete POS, solo la tabla de §8.2. Esta
 4. **`sts:SoftwareID`.** La tabla escribe `softwareID`; se usa el nombre del esquema `Structures-2-1` de la DIAN, `SoftwareID`.
 5. **`ProfileID`.** La tabla trae un espacio inicial (`" DIAN 2.1: …"`); se toma por errata.
 6. **DEAV06 sin descuento.** La rama sin cargos ni descuentos está escrita sin `round()` (igualdad exacta entre el valor de la línea y precio × cantidad). Con precio incluido, el precio sin impuestos casi nunca da una igualdad exacta, así que se valida con `round()` como las demás ramas.
-7. **DEAU04 con tributos por unidad: desvío consciente de la regla literal.** El XPath de la regla no es ambiguo: suma la `TaxableAmount` del primer `TaxTotal` de cada línea, y en una línea de bolsas ese es el tributo 22, con las unidades como `TaxableAmount`. `fiscal-co` no suma esas unidades como base. Si la DIAN aplica la regla literal, rechazaría un tiquete con bolsas (en las pruebas, `round(21905.36)` frente a `round(21903.36)`). Es una pregunta para el proveedor y para la habilitación. La factura lo evita sin desvío (§6, decisión 3).
+7. **`TaxableAmount` de las bolsas (DEAU04, DEAX05).** La tabla lo marca 1..1 en la línea, pero informarlo descuadra la base. Se omite (§2, «Bolsas»). Además, la tabla suma en DEAU04 solo el primer tributo de cada línea y la validación (§10.2) los suma todos; con bolsas en su propia línea, las dos lecturas dan lo mismo.
 8. **Contacto del consumidor final.** `cac:Contact` es 1..1 para el adquiriente y el correo es opcional para el consumidor final: se envía el grupo vacío.
 
 9. **Fecha de firma igual a la de emisión (DEAD09e en el tiquete, NAAD09c en la nota).** La DIAN rechaza si `IssueDate` no es la fecha de la firma. La firma la pone el proveedor al recibir el documento: una venta sin internet que se sincroniza al día siguiente quedaría firmada con otra fecha. Es una pregunta para el proveedor (¿con qué fecha firma?) y puede obligar a pasar esos documentos por contingencia.
@@ -119,6 +128,7 @@ El anexo no trae un XML de ejemplo del tiquete POS, solo la tabla de §8.2. Esta
 
 - **Coherencia con el anexo:** con `@xmldom/xmldom` y `xpath` (solo en pruebas) se leen del XML los campos del CUDE con las XPath de §14.1.4, se recalcula el SHA-384 con OpenSSL y debe dar `cbc:UUID`. El texto del QR se compara con los campos de §14.3 leídos del mismo XML.
 - Encabezado, orden de los elementos, extensiones, emisor, consumidor final, comprador con NIT, agrupación de tributos, líneas, escape de `&` y `<`, determinismo y secretos.
+- Bolsas: la base imponible cumple DEAU04 con las dos lecturas del anexo.
 - El límite de `round()`: $72 con IVA 19 % incluido se rechaza aunque el motor lo calcule bien.
 - Tarifas con los 4 decimales del motor, `null` tratado como ausente y secretos que faltan.
 - Rechazos: cada regla de la tabla de validaciones, tributos no soportados, comprador alfanumérico, consumidor final escrito como comprador, numeración, medio de pago, caracteres de control y montos como `number`.
@@ -183,6 +193,7 @@ La librería no conoce el tiquete original, solo su referencia. Quien la llame d
 - **Ejemplo oficial:** una nota completa con los datos de §14.1.5 da el hash publicado en el anexo.
 - El CUDE recalculado desde el XML con las XPath de §14.1.6 y OpenSSL.
 - La referencia de la nota coincide, campo por campo, con el XML del tiquete que corrige.
+- Bolsas: la base imponible cumple NAAU04 con las dos lecturas del anexo.
 - Encabezado, orden de elementos, extensiones, consumidor final y comprador con NIT, precio de referencia, QR, determinismo y secretos.
 - Rechazos: tiquete ausente o posterior, CUDE mal formado, concepto, explicación corta, numeración, línea en cero, línea sin código, montos y secretos.
 
@@ -212,7 +223,6 @@ Funciona igual que `buildPosTicket` y comparte con él las partes del XML (`pos-
 | Adquiriente         | agrega `PartyLegalEntity` (FAK42), `TaxLevelCode` y, si se conoce, la dirección fiscal. Correo obligatorio (FAK55). Sin comprador, consumidor final     |
 | Documento comprador | colombianos (11, 12, 13, 31, 91): 3 a 15 dígitos sin ceros a la izquierda. De extranjeros (21, 22, 41, 42, 47, 48, 50): 3 a 20 letras y dígitos (FAK21) |
 | Línea en valor cero | exige `referencePrice`, igual que la nota (FAW01, FAW03)                                                                                                |
-| Tributo por unidad  | la línea no informa `TaxableAmount`; el resumen del documento sí informa las unidades (ver decisión 3)                                                  |
 | QR                  | los mismos campos, con la etiqueta «CUFE:» (§11.7). Tamaño mínimo impreso: 2 cm                                                                         |
 
 ### Decisiones
@@ -251,9 +261,9 @@ Si la DIAN exige el tipo 03 para una caja sin internet, el número y el CUFE imp
 
 ### Hallazgos que también afectan al tiquete
 
-La revisión de este anexo dejó datos nuevos sobre `buildPosTicket` y `buildPosAdjustmentNote`. **No se cambió su comportamiento:** su XML es idéntico al de antes.
+La revisión de este anexo dejó datos nuevos sobre `buildPosTicket` y `buildPosAdjustmentNote`. Solo el primero cambió su XML.
 
-- **Bolsas (DEAU04).** Los ejemplos oficiales son de la factura, pero la regla está escrita igual. Omitir las unidades en la línea quitaría el desvío del §3, punto 7. Propuesto; falta aprobarlo.
+- **Bolsas (DEAU04).** Los ejemplos oficiales son de la factura, pero la regla está escrita igual. Aplicado también al tiquete y a la nota (§2, «Bolsas»).
 - **Tolerancia.** Los dos anexos tienen un apartado, «Holgura en los valores monetarios», que permite un error de ±2.00, y de ±5.00 en el IVA que se aproxima al múltiplo de $10. Con esa holgura, la venta de $72 del §2 pasaría. Pero ni el texto de las reglas ni el validador publicado la aplican: comparan con `round()` sin margen. Se mantiene la validación estricta hasta confirmarlo con el proveedor.
 - **Redondeo.** Los anexos piden aproximar al par (`round-half-to-even`), mientras que las reglas usan `round()` y el motor de impuestos aproxima el 5 hacia arriba (`motor-impuestos.md` §7, pregunta 3).
 - **Código interno (999).** La tabla 13.3.5 vigente de la factura lo admite. Es un buen indicio para el tiquete (§3, punto 10), no una respuesta.

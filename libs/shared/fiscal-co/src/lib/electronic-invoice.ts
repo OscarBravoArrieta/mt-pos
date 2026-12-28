@@ -167,10 +167,7 @@ export function buildElectronicInvoice(
       ...taxes.map(taxTotal),
       legalMonetaryTotal(totals),
       ...lines.map((line, i) =>
-        invoiceLine(line, i, {
-          referencePrice: referencePrices[i],
-          omitUnits: true,
-        }),
+        invoiceLine(line, i, { referencePrice: referencePrices[i] }),
       ),
     ]),
   );

@@ -562,8 +562,8 @@ function checkTotals(
     );
   }
   // DEAU04: suma de las bases del primer TaxTotal de cada línea. Un tributo
-  // por unidad (bolsas) informa unidades, no pesos: no cuenta como base
-  // (ver docs/specs/fiscal.md, «Ambigüedades del anexo»).
+  // por unidad (bolsas) no informa base en la línea, así que no cuenta
+  // (docs/specs/fiscal.md §2, «Bolsas»).
   const firstBases = sum(
     lines.map((line) =>
       sum(

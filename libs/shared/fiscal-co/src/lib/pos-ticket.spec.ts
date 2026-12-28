@@ -289,6 +289,34 @@ describe('buildPosTicket', () => {
     ).toBe('COP');
   });
 
+  it('la base imponible cumple DEAU04 literal: las bolsas no suman unidades', () => {
+    const lines = '/inv:Invoice/cac:InvoiceLine';
+    const total = str(
+      '/inv:Invoice/cac:LegalMonetaryTotal/cbc:TaxExclusiveAmount',
+      doc,
+    );
+    // La tabla del anexo suma el primer TaxTotal de cada línea; la validación,
+    // todos. Sin las unidades de las bolsas, las dos lecturas coinciden.
+    for (const taxes of ['cac:TaxTotal[1]', 'cac:TaxTotal']) {
+      const base = str(
+        `sum(${lines}/${taxes}/cac:TaxSubtotal/cbc:TaxableAmount)`,
+        doc,
+      );
+      expect(Number(base).toFixed(2)).toBe(total);
+    }
+    const bags = `${lines}[4]/cac:TaxTotal/cac:TaxSubtotal`;
+    expect(count(`${bags}/cbc:TaxableAmount`, doc)).toBe(0);
+    expect(str(`${bags}/cbc:TaxAmount`, doc)).toBe('150.00');
+    expect(str(`${bags}/cbc:PerUnitAmount`, doc)).toBe('75.00');
+    // En el resumen sí van las unidades: DEAS05 las exige.
+    expect(
+      str(
+        "/inv:Invoice/cac:TaxTotal/cac:TaxSubtotal[cac:TaxCategory/cac:TaxScheme/cbc:ID='22']/cbc:TaxableAmount",
+        doc,
+      ),
+    ).toBe('2.0000');
+  });
+
   it('numera las líneas y arma descuento, GTIN y precio', () => {
     const ids = nodes('/inv:Invoice/cac:InvoiceLine/cbc:ID', doc).map(
       (node) => node.textContent,

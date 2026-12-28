@@ -201,7 +201,7 @@ export interface PosPerUnitTax {
     readonly quantity: string;
     readonly unitCode: string;
   };
-  /** Unidades gravadas. */
+  /** Unidades gravadas. El XML las informa en el resumen, no en la línea. */
   readonly taxableAmount: string;
   readonly taxAmount: string;
 }

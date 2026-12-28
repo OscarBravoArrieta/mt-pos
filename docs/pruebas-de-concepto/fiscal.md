@@ -73,6 +73,7 @@ CUDE = SHA-384(NumFac + FecFac + HorFac + ValFac + "01" + ValIva + "04" + ValInc
    - Ojo: la DIAN trunca al recalcular, así que truncar también daría un CUDE válido. Se rechaza para detectar el error, no porque truncar falle.
 4. **El comprador debe ser numérico de 1 a 13 dígitos** (`CompanyID`, tipo N, §8.2). Un pasaporte alfanumérico se rechaza en la caja, antes de imprimir; si no, el rechazo llegaría al transmitir, con el cliente ya ido. Cómo se identifica a un comprador extranjero queda como pregunta para el proveedor.
 5. **La hora fiscal se fija en `-05:00`.** Colombia no tiene horario de verano, y el anexo exige la hora de Colombia (§8.2, `IssueTime`). La caja ya bloquea la venta si su reloj difiere del servidor en más de 5 minutos (`specs/protocolo-sync.md`, «Reloj»).
+6. **La contingencia del anexo no es la que supone el diseño (28 dic 2026).** Para una falla del emisor (tipo 07, §15.1) pide un documento físico, transcribirlo después y una carta del representante legal a la DIAN. Hay que saber si una venta sin internet puede transmitirse después como tiquete normal. Detalle y consecuencias en `docs/proveedor-fiscal/evaluacion.md` §4.
 
 ## 5. Revisión fiscal (revisor-fiscal)
 
@@ -98,6 +99,8 @@ CUDE = SHA-384(NumFac + FecFac + HorFac + ValFac + "01" + ValIva + "04" + ValInc
 - **Sin cambio:** un NIT con dígito de verificación pegado sin guion no se puede detectar sin recibir el DV aparte. Se valida cuando el NIT del emisor se configure en el alta del comercio.
 
 ## 6. Pendiente
+
+Las preguntas de esta lista están reunidas, listas para enviar, en `docs/proveedor-fiscal/`: `cuestionario.md` (proveedores), `asesor-tributario.md` y `evaluacion.md` (interno: qué cambia según cada respuesta y tabla para comparar).
 
 - [ ] **Al proveedor:** si el CUDE del POS va con el PIN del software o con la clave técnica (hallazgo 1), y quién es dueño de ese secreto (hallazgo 2). Se suma a las preguntas de `arquitectura.md` §4.
 - [ ] **Al proveedor:** cómo se identifica a un comprador extranjero en el tiquete POS (hallazgo 4), y si el PIN tiene un formato fijo.

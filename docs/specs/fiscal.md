@@ -90,7 +90,7 @@ Todas fallan con `FiscalError` antes de imprimir: un rechazo al transmitir llega
 
 ### Fuera de alcance
 
-- **Contingencia** (`InvoiceTypeCode` 07 u 08, `CustomizationID` 20): espera la respuesta del asesor tributario sobre la numeración en contingencia.
+- **Contingencia** (`InvoiceTypeCode` 07 u 08, `CustomizationID` 20): espera la respuesta del asesor tributario sobre la numeración en contingencia. Lo que pide el anexo (§15) y por qué puede cambiar el flujo sin red: `docs/proveedor-fiscal/evaluacion.md` §4.
 - **Cargos y descuentos del documento** (`AllowanceCharge` global), **moneda extranjera** y **retenciones**.
 - **Persistencia:** guardar el XML como hecho inmutable en la base local y en la nube se diseña con el flujo de venta.
 - **Tributo del emisor:** se admiten 01, 04, ZA y ZZ. DEAJ40 dice que para el emisor se usa 01 o 04, pero solo genera una notificación, no un rechazo; una tienda no responsable de IVA (R-99-PN) informaría ZZ. Se confirma en habilitación.
@@ -109,7 +109,7 @@ El anexo no trae un XML de ejemplo del tiquete POS, solo la tabla de §8.2. Esta
 8. **Contacto del consumidor final.** `cac:Contact` es 1..1 para el adquiriente y el correo es opcional para el consumidor final: se envía el grupo vacío.
 
 9. **Fecha de firma igual a la de emisión (DEAD09e en el tiquete, NAAD09c en la nota).** La DIAN rechaza si `IssueDate` no es la fecha de la firma. La firma la pone el proveedor al recibir el documento: una venta sin internet que se sincroniza al día siguiente quedaría firmada con otra fecha. Es una pregunta para el proveedor (¿con qué fecha firma?) y puede obligar a pasar esos documentos por contingencia.
-10. **Código interno, esquema 999.** §16.9 lo admite, pero la tabla de la nota dice que se rechaza una codificación distinta de UNSPSC o GTIN (NAAZ12). Si la DIAN aplica la tabla, se rechazaría toda línea sin código de barras. Es la pregunta más importante para un minimercado: frutas, verduras y productos a granel no tienen GTIN.
+10. **Código interno, esquema 999.** §16.9 lo admite, pero la tabla de la nota (NAAZ12) y la estructura común de §8.1 (DEAZ13) dicen que se rechaza una codificación distinta de UNSPSC o GTIN. Si la DIAN aplica la tabla, se rechazaría toda línea sin código de barras. Es la pregunta más importante para un minimercado: frutas, verduras y productos a granel no tienen GTIN.
 11. **Correo del emisor (DEAJ71).** La validación del tiquete lo marca como rechazo si no se informa; aquí es opcional. En la nota es solo notificación.
 12. **Beneficios del comprador (DEPD11 a DEPD14).** La validación los marca como obligatorios y la tabla como 0..1. No se envían.
 
@@ -162,7 +162,7 @@ La librería no conoce el tiquete original, solo su referencia. Quien la llame d
 - que el adquiriente es el mismo del tiquete (NABG01);
 - que una anulación (concepto 2) cubre el tiquete completo: la librería no puede detectar una parcial;
 - que la suma de las notas no supera el tiquete, en cantidades y en valor, y que un tiquete anulado no recibe otra nota;
-- que cada caja numera sus notas sin coordinarse con las demás (regla 6). `NumberingRange` exige hoy resolución y vigencia, que el XML de la nota no lleva: falta definir con el proveedor si la DIAN pide autorizar esa numeración;
+- que cada caja numera sus notas sin coordinarse con las demás (regla 6). `NumberingRange` exige hoy resolución y vigencia, que el XML de la nota no lleva: §15.1 habla de «la numeración establecida por el facturador» para las notas, lo que apunta a que no se autoriza; falta confirmarlo con el proveedor;
 - qué hacer si el tiquete original todavía no se ha transmitido: NABG04 rechaza la nota si el CUDE referenciado no existe en la DIAN. La cola debe transmitir primero el tiquete.
 
 ### Ambigüedades del anexo

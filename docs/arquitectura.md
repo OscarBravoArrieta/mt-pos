@@ -241,7 +241,7 @@ El puerto `FiscalGateway` aísla al proveedor elegido: si hay que cambiarlo, la 
 
 **Descartados para esta decisión.** [MATIAS API](https://matias-api.com/) anuncia POS con contingencia, pero opera como software propio del comercio y aclara que no es proveedor tecnológico. Clarisa publica una [API de documento equivalente POS](https://ayuda.clarisa.co/guia-tecnica-para-consumo-api-documento-equivalente-pos/), pero su nombre no aparece en el listado de la DIAN; hay que confirmar con qué razón social está habilitada antes de considerarla.
 
-**Siguiente paso.** Pedir a Bilidox, Habbiles y The Factory HKA una demo técnica con las preguntas de la lista de criterios, empezando por la contingencia con CUDE propio y el precio para el volumen mensual de tiquetes que tengan las tiendas del piloto.
+**Siguiente paso.** Pedir a Bilidox, Habbiles y The Factory HKA una demo técnica con las preguntas de la lista de criterios, empezando por la contingencia con CUDE propio y el precio para el volumen mensual de tiquetes que tengan las tiendas del piloto. El cuestionario, las preguntas para el asesor tributario y la tabla para comparar están en `docs/proveedor-fiscal/` (28 dic 2026).
 
 ## 5. Multi-tenant en Neon: un proyecto por cliente y un plano de control
 

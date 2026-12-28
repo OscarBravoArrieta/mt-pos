@@ -84,7 +84,7 @@ No incluya ningún PIN ni clave real en sus respuestas.
 **2.3 Bolsas plásticas.** El impuesto de bolsas (tributo 22) se cobra por unidad.
 
 - a) ¿Nos comparten un XML aceptado que tenga una línea de bolsas junto a líneas con IVA?
-- b) En la regla DEAU04, ¿las unidades de bolsas se suman a la base imponible del documento? En los ejemplos oficiales de la factura, la línea de bolsas no informa `TaxableAmount`: ¿se puede omitir también en el tiquete?
+- b) En la línea de bolsas no informamos `TaxableAmount`, como en los ejemplos oficiales de la factura, para que DEAU04 no sume las unidades a la base imponible. En el resumen sí informamos las unidades. ¿La DIAN acepta así el tiquete y la nota de ajuste, aunque sea con notificación (DEAX05, NAAX05)?
 
 **2.4 Estructura del XML del tiquete.** ¿Nos comparten un XML de tiquete POS y uno de nota de ajuste, ya aceptados por la DIAN y con los datos anonimizados? Con ellos resolvemos estas dudas:
 

@@ -304,6 +304,34 @@ describe('buildPosAdjustmentNote', () => {
     expect(str(`${reference}/cbc:PriceTypeCode`, doc)).toBe('1');
   });
 
+  it('la base imponible cumple NAAU04 literal: las bolsas no suman unidades', () => {
+    const lines = '/cn:CreditNote/cac:CreditNoteLine';
+    const total = str(
+      '/cn:CreditNote/cac:LegalMonetaryTotal/cbc:TaxExclusiveAmount',
+      doc,
+    );
+    // La tabla del anexo suma el primer TaxTotal de cada línea; la validación,
+    // todos. Sin las unidades de las bolsas, las dos lecturas coinciden.
+    for (const taxes of ['cac:TaxTotal[1]', 'cac:TaxTotal']) {
+      const base = str(
+        `sum(${lines}/${taxes}/cac:TaxSubtotal/cbc:TaxableAmount)`,
+        doc,
+      );
+      expect(Number(base).toFixed(2)).toBe(total);
+    }
+    const bags = `${lines}[3]/cac:TaxTotal/cac:TaxSubtotal`;
+    expect(count(`${bags}/cbc:TaxableAmount`, doc)).toBe(0);
+    expect(str(`${bags}/cbc:TaxAmount`, doc)).toBe('150.00');
+    expect(str(`${bags}/cbc:PerUnitAmount`, doc)).toBe('75.00');
+    // En el resumen sí van las unidades: NAAS05 las exige.
+    expect(
+      str(
+        "/cn:CreditNote/cac:TaxTotal/cac:TaxSubtotal[cac:TaxCategory/cac:TaxScheme/cbc:ID='22']/cbc:TaxableAmount",
+        doc,
+      ),
+    ).toBe('2.0000');
+  });
+
   it('el QR lleva los campos de la nota y la URL de sts:QRCode, que apunta al tiquete (NAAB36)', () => {
     const url = str('//sts:DianExtensions/sts:QRCode', doc);
     expect(url).toBe(

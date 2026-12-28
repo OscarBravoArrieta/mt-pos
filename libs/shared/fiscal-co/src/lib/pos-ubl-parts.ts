@@ -572,10 +572,10 @@ export function paymentMeans(payments: readonly PosPayment[]): XmlElement[] {
   );
 }
 
-function taxSubtotal(tax: CheckedTax, omitUnits: boolean): XmlElement {
+function taxSubtotal(tax: CheckedTax, inLine: boolean): XmlElement {
   const perUnit = tax.kind === 'perUnit';
   return el('cac:TaxSubtotal', null, [
-    perUnit && omitUnits ? null : amount('cbc:TaxableAmount', tax.taxable.text),
+    perUnit && inLine ? null : amount('cbc:TaxableAmount', tax.taxable.text),
     amount('cbc:TaxAmount', tax.amount.text),
     perUnit && tax.baseUnitMeasure
       ? el(
@@ -594,15 +594,24 @@ function taxSubtotal(tax: CheckedTax, omitUnits: boolean): XmlElement {
   ]);
 }
 
-function buildTaxTotal(group: TaxGroup, omitUnits: boolean): XmlElement {
+function buildTaxTotal(group: TaxGroup, inLine: boolean): XmlElement {
   return el('cac:TaxTotal', null, [
     amount('cbc:TaxAmount', group.amount.text),
-    ...group.subtotals.map((tax) => taxSubtotal(tax, omitUnits)),
+    ...group.subtotals.map((tax) => taxSubtotal(tax, inLine)),
   ]);
 }
 
+/** `TaxTotal` del resumen del documento. Informa las unidades (DEAS05). */
 export const taxTotal = (group: TaxGroup): XmlElement =>
   buildTaxTotal(group, false);
+
+/**
+ * `TaxTotal` de una línea. Un tributo por unidad (bolsas) no informa
+ * `TaxableAmount`: DEAU04, NAAU04 y FAU04 sumarían las unidades como pesos. Su
+ * ausencia es solo una notificación (`docs/specs/fiscal.md` §2, «Bolsas»).
+ */
+export const lineTaxTotal = (group: TaxGroup): XmlElement =>
+  buildTaxTotal(group, true);
 
 /** Descuento de la línea que afecta la base gravable. */
 export function lineDiscount(line: CheckedLine): XmlElement | null {
@@ -713,18 +722,12 @@ export function pricingReference(
 export interface InvoiceLineOptions {
   /** Valor comercial de una línea en cero. */
   readonly referencePrice?: Dec;
-  /**
-   * No informa `TaxableAmount` en los tributos por unidad de la línea. Así los
-   * ejemplos oficiales de la factura cumplen FAU04, que suma esa base
-   * (`docs/specs/fiscal.md` §6).
-   */
-  readonly omitUnits?: boolean;
 }
 
 export function invoiceLine(
   line: CheckedLine,
   index: number,
-  { referencePrice, omitUnits = false }: InvoiceLineOptions = {},
+  { referencePrice }: InvoiceLineOptions = {},
 ): XmlElement {
   return el('cac:InvoiceLine', null, [
     el('cbc:ID', null, String(index + 1)),
@@ -732,7 +735,7 @@ export function invoiceLine(
     amount('cbc:LineExtensionAmount', line.lineExtension.text),
     pricingReference(referencePrice),
     lineDiscount(line),
-    ...line.taxTotals.map((group) => buildTaxTotal(group, omitUnits)),
+    ...line.taxTotals.map(lineTaxTotal),
     lineItem(line),
     linePrice(line),
   ]);

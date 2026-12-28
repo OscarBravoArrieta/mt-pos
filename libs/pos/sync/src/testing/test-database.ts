@@ -32,6 +32,7 @@ const MIGRATIONS = [
   '013-pos-stale-last-detection.sql',
   '014-pos-print-queue.sql',
   '015-pos-printers.sql',
+  '016-pos-print-job-label.sql',
 ];
 const SCHEMA = MIGRATIONS.map((file) =>
   readFileSync(

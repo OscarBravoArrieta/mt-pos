@@ -108,6 +108,9 @@ Las preguntas de esta lista están reunidas, listas para enviar, en `docs/provee
 - [x] **Paso 2a** (28 dic 2026): XML UBL del tiquete POS (`buildPosTicket`) con `cbc:UUID` y `@schemeName = CUDE-SHA384`, y el contenido completo del QR (§14.3). Diseño, validaciones y ambigüedades del anexo en `docs/specs/fiscal.md`.
 - [ ] **Al proveedor y en habilitación:** las ambigüedades del XML (`docs/specs/fiscal.md` §3): namespace y forma de `FabricanteSoftware` e `InformacionCajaVenta` (la tabla se contradice sobre `PuntoVenta`), etiqueta «CUDE:» del QR, literales con tilde, DEAV06 sin descuento y DEAU04 con bolsas.
 - [ ] **Al proveedor y en habilitación:** cómo aplica la DIAN `round()` en DEAX07 y DEAS07. Un impuesto bien redondeado puede rechazarse ($72 con IVA 19 % incluido); antes de conectar el XML a la venta hay que decidir qué hace la caja en ese caso (`docs/specs/fiscal.md` §2).
+- [x] **Factura electrónica** (28 dic 2026): XML y CUFE (`buildElectronicInvoice`), según el anexo de factura v1.9; reproduce el ejemplo oficial de §11.2.1. Diseño, decisiones y hallazgos en `docs/specs/fiscal.md` §6.
+- [ ] **Al proveedor y al asesor:** si una factura emitida sin red vale como tipo 01 o debe ir por contingencia (tipo 03). Bloquea la factura sin red (`docs/specs/fiscal.md` §6).
+- [ ] **Al proveedor:** si la DIAN aplica la holgura de ±2.00 que declaran los dos anexos (`docs/specs/fiscal.md` §6).
 - [ ] **Paso 2b:** `FiscalGateway` contra el proveedor elegido.
 - [ ] **Tributos pendientes en el XML:** ICA (03), IBUA (34) y retenciones; y la columna `Tax.dianCode` con el flujo de venta.
 - [ ] **Almacén del secreto en la caja:** columna cifrada en la base local. Lo sincroniza el backend desde el secret manager, nunca desde la interfaz.

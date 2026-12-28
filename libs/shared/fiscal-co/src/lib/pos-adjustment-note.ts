@@ -20,20 +20,16 @@ import {
   CORRECTION_CODES,
   CREDIT_NOTE_NAMESPACES,
   CURRENCY,
-  NIT_SCHEME_NAME,
-  NO_TAX_LEVEL,
   NOTE_CUSTOMIZATION_ID,
   NOTE_PROFILE_ID,
   NOTE_TYPE_CODE,
   POS_INVOICE_TYPE_CODE,
-  REFERENCE_PRICE_TYPE_CODE,
   UBL_VERSION,
 } from './dian-codes';
 import { dianQrUrl } from './dian-qr';
 import { FiscalError } from './fiscal-error';
 import type {
   PosAdjustmentNoteDocument,
-  PosNoteLine,
   PosOriginalTicket,
 } from './pos-adjustment-note-types';
 import { posTicketQrText } from './pos-qr-text';
@@ -42,12 +38,13 @@ import {
   type CheckedLine,
   code,
   type Dec,
-  price,
   text,
 } from './pos-ticket-validation';
 import {
   amount,
+  buyerTaxLevel,
   checkBuyer,
+  checkReferencePrice,
   checkSecrets,
   COUNTER,
   customerParty,
@@ -60,6 +57,7 @@ import {
   paymentMeans,
   type PosDocumentSecrets,
   PREFIX,
+  pricingReference,
   supplierParty,
   taxLevelCode,
   taxTotal,
@@ -181,7 +179,12 @@ export function buildPosAdjustmentNote(
         ]),
       ]),
       supplierParty(doc.issuer, issuerNit, prefix),
-      customerParty(buyer, buyerTaxLevel(doc.buyer)),
+      customerParty(buyer, {
+        // NAAK26: con NIT no se supone nada; se exige.
+        taxLevel:
+          buyerTaxLevel(doc.buyer) ??
+          taxLevelCode(doc.buyer?.taxLevelCodes, 'buyer.taxLevelCodes'),
+      }),
       ...paymentMeans(doc.payments),
       ...taxes.map(taxTotal),
       legalMonetaryTotal(totals),
@@ -204,17 +207,6 @@ export function buildPosAdjustmentNote(
   });
 
   return { xml, cude, qrText };
-}
-
-/**
- * NAAK26. `R-99-PN` para el consumidor final y para quien se identifica sin
- * NIT. Con NIT no se supone nada: puede ser, p. ej., gran contribuyente.
- */
-function buyerTaxLevel(buyer: PosAdjustmentNoteDocument['buyer']): string {
-  if (buyer?.taxLevelCodes == null && buyer?.idType !== NIT_SCHEME_NAME) {
-    return NO_TAX_LEVEL;
-  }
-  return taxLevelCode(buyer.taxLevelCodes, 'buyer.taxLevelCodes');
 }
 
 function checkOriginal(
@@ -244,30 +236,6 @@ function checkOriginal(
   };
 }
 
-/** NAAW01 y NAAW03: precio de referencia si, y solo si, la línea vale cero. */
-function checkReferencePrice(
-  input: PosNoteLine,
-  line: CheckedLine,
-  field: string,
-): Dec | undefined {
-  const isFree = line.lineExtension.fixed === 0n;
-  if (input.referencePrice == null) {
-    if (!isFree) return undefined;
-    throw new FiscalError(
-      'INVALID_LINE',
-      `${field}: una línea en cero necesita el valor comercial del producto (NAAW01)`,
-    );
-  }
-  const reference = price(input.referencePrice, field);
-  if (!isFree || reference.fixed === 0n) {
-    throw new FiscalError(
-      'INVALID_LINE',
-      `${field}: solo va en una línea en cero y debe ser mayor que cero (NAAV06, NAAW03)`,
-    );
-  }
-  return reference;
-}
-
 /**
  * En `CreditNoteLine`, a diferencia de `InvoiceLine`, el XSD pone los tributos
  * antes del descuento.
@@ -281,14 +249,7 @@ function creditNoteLine(
     el('cbc:ID', null, String(index + 1)),
     el('cbc:CreditedQuantity', { unitCode: line.unitCode }, line.quantity.text),
     amount('cbc:LineExtensionAmount', line.lineExtension.text),
-    referencePrice === undefined
-      ? null
-      : el('cac:PricingReference', null, [
-          el('cac:AlternativeConditionPrice', null, [
-            amount('cbc:PriceAmount', referencePrice.text),
-            el('cbc:PriceTypeCode', null, REFERENCE_PRICE_TYPE_CODE),
-          ]),
-        ]),
+    pricingReference(referencePrice),
     ...line.taxTotals.map(taxTotal),
     lineDiscount(line),
     lineItem(line),

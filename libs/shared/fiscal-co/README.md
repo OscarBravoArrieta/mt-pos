@@ -1,6 +1,6 @@
 # shared-fiscal-co
 
-Fiscal Colombia: XML UBL del tiquete POS electrónico (documento equivalente) y de su nota de ajuste, CUDE, huella del software y QR de la DIAN. Es TypeScript puro (`platform:agnostic`): da el mismo resultado en la caja, sin red, y en el backend.
+Fiscal Colombia: XML UBL del tiquete POS electrónico (documento equivalente), de su nota de ajuste y de la factura electrónica de venta, CUDE y CUFE, huella del software y QR de la DIAN. Es TypeScript puro (`platform:agnostic`): da el mismo resultado en la caja, sin red, y en el backend.
 
 ```ts
 import {
@@ -42,6 +42,15 @@ Para corregir o anular un tiquete emitido, `buildPosAdjustmentNote` arma la nota
 
 ```ts
 const note = buildPosAdjustmentNote(noteDocument, secrets);
+```
+
+Si el cliente pide factura, `buildElectronicInvoice` arma la factura electrónica. Usa el rango de facturación y su clave técnica, y exige el correo del emisor y del comprador:
+
+```ts
+const { xml, cufe, qrText } = buildElectronicInvoice(invoiceDocument, {
+  softwarePin: FiscalSecret.softwarePin(pin),
+  technicalKey: FiscalSecret.technicalKey(rangeTechnicalKey),
+});
 ```
 
 - Los valores son strings decimales, nunca `number`: montos con hasta 2 decimales, cantidades hasta 4, precio unitario hasta 6 y tarifas hasta 4 (con 2 significativos).

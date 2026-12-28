@@ -76,7 +76,11 @@ export function computeCude(doc: CudeDocument, secret: FiscalSecret): string {
  * Cadena que entra al hash. Contiene el secreto: no se exporta desde la
  * librería; existe aparte solo para probarla contra el ejemplo del anexo.
  */
-export function buildCudeSeed(doc: CudeDocument, secret: FiscalSecret): string {
+export function buildCudeSeed(
+  doc: CudeDocument,
+  secret: FiscalSecret,
+  buyerIdPattern: RegExp = BUYER_ID_PATTERN,
+): string {
   const taxes: unknown = doc.taxes;
   if (typeof taxes !== 'object' || taxes === null) {
     throw new FiscalError(
@@ -97,7 +101,7 @@ export function buildCudeSeed(doc: CudeDocument, secret: FiscalSecret): string {
     amount(doc.taxes.ica, 'taxes.ica'),
     amount(doc.payableAmount, 'payableAmount'),
     identification(doc.issuerNit, 'issuerNit', NIT_PATTERN),
-    identification(doc.buyerId, 'buyerId', BUYER_ID_PATTERN),
+    identification(doc.buyerId, 'buyerId', buyerIdPattern),
     secret.reveal(),
     environmentCode(doc.environment),
   ].join('');

@@ -8,3 +8,5 @@ export * from './lib/layout';
 export * from './lib/receipt';
 export * from './lib/hardware-port';
 export * from './lib/hardware-bridge';
+export * from './lib/print-queue';
+export * from './lib/print-queue-bridge';

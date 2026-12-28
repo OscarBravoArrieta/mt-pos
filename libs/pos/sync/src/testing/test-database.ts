@@ -30,6 +30,7 @@ const MIGRATIONS = [
   '011-pos-scale-formats-pending.sql',
   '012-pos-pending-charge.sql',
   '013-pos-stale-last-detection.sql',
+  '014-pos-print-queue.sql',
 ];
 const SCHEMA = MIGRATIONS.map((file) =>
   readFileSync(

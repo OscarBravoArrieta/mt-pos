@@ -12,9 +12,10 @@
 import { app, BrowserWindow, ipcMain, safeStorage, session } from 'electron';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { PrinterConfig } from '@mt-pos/pos-hardware';
+import { type PrinterConfig, PrintQueue } from '@mt-pos/pos-hardware';
 import { DesktopHardware } from './hardware/desktop-hardware';
 import { registerHardwareIpc } from './hardware/hardware-ipc';
+import { registerPrintQueueIpc } from './hardware/print-queue-ipc';
 import { loadPrinterConfig } from './hardware/printer-config';
 import { createSenderPolicy, devServerUrl } from './hardware/sender-policy';
 import { createTcpTransport } from './hardware/tcp-transport';
@@ -88,6 +89,21 @@ function loadPrinters(): PrinterConfig[] {
 }
 
 let desktopSync: DesktopSync | null = null;
+let printQueue: PrintQueue | null = null;
+
+/** Cuánto espera el cierre a un envío en curso. */
+const PRINT_STOP_MS = 3_000;
+
+/**
+ * Detiene la cola antes de cerrar la base. Si un envío no termina a tiempo, se
+ * cierra igual: ese trabajo queda «por revisar» en el próximo arranque.
+ */
+async function stopPrintQueue(): Promise<void> {
+  await Promise.race([
+    printQueue?.stop(),
+    new Promise((resolve) => setTimeout(resolve, PRINT_STOP_MS)),
+  ]);
+}
 
 void app.whenReady().then(async () => {
   // La caja no pide cámara, micrófono, USB ni otros permisos del navegador.
@@ -113,6 +129,22 @@ void app.whenReady().then(async () => {
   registerSyncIpc(ipcMain, desktopSync.service, (event) =>
     senders.isTrusted(event),
   );
+  if (desktopSync.db) {
+    printQueue = new PrintQueue({
+      db: desktopSync.db,
+      hardware,
+      schedule: (run, ms) => {
+        const handle = setTimeout(run, ms);
+        handle.unref();
+        return { cancel: () => clearTimeout(handle) };
+      },
+      onError: (error) => console.error('[impresión]', error),
+    });
+    void printQueue.start();
+  }
+  registerPrintQueueIpc(ipcMain, printQueue, (event) =>
+    senders.isTrusted(event),
+  );
   createMainWindow();
 
   app.on('activate', () => {
@@ -129,7 +161,9 @@ app.on('will-quit', (event) => {
   // La base local se cierra cuando termina el ciclo de sync en curso; luego sí
   // se sale (la segunda vez ya no hay nada que esperar).
   event.preventDefault();
-  void sync.stop().finally(() => app.quit());
+  void stopPrintQueue()
+    .then(() => sync.stop())
+    .finally(() => app.quit());
 });
 
 app.on('window-all-closed', () => {

@@ -11,7 +11,8 @@ Recorre el camino real: una página que hace de Angular, el preload compilado, e
 ```bash
 npx nx build app-pos-desktop
 npx esbuild tools/hardware-poc/electron-smoke.ts --bundle --platform=node \
-  --format=cjs --external:electron --tsconfig=tsconfig.base.json \
+  --format=cjs --external:electron --external:better-sqlite3-multiple-ciphers \
+  --tsconfig=tsconfig.base.json \
   --outfile=tmp/hardware-poc/electron-smoke.cjs
 npx electron tmp/hardware-poc/electron-smoke.cjs
 ```
@@ -32,7 +33,7 @@ Escucha como una impresora de red y muestra cada tiquete como texto, con el cont
 npx tsx --tsconfig tsconfig.base.json tools/hardware-poc/print-sample.ts <host> [puerto=9100] [perfil] [--cajon]
 ```
 
-Perfiles: `generic-80mm` (por defecto), `generic-58mm`, `generic-80mm-raster-qr` y `generic-58mm-raster-qr`; los dos últimos imprimen el QR como imagen, para impresoras sin QR nativo. Funciona igual con una impresora de red real y con la impresora virtual. `--cajon` agrega el pulso del cajón.
+Perfiles: `generic-80mm` (por defecto), `generic-58mm`, `generic-80mm-raster-qr` y `generic-58mm-raster-qr`; los dos últimos imprimen el QR como imagen, para impresoras sin QR nativo. Funciona igual con una impresora de red real y con la impresora virtual. `--cajon` abre además el cajón.
 
 ## Configuración de impresoras en el escritorio
 

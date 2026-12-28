@@ -7,7 +7,11 @@
  * local no abre, se informa y no se crea otra (offline.md §6).
  */
 import { join } from 'node:path';
-import { type FetchLike, SyncRunner } from '@mt-pos/pos-sync';
+import {
+  type FetchLike,
+  type LocalDatabase,
+  SyncRunner,
+} from '@mt-pos/pos-sync';
 import {
   getOrCreateDatabaseKey,
   type SecretStorage,
@@ -38,6 +42,8 @@ export interface DesktopSyncOptions {
 
 export interface DesktopSync {
   readonly service: DesktopSyncService;
+  /** Base local abierta, para la cola de impresión; `null` si no abrió. */
+  readonly db: LocalDatabase | null;
   /** Espera el ciclo en curso y cierra la base local. */
   stop(): Promise<void>;
 }
@@ -62,6 +68,7 @@ export async function startDesktopSync(
     console.error('[sync] la base local no abrió:', error);
     return {
       service: unavailableSync('local-db'),
+      db: null,
       stop: async () => undefined,
     };
   }
@@ -80,6 +87,7 @@ export async function startDesktopSync(
   if (!url) {
     return {
       service: unavailableSync('not-configured'),
+      db: local.db,
       stop: async () => local.close(),
     };
   }
@@ -112,6 +120,7 @@ export async function startDesktopSync(
       status: () => runner.status(),
       pair: (code) => runner.pair(code),
     },
+    db: local.db,
     stop: async () => {
       await runner.stop();
       local.close();

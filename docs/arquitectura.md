@@ -161,7 +161,7 @@ La app Angular nunca habla con un dispositivo directamente. Llama a `HardwarePor
     - la pantalla de venta con el lector como teclado;
     - si una etiqueta de precio debe cobrar exactamente el precio impreso (hoy nunca más, a veces unos pesos menos): exige que la línea lleve un precio distinto del de catálogo; que el asesor tributario confirme también la lectura del Estatuto del Consumidor;
     - que app-admin exija un PLU numérico, que quepa en el formato y no se repita.
-- **Cola de impresión local** con reintentos. Las comandas se enrutan por estación (cocina, bar) según la categoría del producto. Si una impresora de cocina falla, la comanda sigue visible en la pantalla de cocina.
+- **Cola de impresión local** con reintentos (`docs/specs/hardware.md` §4). Las comandas se enrutan por estación (cocina, bar) según la categoría del producto. Si una impresora de cocina falla, la comanda sigue visible en la pantalla de cocina.
 - **Datáfono en el MVP: no integrado.** El cajero registra el pago con tarjeta y el número de aprobación. La integración con los adquirentes requiere acuerdos comerciales y certificación, así que va en la fase 2.
 
 Antes de cerrar el MVP hay que definir una lista corta de hardware certificado (2 impresoras, 1 cajón, 1 lector, 1 báscula de etiqueta) y probar contra equipos reales.

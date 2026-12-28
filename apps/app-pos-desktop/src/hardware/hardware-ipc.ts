@@ -12,13 +12,11 @@ import {
   toBridgeError,
 } from '@mt-pos/pos-hardware';
 
-export function registerHardwareIpc(
-  ipcMain: Pick<IpcMain, 'handle'>,
-  hardware: HardwarePort,
-  /** Solo las ventanas de la caja pueden imprimir. */
+/** Solo las ventanas de la caja pasan, y los errores cruzan sin detalle. */
+export function createHardwareGuard(
   isTrustedSender: (event: IpcMainInvokeEvent) => boolean,
-): void {
-  const guard = async <T>(
+) {
+  return async <T>(
     event: IpcMainInvokeEvent,
     run: () => Promise<T>,
   ): Promise<BridgeResult<T>> => {
@@ -34,6 +32,15 @@ export function registerHardwareIpc(
       return toBridgeError(error);
     }
   };
+}
+
+export function registerHardwareIpc(
+  ipcMain: Pick<IpcMain, 'handle'>,
+  hardware: HardwarePort,
+  /** Solo las ventanas de la caja pueden imprimir. */
+  isTrustedSender: (event: IpcMainInvokeEvent) => boolean,
+): void {
+  const guard = createHardwareGuard(isTrustedSender);
 
   ipcMain.handle(HARDWARE_IPC.listPrinters, (event) =>
     guard(event, () => hardware.listPrinters()),

@@ -38,15 +38,13 @@ export interface ReceiptDocument {
   readonly qr?: string;
 }
 
-export interface RenderOptions {
-  /** Pulso al cajón al final (venta en efectivo). */
-  readonly openDrawer?: boolean;
-}
-
+/**
+ * El tiquete no lleva el pulso del cajón: va a la cola de impresión, que
+ * reintenta. El cajón se abre aparte, una sola vez, con `drawerPulseBytes`.
+ */
 export function renderReceipt(
   doc: ReceiptDocument,
   profile: PrinterProfile,
-  options: RenderOptions = {},
 ): Uint8Array {
   const width = profile.charsPerLine;
   const out = new EscPosBuilder(profile).init();
@@ -93,6 +91,5 @@ export function renderReceipt(
     out.qr(doc.qr, { moduleSize: profile.paperWidthMm === 58 ? 4 : 6 }).line();
   }
   out.align('left').feed(2);
-  if (options.openDrawer) out.drawerPulse();
   return out.cut().build();
 }

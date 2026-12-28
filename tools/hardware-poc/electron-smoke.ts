@@ -4,18 +4,25 @@
 //
 // Requiere `npx nx build app-pos-desktop` (usa el preload compilado). Ver README.
 import { app, BrowserWindow, ipcMain } from 'electron';
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   GENERIC_58MM,
   GENERIC_58MM_RASTER_QR,
   GENERIC_80MM,
   type PrinterConfig,
+  type PrintJobInfo,
+  PrintQueue,
   qrRasterImage,
   renderReceipt,
   drawerPulseBytes,
 } from '@mt-pos/pos-hardware';
 import { DesktopHardware } from '../../apps/app-pos-desktop/src/hardware/desktop-hardware';
 import { registerHardwareIpc } from '../../apps/app-pos-desktop/src/hardware/hardware-ipc';
+import { registerPrintQueueIpc } from '../../apps/app-pos-desktop/src/hardware/print-queue-ipc';
+import { openEncryptedLocalDatabase } from '../../apps/app-pos-desktop/src/local-db/open-local-database';
 import { createSenderPolicy } from '../../apps/app-pos-desktop/src/hardware/sender-policy';
 import { createTcpTransport } from '../../apps/app-pos-desktop/src/hardware/tcp-transport';
 import { SAMPLE_RECEIPT } from './sample-receipt';
@@ -28,6 +35,7 @@ interface Check {
   ok: boolean;
   detail: string;
 }
+const keyHex = randomBytes(32).toString('hex');
 const checks: Check[] = [];
 const check = (name: string, ok: boolean, detail = '') =>
   checks.push({ name, ok, detail });
@@ -90,15 +98,44 @@ async function main() {
   ];
   const shellUrl = 'data:text/html,<title>caja</title>';
   const senders = createSenderPolicy((url) => url === shellUrl);
-  registerHardwareIpc(
+  const hardware = new DesktopHardware({
+    printers,
+    transports: { network: createTcpTransport() },
+    timeoutMs: 3000,
+  });
+  registerHardwareIpc(ipcMain, hardware, (event) => senders.isTrusted(event));
+
+  // Cola de impresión sobre la base local cifrada, como en main.ts.
+  const dataDir = mkdtempSync(join(tmpdir(), 'mt-pos-cola-'));
+  const openQueue = () => {
+    const local = openEncryptedLocalDatabase({
+      path: join(dataDir, 'caja.db'),
+      keyHex,
+      migrationsDir: join(process.cwd(), 'libs/pos/local-db/migrations'),
+    });
+    const queue = new PrintQueue({
+      db: local.db,
+      hardware,
+      schedule: (run, ms) => {
+        const handle = setTimeout(run, ms);
+        return { cancel: () => clearTimeout(handle) };
+      },
+    });
+    return { local, queue };
+  };
+  let current = openQueue();
+  // Delega en la cola abierta: la prueba la reinicia.
+  registerPrintQueueIpc(
     ipcMain,
-    new DesktopHardware({
-      printers,
-      transports: { network: createTcpTransport() },
-      timeoutMs: 3000,
-    }),
+    {
+      enqueue: (job) => current.queue.enqueue(job),
+      list: () => current.queue.list(),
+      retry: (id) => current.queue.retry(id),
+      dismiss: (id) => current.queue.dismiss(id),
+    },
     (event) => senders.isTrusted(event),
   );
+  await current.queue.start();
 
   const webPreferences = {
     preload: PRELOAD,
@@ -135,9 +172,7 @@ async function main() {
   );
 
   // 2. Tiquete de 80 mm con cajón, enviado desde la página.
-  const receipt80 = renderReceipt(SAMPLE_RECEIPT, GENERIC_80MM, {
-    openDrawer: true,
-  });
+  const receipt80 = renderReceipt(SAMPLE_RECEIPT, GENERIC_80MM);
   const printed = await inPage<{ ok: boolean }>(
     window,
     `window.mtPosHardware.print('caja', ${bytesLiteral(receipt80)})`,
@@ -161,8 +196,8 @@ async function main() {
     job80?.ticket.qrPrinted[0] ?? '',
   );
   check(
-    'Corte y pulso de cajón',
-    job80?.ticket.cuts === 1 && job80.ticket.drawerPulses === 1,
+    'Corte sin pulso de cajón (va aparte)',
+    job80?.ticket.cuts === 1 && job80.ticket.drawerPulses === 0,
   );
   check('Sin bytes desconocidos', job80?.ticket.unknown.length === 0);
 
@@ -332,6 +367,80 @@ async function main() {
     messages.join(' | '),
   );
 
+  // 9b. Cola persistente: la impresora está apagada, la caja se reinicia y el
+  // tiquete sale una sola vez cuando la impresora vuelve.
+  type ListResult = { ok: boolean; value: PrintJobInfo[] };
+  const list80 = () =>
+    inPage<ListResult>(window, `window.mtPosPrintQueue.list()`);
+  const until = async (done: () => Promise<boolean>) => {
+    const limit = Date.now() + 15_000;
+    while (Date.now() < limit) {
+      if (await done()) return true;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return false;
+  };
+  const port80 = virtual80.port;
+  await virtual80.close();
+  const queued = await inPage<Result>(
+    window,
+    `window.mtPosPrintQueue.enqueue({ printerId: 'caja', kind: 'RECEIPT', bytes: ${bytesLiteral(receipt80)} })`,
+  );
+  const tried = await until(async () => {
+    const [job] = (await list80()).value;
+    return job?.status === 'PENDING' && job.errorKind === 'offline';
+  });
+  check('Cola: impresora apagada → pendiente', queued.ok && tried);
+
+  await current.queue.stop();
+  current.local.close();
+  const revived = await startVirtualPrinter({ port: port80, width: 48 });
+  current = openQueue();
+  await current.queue.start();
+  const emptied = await until(async () => (await list80()).value.length === 0);
+  const [queuedJob] = revived.jobs;
+  check(
+    'Cola: tras reiniciar la caja, el tiquete sale una vez y completo',
+    emptied &&
+      revived.jobs.length === 1 &&
+      Buffer.from(queuedJob.bytes).equals(Buffer.from(receipt80)),
+    `${revived.jobs.length} trabajo(s)`,
+  );
+
+  revived.behavior = 'reset';
+  await inPage(
+    window,
+    `window.mtPosPrintQueue.enqueue({ printerId: 'caja', kind: 'RECEIPT', bytes: ${bytesLiteral(receipt80)} })`,
+  );
+  const review = await until(async () => {
+    const [job] = (await list80()).value;
+    return job?.status === 'FAILED' && job.errorKind === 'uncertain';
+  });
+  revived.behavior = 'normal';
+  const [doubtful] = (await list80()).value;
+  check('Cola: conexión cortada → por revisar, sin repetirse', review);
+  const retried = await inPage<Result & { value?: boolean }>(
+    window,
+    `window.mtPosPrintQueue.retry('${doubtful?.id}')`,
+  );
+  const reprinted = await until(async () => revived.jobs.length === 2);
+  check('Cola: el cajero la reimprime', retried.value === true && reprinted);
+  const deniedQueue = await inPage<Result>(
+    intruder,
+    `window.mtPosPrintQueue.list()`,
+  );
+  const badJob = await inPage<Result>(
+    window,
+    `window.mtPosPrintQueue.enqueue({ printerId: 'caja', kind: 'DRAWER', bytes: new Uint8Array([1]) })`,
+  );
+  check(
+    'Cola: ventana no autorizada y trabajo inválido → rechazados',
+    deniedQueue.kind === 'invalid' && badJob.kind === 'invalid',
+  );
+  await current.queue.stop();
+  current.local.close();
+  rmSync(dataDir, { recursive: true, force: true });
+
   // 10. La ventana de la caja, si llega a otra página, pierde el acceso.
   await window.loadURL('data:text/html,<title>evil</title>');
   const navigated = await inPage<Result>(
@@ -356,7 +465,7 @@ async function main() {
     `\n${passed} de ${checks.length}: ${passed === checks.length ? 'PRUEBA SUPERADA' : 'PRUEBA FALLIDA'}`,
   );
   await Promise.all([
-    virtual80.close(),
+    revived.close(),
     virtual58.close(),
     virtualRaster.close(),
   ]);

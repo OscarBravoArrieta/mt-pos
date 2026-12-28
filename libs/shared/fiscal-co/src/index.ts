@@ -15,6 +15,12 @@ export { FiscalError, type FiscalErrorCode } from './lib/fiscal-error';
 export { FiscalSecret } from './lib/fiscal-secret';
 export { isValidNitCheckDigit, nitCheckDigit } from './lib/nit';
 export {
+  buildPosTicket,
+  type PosTicket,
+  type PosTicketSecrets,
+} from './lib/pos-ticket';
+export type * from './lib/pos-ticket-types';
+export {
   computeSoftwareSecurityCode,
   type SoftwareSecurityCodeInput,
 } from './lib/software-security-code';

@@ -1,4 +1,8 @@
 import type {
+  DrawerOpenedEvent,
+  DrawerOpenedPayload,
+} from './events/drawer-opened';
+import type {
   SaleCompletedEvent,
   SaleCompletedPayload,
 } from './events/sale-completed';
@@ -27,6 +31,15 @@ describe('contrato del evento de sync', () => {
   it('el evento enviado es el borrador más localSeq', () => {
     expectTypeOf<SyncEvent>().toExtend<SyncEventDraft>();
     expectTypeOf<SyncEvent['localSeq']>().toEqualTypeOf<number>();
+  });
+});
+
+describe('evento DrawerOpened', () => {
+  it('su payload es JSON y el tipo de evento es literal', () => {
+    expectTypeOf<DrawerOpenedPayload>().toExtend<JsonValue>();
+    expectTypeOf<
+      DrawerOpenedEvent['eventType']
+    >().toEqualTypeOf<'DrawerOpened'>();
   });
 });
 

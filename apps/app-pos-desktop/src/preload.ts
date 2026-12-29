@@ -9,6 +9,9 @@
  */
 import { contextBridge, ipcRenderer } from 'electron';
 import {
+  CASH_DRAWER_BRIDGE_KEY,
+  CASH_DRAWER_IPC,
+  type CashDrawerPort,
   HARDWARE_BRIDGE_KEY,
   HARDWARE_IPC,
   type HardwareBridge,
@@ -52,6 +55,13 @@ const printerAdmin: PrinterAdminPort = {
 };
 
 contextBridge.exposeInMainWorld(PRINTER_ADMIN_BRIDGE_KEY, printerAdmin);
+
+const cashDrawer: CashDrawerPort = {
+  users: () => ipcRenderer.invoke(CASH_DRAWER_IPC.users),
+  open: (request) => ipcRenderer.invoke(CASH_DRAWER_IPC.open, request),
+};
+
+contextBridge.exposeInMainWorld(CASH_DRAWER_BRIDGE_KEY, cashDrawer);
 
 const sync: SyncBridge = {
   status: () => ipcRenderer.invoke(SYNC_IPC.status),

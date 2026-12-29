@@ -3,6 +3,7 @@
 export * from './lib/text-encoding';
 export * from './lib/printer-profile';
 export * from './lib/escpos';
+export * from './lib/escpos-guard';
 export * from './lib/raster-qr';
 export * from './lib/layout';
 export * from './lib/receipt';
@@ -12,3 +13,4 @@ export * from './lib/print-queue';
 export * from './lib/print-queue-bridge';
 export * from './lib/printer-store';
 export * from './lib/printer-admin';
+export * from './lib/cash-drawer';

@@ -41,3 +41,9 @@ export {
   type SessionClock,
   type SignInErrorCode,
 } from './lib/cashier-session';
+// Registro de una apertura del cajón sin venta, antes de enviar el pulso.
+export {
+  DrawerOpeningError,
+  recordDrawerOpening,
+  type DrawerOpeningInput,
+} from './lib/drawer-opening';

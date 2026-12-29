@@ -113,6 +113,11 @@ export interface PrinterAdminOptions {
     readonly failure: PrinterUnlockFailure;
     readonly lockedUntil?: string;
   } | null>;
+  /** Registra la apertura de prueba. Si lanza, el cajón no se abre. */
+  readonly recordDrawerTest: (
+    userId: string,
+    printerId: string,
+  ) => Promise<unknown>;
   /** Aplica la lista nueva sin reiniciar la caja. */
   readonly onChange: (printers: readonly PrinterConfig[]) => void;
   readonly now?: () => Date;
@@ -172,11 +177,12 @@ export class PrinterAdmin implements PrinterAdminPort {
   }
 
   openDrawer(session: string, printerId: string) {
-    return this.withSession(session, async () => {
+    return this.withSession(session, async (userId) => {
       const printer = (await this.options.store.list()).find(
         (p) => p.id === printerId && p.opensDrawer,
       );
       if (!printer) throw new PrinterDraftInvalid('UNKNOWN_PRINTER');
+      await this.options.recordDrawerTest(userId, printer.id);
       await this.options.hardware.print(
         printer.id,
         drawerPulseBytes(printer.profile),

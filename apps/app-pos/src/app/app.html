@@ -4,13 +4,25 @@
 <pos-sync-indicator />
 <!-- Aviso de impresión: tiquetes por revisar o impresora sin responder. -->
 <pos-print-queue-indicator />
-<!-- Acceso provisional a impresoras, hasta que exista el menú de la caja. -->
+<!-- Accesos provisionales, hasta que exista el menú de la caja. -->
 @if (hasPrinters) {
-<a
-  class="app-printers-link text-sm font-semibold text-accent underline"
-  [routerLink]="['/', printersPath]"
-  i18n="Enlace a impresoras@@pos.printers.link"
-  >Impresoras</a
+<nav
+  class="app-links flex gap-4 text-sm font-semibold text-accent"
+  i18n-aria-label="Accesos provisionales@@pos.links"
+  aria-label="Accesos"
 >
+  <a
+    class="underline"
+    [routerLink]="['/', cashDrawerPath]"
+    i18n="Enlace al cajón@@pos.drawer.link"
+    >Abrir cajón</a
+  >
+  <a
+    class="underline"
+    [routerLink]="['/', printersPath]"
+    i18n="Enlace a impresoras@@pos.printers.link"
+    >Impresoras</a
+  >
+</nav>
 }
 <router-outlet />

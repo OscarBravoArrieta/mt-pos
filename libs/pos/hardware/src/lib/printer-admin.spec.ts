@@ -29,10 +29,12 @@ function setup() {
   const store = new PrinterStore(db, now);
   const applied: (readonly PrinterConfig[])[] = [];
   const pulses: string[] = [];
-  const state: { denied: PrinterUnlockFailure | null; offline: boolean } = {
-    denied: null,
-    offline: false,
-  };
+  const records: string[] = [];
+  const state: {
+    denied: PrinterUnlockFailure | null;
+    offline: boolean;
+    recordFails: boolean;
+  } = { denied: null, offline: false, recordFails: false };
   const admin = new PrinterAdmin({
     store,
     now,
@@ -45,6 +47,10 @@ function setup() {
     listUsers: async () => [{ id: 'u1', name: 'Ana' }],
     authorize: async () =>
       state.denied ? { failure: state.denied, lockedUntil: 'luego' } : null,
+    recordDrawerTest: async (userId, printerId) => {
+      if (state.recordFails) throw new Error('disco lleno');
+      records.push(`${userId}:${printerId}`);
+    },
     onChange: (printers) => applied.push(printers),
   });
   const unlock = async () => {
@@ -52,7 +58,7 @@ function setup() {
     if (!result.ok) throw new Error(result.failure);
     return result.value.session;
   };
-  return { raw, clock, store, admin, applied, pulses, state, unlock };
+  return { raw, clock, store, admin, applied, pulses, records, state, unlock };
 }
 
 describe('isLocalNetworkAddress', () => {
@@ -223,6 +229,15 @@ describe('PrinterAdmin', () => {
     });
     expect((await t.admin.openDrawer(session, withDrawer)).ok).toBe(true);
     expect(t.pulses).toEqual([withDrawer]);
+    expect(t.records).toEqual([`u1:${withDrawer}`]);
+    // Sin registro no se abre.
+    t.state.recordFails = true;
+    expect(await t.admin.openDrawer(session, withDrawer)).toEqual({
+      ok: false,
+      failure: 'STORAGE',
+    });
+    expect(t.pulses).toEqual([withDrawer]);
+    t.state.recordFails = false;
     t.state.offline = true;
     expect(await t.admin.openDrawer(session, withDrawer)).toEqual({
       ok: false,

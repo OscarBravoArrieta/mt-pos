@@ -9,8 +9,9 @@ import {
   type PrinterConfig,
   PrinterStore,
 } from '@mt-pos/pos-hardware';
-import { authorize, listPosUsers, SignInError } from '@mt-pos/pos-feature-sale';
+import { listPosUsers, recordDrawerOpening } from '@mt-pos/pos-feature-sale';
 import type { LocalDatabase } from '@mt-pos/pos-sync';
+import { authorizeWithPin } from './pin-authorization';
 import { readLegacyPrinters } from './printer-config';
 
 export async function openDesktopPrinters(options: {
@@ -29,19 +30,19 @@ export async function openDesktopPrinters(options: {
     store,
     hardware,
     listUsers: () => listPosUsers(db),
-    authorize: async (supervisorId, pin) => {
-      try {
-        await authorize(
-          db,
-          { now: () => new Date() },
-          { supervisorId, pin, action: 'update', subject: 'Printer' },
-        );
-        return null;
-      } catch (error) {
-        if (!(error instanceof SignInError)) throw error;
-        return { failure: error.code, lockedUntil: error.detail?.lockedUntil };
-      }
-    },
+    authorize: (supervisorId, pin) =>
+      authorizeWithPin(db, {
+        supervisorId,
+        pin,
+        action: 'update',
+        subject: 'Printer',
+      }),
+    recordDrawerTest: (userId, printerId) =>
+      recordDrawerOpening(
+        db,
+        { now: () => new Date() },
+        { userId, printerId, reason: 'PRINTER_TEST' },
+      ),
     onChange: (printers) => hardware.setPrinters(printers),
     onError: (error) => console.error('[impresoras]', error),
   });

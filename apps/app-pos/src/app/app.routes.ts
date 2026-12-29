@@ -5,6 +5,9 @@ import { PRINT_QUEUE_PATH } from './pages/print-queue/print-queue-indicator';
 /** Pantalla de impresoras. Se carga aparte: trae la plantilla del tiquete. */
 export const PRINTERS_PATH = 'impresoras';
 
+/** Pantalla para abrir el cajón sin una venta. */
+export const CASH_DRAWER_PATH = 'cajon';
+
 export const appRoutes: Route[] = [
   {
     path: PAIRING_PATH,
@@ -16,6 +19,14 @@ export const appRoutes: Route[] = [
     loadComponent: () =>
       import('./pages/printers/printers-page').then((m) => m.PrintersPage),
     title: $localize`:Título de pestaña@@pos.printers.tabTitle:Impresoras`,
+  },
+  {
+    path: CASH_DRAWER_PATH,
+    loadComponent: () =>
+      import('./pages/cash-drawer/cash-drawer-page').then(
+        (m) => m.CashDrawerPage,
+      ),
+    title: $localize`:Título de pestaña@@pos.drawer.tabTitle:Abrir el cajón`,
   },
   {
     path: PRINT_QUEUE_PATH,

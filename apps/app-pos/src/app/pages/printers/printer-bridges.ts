@@ -9,7 +9,7 @@ import {
 } from '@mt-pos/pos-hardware';
 
 /** Lee un puente que el envoltorio dejó en `window`; `null` en el navegador. */
-const fromWindow = <T>(key: string): T | null => {
+export const fromWindow = <T>(key: string): T | null => {
   const view = inject(DOCUMENT).defaultView as
     (Window & Record<string, unknown>) | null;
   return (view?.[key] as T | undefined) ?? null;

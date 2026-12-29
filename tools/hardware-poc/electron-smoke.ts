@@ -23,11 +23,16 @@ import { DesktopHardware } from '../../apps/app-pos-desktop/src/hardware/desktop
 import { registerHardwareIpc } from '../../apps/app-pos-desktop/src/hardware/hardware-ipc';
 import { openDesktopPrinters } from '../../apps/app-pos-desktop/src/hardware/desktop-printers';
 import { registerPrinterAdminIpc } from '../../apps/app-pos-desktop/src/hardware/printer-admin-ipc';
+import {
+  createDesktopCashDrawer,
+  registerCashDrawerIpc,
+} from '../../apps/app-pos-desktop/src/hardware/cash-drawer-ipc';
 import { registerPrintQueueIpc } from '../../apps/app-pos-desktop/src/hardware/print-queue-ipc';
 import { openEncryptedLocalDatabase } from '../../apps/app-pos-desktop/src/local-db/open-local-database';
 import { createSenderPolicy } from '../../apps/app-pos-desktop/src/hardware/sender-policy';
 import { createTcpTransport } from '../../apps/app-pos-desktop/src/hardware/tcp-transport';
 import { hashPin } from '@mt-pos/shared-authz';
+import { newId } from '@mt-pos/shared-domain';
 import { SAMPLE_RECEIPT } from './sample-receipt';
 import { preview, startVirtualPrinter } from './virtual-printer';
 
@@ -258,15 +263,15 @@ async function main() {
       : 'sin imagen',
   );
 
-  // 4. Apertura del cajón sola.
-  await inPage(
+  // 4. La interfaz no puede abrir el cajón imprimiendo: va por su canal (9d).
+  const jobsBeforePulse = virtual80.jobs.length;
+  const rawPulse = await inPage<{ ok: boolean; kind?: string }>(
     window,
     `window.mtPosHardware.print('caja', ${bytesLiteral(drawerPulseBytes(GENERIC_80MM))})`,
   );
   check(
-    'Apertura de cajón sin venta',
-    virtual80.jobs.at(-1)?.ticket.drawerPulses === 1 &&
-      virtual80.jobs.at(-1)?.ticket.cuts === 0,
+    'Pulso de cajón como impresión → rechazado',
+    rawPulse.kind === 'invalid' && virtual80.jobs.length === jobsBeforePulse,
   );
 
   // 5. Tres tiquetes a la vez a la misma impresora: llegan enteros y en orden.
@@ -457,19 +462,30 @@ async function main() {
   );
   // 9c. Configurar impresoras: PIN, red local y cambio sin reiniciar.
   const pin = '482915';
+  const ana = newId();
+  const terminalId = newId();
   await current.local.db.transaction(async (tx) => {
     await tx.execute(
       'INSERT INTO pos_user (id, name, pin_hash, active) VALUES (?, ?, ?, 1)',
-      ['ana', 'Ana', await hashPin(pin)],
+      [ana, 'Ana', await hashPin(pin)],
     );
     await tx.execute(
       'INSERT INTO pos_role (id, name, rules) VALUES (?, ?, ?)',
-      ['sup', 'supervisor', '[{"action":"update","subject":"Printer"}]'],
+      [
+        'sup',
+        'supervisor',
+        '[{"action":"update","subject":"Printer"},{"action":"create","subject":"CashMovement"}]',
+      ],
     );
     await tx.execute(
       'INSERT INTO pos_user_role (user_id, role_id) VALUES (?, ?)',
-      ['ana', 'sup'],
+      [ana, 'sup'],
     );
+    await tx.execute('INSERT INTO terminal_config VALUES (1, ?, ?, ?)', [
+      terminalId,
+      terminalId,
+      terminalId,
+    ]);
   });
   const legacyFile = join(dataDir, 'printers.json');
   writeFileSync(
@@ -509,9 +525,9 @@ async function main() {
     'Impresoras: importa printers.json y omite la IP pública',
     imported.value.map((p) => p.id).join() === 'vieja',
   );
-  const wrongPin = await adminCall(`unlock('ana', '111222')`);
+  const wrongPin = await adminCall(`unlock('${ana}', '111222')`);
   const noSession = await adminCall(`remove('x', 'vieja')`);
-  const unlocked = await adminCall(`unlock('ana', '${pin}')`);
+  const unlocked = await adminCall(`unlock('${ana}', '${pin}')`);
   check(
     'Impresoras: sin PIN no hay cambios',
     wrongPin.failure === 'WRONG_PIN' &&
@@ -535,6 +551,47 @@ async function main() {
       drawer.ok &&
       revived.jobs.length === jobsBefore + 1 &&
       revived.jobs.at(-1)?.ticket.drawerPulses === 1,
+  );
+
+  // 9d. Cajón sin venta: PIN y motivo, registro con su evento y un solo pulso.
+  registerCashDrawerIpc(
+    ipcMain,
+    createDesktopCashDrawer(current.local.db, hardware),
+    (event) => senders.isTrusted(event),
+  );
+  const openDrawer = (reason: string, code = pin) =>
+    inPage<{ ok: boolean; failure?: string }>(
+      window,
+      `window.mtPosCashDrawer.open({ userId: '${ana}', pin: '${code}', printerId: 'vieja', reason: '${reason}', note: null })`,
+    );
+  const openings = () =>
+    current.local.db.transaction((tx) =>
+      tx.query<{ reason: string; event_type: string }>(
+        `SELECT d.reason, o.event_type FROM drawer_opening d
+           JOIN outbox o ON o.aggregate_id = d.id ORDER BY o.local_seq`,
+        [],
+      ),
+    );
+  const pulsesBefore = revived.jobs.length;
+  const badPin = await openDrawer('GIVE_CHANGE', '111222');
+  const noReason = await openDrawer('OTHER');
+  const refusedPulses = revived.jobs.length - pulsesBefore;
+  const allowed = await openDrawer('GIVE_CHANGE');
+  check(
+    'Cajón: sin PIN o sin motivo no abre; con ellos, un pulso',
+    badPin.failure === 'WRONG_PIN' &&
+      noReason.failure === 'INVALID_REASON' &&
+      refusedPulses === 0 &&
+      allowed.ok &&
+      revived.jobs.length === pulsesBefore + 1 &&
+      revived.jobs.at(-1)?.ticket.drawerPulses === 1,
+  );
+  const recorded = await openings();
+  check(
+    'Cajón: cada apertura queda con su evento, también la de prueba',
+    recorded.map((o) => o.reason).join() === 'PRINTER_TEST,GIVE_CHANGE' &&
+      recorded.every((o) => o.event_type === 'DrawerOpened'),
+    recorded.map((o) => o.reason).join(', '),
   );
 
   await current.queue.stop();

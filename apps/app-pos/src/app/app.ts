@@ -1,7 +1,7 @@
 import { Component, DOCUMENT, effect, inject } from '@angular/core';
 import { Router, RouterLink, RouterOutlet } from '@angular/router';
 import { ThemeToggle } from '@mt-pos/shared-ui';
-import { CASH_DRAWER_PATH, PRINTERS_PATH } from './app.routes';
+import { CASH_DRAWER_PATH, PRINTERS_PATH, SHIFT_PATH } from './app.routes';
 import { PAIRING_PATH } from './pages/pairing/pairing-page';
 import { PrintQueueIndicator } from './pages/print-queue/print-queue-indicator';
 import { SyncIndicator } from './sync/sync-indicator';
@@ -27,6 +27,7 @@ export class App {
 
   protected readonly printersPath = PRINTERS_PATH;
   protected readonly cashDrawerPath = CASH_DRAWER_PATH;
+  protected readonly shiftPath = SHIFT_PATH;
   /**
    * Solo la caja de escritorio tiene impresoras y cajón por ahora. Se mira la
    * propiedad (`PRINTER_ADMIN_BRIDGE_KEY`) sin importar `pos-hardware`, que
@@ -34,6 +35,10 @@ export class App {
    */
   protected readonly hasPrinters =
     'mtPosPrinterAdmin' in (inject(DOCUMENT).defaultView ?? {});
+
+  /** Escritorio y Android; no el navegador. Sin importar la librería. */
+  protected readonly hasShifts =
+    'mtPosShift' in (inject(DOCUMENT).defaultView ?? {});
 
   constructor() {
     // Una caja que nunca se emparejó va directo a la pantalla del código, una

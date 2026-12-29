@@ -24,6 +24,10 @@ import {
   type PocTerminal,
 } from '../testing/poc-fixtures';
 import type { SyncEventHandler } from './event-handler';
+import {
+  ShiftClosedHandler,
+  ShiftOpenedHandler,
+} from './handlers/cash-shift.handlers';
 import { DrawerOpenedHandler } from './handlers/drawer-opened.handler';
 import { SaleCompletedHandler } from './handlers/sale-completed.handler';
 import { SyncPushService } from './sync-push.service';
@@ -70,6 +74,8 @@ describe.skipIf(!hasDatabase)('syncPush contra la base real', () => {
     service = new SyncPushService(tenantPrisma, [
       new SaleCompletedHandler(),
       new DrawerOpenedHandler(),
+      new ShiftOpenedHandler(),
+      new ShiftClosedHandler(),
     ]);
   });
 
@@ -152,6 +158,76 @@ describe.skipIf(!hasDatabase)('syncPush contra la base real', () => {
         reason: 'OTHER: Moneda atascada',
       },
     ]);
+  });
+
+  it('un turno completo: espera su apertura, guarda el arqueo y cierra una sola vez', async () => {
+    const terminal = await createTerminal(prisma, 'Caja prueba turno');
+    const shiftId = newId();
+    const shiftEvent = (
+      localSeq: number,
+      eventType: string,
+      payload: object,
+    ): SyncEvent => ({
+      eventId: newId(),
+      terminalId: terminal.terminalId,
+      localSeq,
+      eventType,
+      aggregateType: 'CashShift',
+      aggregateId: shiftId,
+      payload: { shiftId, ...payload },
+      protocolVersion: 1,
+      occurredAt: new Date().toISOString(),
+    });
+    const opened = shiftEvent(1, 'ShiftOpened', {
+      openedBy: POC_IDS.cashierId,
+      openingCash: '100000.00',
+    });
+    const closing = () => ({
+      closedBy: POC_IDS.cashierId,
+      notes: 'Faltó sencillo',
+      counts: [
+        {
+          id: newId(),
+          paymentMethodId: POC_IDS.paymentMethodId,
+          expected: '100000.00',
+          counted: '99500.00',
+          difference: '-500.00',
+          denominations: { '50000': 1, '500': 99 },
+        },
+      ],
+    });
+    const closed = shiftEvent(2, 'ShiftClosed', closing());
+    // El cierre llega antes que la apertura: espera, no se pierde.
+    expect(await statusOf(service, terminal, closed)).toMatchObject({
+      status: 'FAILED',
+      error: 'MISSING_DEPENDENCY',
+    });
+    const responses = await Promise.all([
+      service.push(batch(terminal, [opened, closed])),
+      service.push(batch(terminal, [opened, closed])),
+    ]);
+    expect(responses.flatMap((r) => r.results.map((x) => x.status))).toEqual(
+      Array(4).fill('APPLIED'),
+    );
+    await expect(
+      prisma.cashShift.findUniqueOrThrow({
+        where: { id: shiftId },
+        include: { counts: true },
+      }),
+    ).resolves.toMatchObject({
+      status: 'CLOSED',
+      openedBy: POC_IDS.cashierId,
+      closedBy: POC_IDS.cashierId,
+      closedAt: new Date(closed.occurredAt),
+      notes: 'Faltó sencillo',
+      counts: [{ denominations: { '50000': 1, '500': 99 } }],
+    });
+    // Otro cierre del mismo turno no pasa por encima del primero.
+    const again = shiftEvent(3, 'ShiftClosed', closing());
+    expect((await statusOf(service, terminal, again))?.status).toBe('REJECTED');
+    await expect(
+      prisma.cashShiftCount.count({ where: { shiftId } }),
+    ).resolves.toBe(1);
   });
 
   it('el mismo eventId dos veces se aplica una sola vez', async () => {

@@ -22,6 +22,11 @@ import {
   PRINTER_ADMIN_IPC,
   type PrinterAdminPort,
 } from '@mt-pos/pos-hardware';
+import {
+  SHIFT_BRIDGE_KEY,
+  SHIFT_IPC,
+  type ShiftPort,
+} from '@mt-pos/pos-feature-sale/bridge';
 import { SYNC_BRIDGE_KEY, SYNC_IPC, type SyncBridge } from '@mt-pos/pos-sync';
 
 const bridge: HardwareBridge = {
@@ -62,6 +67,14 @@ const cashDrawer: CashDrawerPort = {
 };
 
 contextBridge.exposeInMainWorld(CASH_DRAWER_BRIDGE_KEY, cashDrawer);
+
+const shift: ShiftPort = {
+  state: () => ipcRenderer.invoke(SHIFT_IPC.state),
+  open: (request) => ipcRenderer.invoke(SHIFT_IPC.open, request),
+  close: (request) => ipcRenderer.invoke(SHIFT_IPC.close, request),
+};
+
+contextBridge.exposeInMainWorld(SHIFT_BRIDGE_KEY, shift);
 
 const sync: SyncBridge = {
   status: () => ipcRenderer.invoke(SYNC_IPC.status),

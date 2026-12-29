@@ -475,6 +475,14 @@ async function main(): Promise<void> {
       header.status === 0 ? 'sin encabezado de SQLite' : header.stderr.trim(),
     );
 
+    // La caja ya maneja turnos (el servidor los anuncia): sin uno no vende.
+    // Se abre y se envía con red; ocupa el local_seq 1.
+    await session.eval(
+      `window.__mtPosE2e.openShift(${JSON.stringify(POC_IDS.cashierId)})`,
+    );
+    await session.eval('window.__mtPosE2e.syncNow()');
+    await session.waitStatus((s) => s.pending === 0, 45_000);
+
     // Rollback en el plugin real: consecutivo y outbox vuelven a como estaban.
     const snapshot = () =>
       session!.query<{ next_number: number; events: number }>(
@@ -581,7 +589,7 @@ async function main(): Promise<void> {
       found?.documentNumber === sold[SALES - 1] &&
         retried.replayed &&
         retried.documentNumber === sold[SALES - 1] &&
-        afterRetry?.events === SALES &&
+        afterRetry?.events === SALES + 1 &&
         afterRetry.next_number === beforeRetry?.next_number,
       `encontrada ${found?.documentNumber ?? 'no'}, reintento ${retried.documentNumber} (replayed ${retried.replayed}), eventos ${afterRetry?.events}`,
     );
@@ -603,8 +611,8 @@ async function main(): Promise<void> {
       'SELECT local_seq, status FROM outbox ORDER BY local_seq',
     );
     push(
-      `outbox local: ${SALES} eventos APPLIED con local_seq 1..${SALES}`,
-      outbox.length === SALES &&
+      `outbox local: el turno y ${SALES} ventas APPLIED con local_seq 1..${SALES + 1}`,
+      outbox.length === SALES + 1 &&
         outbox.every((e, i) => e.local_seq === i + 1 && e.status === 'APPLIED'),
       outbox.map((e) => `${e.local_seq}:${e.status}`).join(' '),
     );
@@ -650,7 +658,7 @@ async function main(): Promise<void> {
     const numbers = local.map((l) => l.document_number);
     push(
       'local_seq y consecutivos DIAN contiguos, sin repetir',
-      seqs.every((s, i) => s === i + 1) &&
+      seqs.every((s, i) => s === i + 2) &&
         numbers.every((n, i) => i === 0 || n === numbers[i - 1] + 1) &&
         new Set(numbers).size === numbers.length,
       `local_seq ${seqs[0]}…${seqs.at(-1)}, números ${numbers[0]}…${numbers.at(-1)}`,

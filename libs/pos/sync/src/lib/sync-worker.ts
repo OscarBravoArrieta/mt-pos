@@ -242,16 +242,23 @@ export class SyncWorker {
         ? info.capabilities
         : [];
       const receivedAt = this.ctx.now();
-      await this.db.transaction(
-        (tx) =>
-          this.recordServerContact(
-            tx,
-            info.serverTime,
-            info.serverProtocolMin,
-            receivedAt,
-          ),
-        BACKGROUND_TRANSACTION,
-      );
+      await this.db.transaction(async (tx) => {
+        await this.recordServerContact(
+          tx,
+          info.serverTime,
+          info.serverProtocolMin,
+          receivedAt,
+        );
+        // La caja empieza a manejar turnos cuando el servidor los entiende,
+        // y ya no vuelve atrás (docs/specs/turnos.md).
+        if (hasCapability(info, 'cashShifts')) {
+          await tx.execute(
+            `UPDATE sync_state SET cash_shifts_since = ?
+                WHERE id = 1 AND cash_shifts_since IS NULL`,
+            [info.serverTime],
+          );
+        }
+      }, BACKGROUND_TRANSACTION);
       return 'online';
     } catch (error) {
       const network =

@@ -22,6 +22,7 @@ import {
   type TaxLineInput,
   type TaxRateData,
 } from '@mt-pos/shared-tax';
+import { canSellInShift, openShiftIn } from './cash-shift';
 import { loadAbility } from './cashier-session';
 
 /** Decimal propio (no toca la configuración global de decimal.js). */
@@ -80,6 +81,10 @@ export type SaleErrorCode =
   | 'NOT_ENROLLED'
   | 'INITIAL_PULL_PENDING'
   | 'CASHIER_NOT_ALLOWED'
+  /** La caja maneja turnos y no hay uno abierto. */
+  | 'SHIFT_REQUIRED'
+  /** El turno abierto es de otro cajero. */
+  | 'SHIFT_OF_ANOTHER_CASHIER'
   | 'EMPTY_SALE'
   | 'CLOCK_SKEW'
   | 'CLOCK_NOT_VERIFIED'
@@ -123,7 +128,8 @@ function colombiaDate(at: Date): string {
  * (regla 4):
  *
  * 0. Exige un cajero activo de la caja con permiso de vender como él mismo
- *    (sus roles llegaron por syncPull; regla 1: sin red).
+ *    (sus roles llegaron por syncPull; regla 1: sin red) y, si la caja maneja
+ *    turnos, uno abierto en el que pueda vender (docs/specs/turnos.md).
  * 1. Bloquea si el reloj no se ha medido nunca contra el servidor, si se
  *    desfasó más de 5 minutos en la última medición, o si retrocedió frente a
  *    la última venta o sincronización (la hora es parte del CUDE).
@@ -202,12 +208,19 @@ export async function completeSale(
       'SELECT EXISTS (SELECT 1 FROM pos_user) AS n',
       [],
     );
+    const shift = await openShiftIn(tx);
     if (known?.n) {
       const cashier = await loadAbility(tx, input.cashierId);
       if (!canOn(cashier, 'create', 'Sale', { cashierId: input.cashierId })) {
         throw new SaleError(
           'CASHIER_NOT_ALLOWED',
           'El cajero no puede vender en esta caja',
+        );
+      }
+      if (shift && !canSellInShift(cashier, shift)) {
+        throw new SaleError(
+          'SHIFT_OF_ANOTHER_CASHIER',
+          'El turno abierto es de otro cajero',
         );
       }
     }
@@ -218,8 +231,9 @@ export async function completeSale(
       last_sync_at: string | null;
       stale_since: string | null;
       initial_pull_at: string | null;
+      cash_shifts_since: string | null;
     }>(
-      'SELECT clock_skew_ms, online, last_sync_at, stale_since, initial_pull_at FROM sync_state WHERE id = 1',
+      'SELECT clock_skew_ms, online, last_sync_at, stale_since, initial_pull_at, cash_shifts_since FROM sync_state WHERE id = 1',
       [],
     );
     if (!sync?.initial_pull_at) {
@@ -268,6 +282,10 @@ export async function completeSale(
         'CLOCK_SKEW',
         'La hora del equipo es anterior a la última venta o sincronización',
       );
+    }
+    // Sin usuarios nadie podría abrir un turno: esa caja sigue como antes.
+    if (known?.n && sync.cash_shifts_since && !shift) {
+      throw new SaleError('SHIFT_REQUIRED', 'Hay que abrir el turno de caja');
     }
     // Regla de contingencia provisional: sin red según el último contacto con
     // el servidor (latido del worker). La regla fiscal definitiva está
@@ -414,7 +432,7 @@ export async function completeSale(
       saleId,
       branchId: config.branch_id,
       channel: 'COUNTER',
-      shiftId: null,
+      shiftId: shift?.id ?? null,
       cashierId: input.cashierId,
       subtotal: doc.base,
       discountTotal: doc.discount,
@@ -469,8 +487,8 @@ export async function completeSale(
     await tx.execute(
       `INSERT INTO sale (id, cashier_id, subtotal, tax_total, total, document_type,
          document_prefix, document_number, numbering_range_id, is_contingency,
-         occurred_at, outbox_event_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         occurred_at, outbox_event_id, shift_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         saleId,
         input.cashierId,
@@ -484,6 +502,7 @@ export async function completeSale(
         isContingency ? 1 : 0,
         draft.occurredAt,
         draft.eventId,
+        shift?.id ?? null,
       ],
     );
     for (const line of lines) {

@@ -7,7 +7,8 @@
  * vende y guarda sus eventos, y el estado dice `not-configured`.
  */
 import { startMobileSync } from '@mt-pos/pos-mobile-runtime';
+import { exposeShiftBridge } from './shift-bridge';
 
 export function initPlatform(): void {
-  startMobileSync({ backendUrl: null, appVersion: '0.0.0' });
+  exposeShiftBridge(startMobileSync({ backendUrl: null, appVersion: '0.0.0' }));
 }

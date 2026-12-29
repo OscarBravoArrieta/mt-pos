@@ -24,6 +24,8 @@ import { openDesktopPrinters } from './hardware/desktop-printers';
 import { registerPrinterAdminIpc } from './hardware/printer-admin-ipc';
 import { createSenderPolicy, devServerUrl } from './hardware/sender-policy';
 import { createTcpTransport } from './hardware/tcp-transport';
+import { createShiftDesk } from '@mt-pos/pos-feature-sale';
+import { registerShiftIpc } from './shift/shift-ipc';
 import { type DesktopSync, startDesktopSync } from './sync/desktop-sync';
 import { registerSyncIpc } from './sync/sync-ipc';
 
@@ -147,6 +149,14 @@ void app.whenReady().then(async () => {
   registerCashDrawerIpc(
     ipcMain,
     desktopSync.db && createDesktopCashDrawer(desktopSync.db, hardware),
+    (event) => senders.isTrusted(event),
+  );
+  registerShiftIpc(
+    ipcMain,
+    desktopSync.db &&
+      createShiftDesk(desktopSync.db, { now: () => new Date() }, (error) =>
+        console.error('[turnos]', error),
+      ),
     (event) => senders.isTrusted(event),
   );
   registerPrintQueueIpc(ipcMain, printQueue, (event) =>

@@ -209,6 +209,40 @@ describe('SyncWorker', () => {
     });
   });
 
+  it('activa los turnos la primera vez que el servidor los anuncia, y no los desactiva', async () => {
+    const { db, raw } = openTestDatabase();
+    const server = fakeServer(() => 'APPLIED');
+    let capabilities: string[] = [];
+    const worker = new SyncWorker(
+      db,
+      {
+        push: server.transport.push,
+        serverInfo: async () => ({
+          ...(await server.transport.serverInfo()),
+          capabilities,
+        }),
+      },
+      ctx,
+    );
+    const since = () =>
+      (
+        raw.prepare('SELECT cash_shifts_since AS s FROM sync_state').get() as {
+          s: string | null;
+        }
+      ).s;
+    await worker.checkClock();
+    expect(since()).toBeNull();
+    capabilities = ['cashShifts'];
+    await worker.checkClock();
+    const first = since();
+    expect(first).toBe(new Date(clock).toISOString());
+    clock += 1000;
+    await worker.checkClock();
+    capabilities = [];
+    await worker.checkClock();
+    expect(since()).toBe(first);
+  });
+
   it('sin red, los eventos quedan en SENT, se marca offline y se reenvían después', async () => {
     const { db, raw } = openTestDatabase();
     await writeEvents(db, 2);

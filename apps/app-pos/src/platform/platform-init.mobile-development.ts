@@ -11,11 +11,13 @@
  */
 import { startMobileSync } from '@mt-pos/pos-mobile-runtime';
 import { exposeE2eHooks } from './e2e-hooks';
+import { exposeShiftBridge } from './shift-bridge';
 
 export function initPlatform(): void {
   const runtime = startMobileSync({
     backendUrl: 'http://localhost:3000/api/graphql',
     appVersion: '0.0.0-dev',
   });
+  exposeShiftBridge(runtime);
   exposeE2eHooks(runtime);
 }

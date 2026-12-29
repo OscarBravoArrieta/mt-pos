@@ -111,7 +111,29 @@ Aprobado el 28 dic 2026.
 
 **Límites:**
 
-- `HardwarePort.print` acepta cualquier contenido, también un pulso de cajón, porque el cobro lo necesita. El PIN del cajón de prueba protege la pantalla, no el puente. Se cierra con el registro de aperturas sin venta.
 - Los comercios que ya existen no reciben solos el permiso del supervisor (`permisos.md`, cambios en `SYSTEM_ROLES`). El administrador sí puede, porque tiene todos los permisos.
 - Sin usuarios con PIN en la caja no se puede configurar: llegan con la primera descarga.
 - El formulario solo agrega impresoras de red. USB y Bluetooth esperan los equipos.
+
+## 6. Aperturas del cajón sin venta
+
+Aprobado el 28 dic 2026.
+
+1. **Quién puede.** Quien tenga `create CashMovement`, que ya tienen el cajero (como él mismo), el supervisor y el administrador. Cada apertura pide el PIN de quien abre. No necesita un supervisor: el control es el registro.
+2. **Motivo obligatorio** (`DRAWER_REASONS` en `shared-contracts`): dar cambio, corregir un vuelto, contar el efectivo u otro, que exige escribirlo.
+3. **Primero se registra y después se abre.** `recordDrawerOpening` guarda `drawer_opening` (migración local 17) y el evento `DrawerOpened` en la misma transacción (regla 4). Si no se puede registrar, el cajón no se abre. Si la impresora falla, queda el intento: es preferible a una apertura sin registro. El pulso se envía una sola vez.
+4. **En el servidor** queda como `CashMovement` de tipo `DRAWER_OPEN_NO_SALE` y monto 0. `reason` lleva el código del motivo y, si hay nota, `CÓDIGO: nota`. Un motivo que el backend no conoce, de una caja más nueva, se guarda igual. No revisa permisos: la apertura ya ocurrió.
+5. **Sin turno.** La caja aún no maneja turnos, así que `CashMovement.shiftId` acepta vacío y la terminal va en `terminalId` (migración `20261228120000_drawer_openings`). Los demás movimientos de efectivo deben exigir turno cuando existan.
+6. **La interfaz no puede abrir el cajón imprimiendo.** El proceso principal revisa cada trabajo, directo o de la cola, contra la lista de comandos de `EscPosBuilder` sin el pulso (`assertPrintable`), y rechaza cualquier otro byte de control. El cobro tendrá su propio canal.
+7. **El cajón de prueba de «Impresoras»** también se registra, con el motivo `PRINTER_TEST`. Lo cubre la sesión con PIN y `update Printer` (§5).
+
+**Orden de despliegue: la oleada de tenants y luego el backend; las cajas, en cualquier momento.** Con el tenant sin migrar, el backend nuevo falla al guardar la apertura; queda `FAILED` y se reintenta. La caja retiene `DrawerOpened` hasta que el servidor anuncie la capacidad `drawerOpened`, así que un backend anterior o revertido no lo rechaza (docs/specs/protocolo-sync.md, «Capacidades del servidor», con el límite de las réplicas mezcladas).
+
+**Límites por resolver antes del reporte de aperturas:**
+
+- **Sucursal.** El evento y `CashMovement` guardan la terminal, no la sucursal. Si la terminal se traslada, sus aperturas anteriores aparecerían en la sucursal nueva. No afecta al piloto, que tiene una sola.
+- **Hora.** Es la del equipo. Con el reloj alterado, la apertura llega con esa hora y sin ninguna señal: abrir el cajón no exige el reloj verificado, como sí lo exige la venta.
+
+**Pantalla** (`/cajon` en app-pos), con un enlace provisional junto al de «Impresoras».
+
+**Fuera de esta entrega:** turnos y arqueo, entradas y salidas de efectivo, y el reporte de aperturas en app-admin.

@@ -33,6 +33,7 @@ export const LOCAL_MIGRATION_FILES: readonly {
   { version: 14, file: '014-pos-print-queue.sql' },
   { version: 15, file: '015-pos-printers.sql' },
   { version: 16, file: '016-pos-print-job-label.sql' },
+  { version: 17, file: '017-pos-drawer-openings.sql' },
 ];
 
 /** PRAGMA de conexión: se fijan al abrir, fuera de cualquier transacción. */

@@ -15,6 +15,10 @@ import { pathToFileURL } from 'node:url';
 import { type PrinterAdmin, PrintQueue } from '@mt-pos/pos-hardware';
 import { DesktopHardware } from './hardware/desktop-hardware';
 import { registerHardwareIpc } from './hardware/hardware-ipc';
+import {
+  createDesktopCashDrawer,
+  registerCashDrawerIpc,
+} from './hardware/cash-drawer-ipc';
 import { registerPrintQueueIpc } from './hardware/print-queue-ipc';
 import { openDesktopPrinters } from './hardware/desktop-printers';
 import { registerPrinterAdminIpc } from './hardware/printer-admin-ipc';
@@ -139,6 +143,11 @@ void app.whenReady().then(async () => {
   }
   registerPrinterAdminIpc(ipcMain, printerAdmin, (event) =>
     senders.isTrusted(event),
+  );
+  registerCashDrawerIpc(
+    ipcMain,
+    desktopSync.db && createDesktopCashDrawer(desktopSync.db, hardware),
+    (event) => senders.isTrusted(event),
   );
   registerPrintQueueIpc(ipcMain, printQueue, (event) =>
     senders.isTrusted(event),

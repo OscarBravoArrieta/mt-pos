@@ -61,6 +61,7 @@ export type SaleCompletedEvent = SyncEventDraft<
 - **Solo JSON.** Dinero, cantidades y tarifas van como `string` decimal (ver `libs/shared/tax`). Fechas en ISO 8601. Nada de `Date`, `bigint` ni funciones; `JsonValue` lo impide en compilación.
 - **Copia, no referencia.** Si el reporte o la DIAN necesitan el nombre, el precio, la tarifa o el consecutivo _tal como estaban_, cópialos al payload.
 - **Compatibilidad.** Un campo nuevo es opcional (`campo?: string`); nunca se renombra ni se quita un campo. Si el cambio no es compatible, sube `SYNC_PROTOCOL_VERSION`. El backend debe seguir aceptando **toda versión que pueda seguir viva en el outbox** de una caja offline (paso 3).
+- **Capacidad.** Agrega el tipo nuevo a `SYNC_CAPABILITIES` y a `EVENT_CAPABILITIES` (`src/lib/sync-capabilities.ts`): la caja lo retiene hasta que el servidor lo anuncie. Sin eso, un backend anterior lo deja `REJECTED` para siempre (`docs/specs/protocolo-sync.md`, «Capacidades del servidor»).
 
 ### 2. Escritura en la caja: una sola transacción (reglas 4 y 6)
 

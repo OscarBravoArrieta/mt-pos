@@ -48,6 +48,14 @@ export {
   type SaleCompletedTaxKind,
 } from './lib/events/sale-completed';
 export {
+  DRAWER_NOTE_MAX_LENGTH,
+  DRAWER_OPENED,
+  DRAWER_REASONS,
+  type DrawerOpenedEvent,
+  type DrawerOpenedPayload,
+  type DrawerReason,
+} from './lib/events/drawer-opened';
+export {
   SYNC_PULL_DEFAULT_LIMIT,
   SYNC_PULL_MAX_LIMIT,
   type BarcodeData,
@@ -66,6 +74,7 @@ export {
   type VariantTaxData,
 } from './lib/sync-pull';
 export {
+  EVENT_CAPABILITIES,
   SYNC_CAPABILITIES,
   type SyncCapability,
 } from './lib/sync-capabilities';

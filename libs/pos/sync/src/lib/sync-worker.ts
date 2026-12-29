@@ -1,4 +1,5 @@
 import {
+  EVENT_CAPABILITIES,
   SYNC_PROTOCOL_VERSION,
   type SyncEvent,
   type SyncEventResult,
@@ -15,7 +16,11 @@ import {
   markStaleBase,
   recordServerProgress,
 } from './stale-base';
-import { SyncTransportError, type SyncTransport } from './sync-transport';
+import {
+  hasCapability,
+  SyncTransportError,
+  type SyncTransport,
+} from './sync-transport';
 
 export interface SyncWorkerContext {
   readonly terminalId: string;
@@ -75,6 +80,8 @@ const EMPTY: PushRoundResult = {
  * 1. Toma eventos PENDING o SENT, en orden de `local_seq`, que no estén en
  *    revisión (`needs_review`) ni esperando su próximo intento
  *    (`next_attempt_at`). Así un conflicto permanente no ocupa el lote.
+ *    Tampoco toma los tipos de evento que el servidor no anunció
+ *    (`EVENT_CAPABILITIES`): esperan sin frenar a los demás.
  * 2. Los marca SENT y los envía FUERA de la transacción (la red nunca va
  *    dentro de una). Un solo envío a la vez por worker.
  * 3. Aplica la respuesta (mapeo de local-sync.sql y 003):
@@ -86,6 +93,11 @@ const EMPTY: PushRoundResult = {
 export class SyncWorker {
   private readonly options: SyncWorkerOptions;
   private inFlight = false;
+  /**
+   * Capacidades del último latido. Vacías hasta el primero: los eventos que
+   * dependen de una esperan. Si el latido falla, quedan las conocidas.
+   */
+  private capabilities: readonly string[] = [];
 
   constructor(
     private readonly db: LocalDatabase,
@@ -112,15 +124,27 @@ export class SyncWorker {
     }
   }
 
+  /** Tipos de evento que el servidor no anunció: se quedan en el outbox. */
+  private heldEventTypes(): string[] {
+    return Object.entries(EVENT_CAPABILITIES)
+      .filter(
+        ([, needed]) =>
+          !hasCapability({ capabilities: this.capabilities }, needed),
+      )
+      .map(([eventType]) => eventType);
+  }
+
   private async pushBatch(): Promise<PushRoundResult> {
+    const held = this.heldEventTypes();
     const events = await this.db.transaction(async (tx) => {
       const rows = await tx.query<{ local_seq: number; payload: string }>(
         `SELECT local_seq, payload FROM outbox
           WHERE status IN ('PENDING', 'SENT')
             AND needs_review = 0
             AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
+            AND event_type NOT IN (${held.map(() => '?').join(', ')})
           ORDER BY local_seq LIMIT ?`,
-        [this.ctx.now().toISOString(), this.options.batchSize],
+        [this.ctx.now().toISOString(), ...held, this.options.batchSize],
       );
       const ready: SyncEvent[] = [];
       for (const row of rows) {
@@ -209,10 +233,14 @@ export class SyncWorker {
   /**
    * Latido: consulta la hora del servidor aunque no haya eventos, para que el
    * bloqueo por reloj y la marca de contingencia no dependan de vender.
+   * También trae las capacidades que deciden qué eventos se envían.
    */
   async checkClock(): Promise<'online' | 'offline'> {
     try {
       const info = await this.transport.serverInfo();
+      this.capabilities = Array.isArray(info.capabilities)
+        ? info.capabilities
+        : [];
       const receivedAt = this.ctx.now();
       await this.db.transaction(
         (tx) =>

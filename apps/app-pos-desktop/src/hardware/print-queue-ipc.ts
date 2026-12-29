@@ -4,6 +4,7 @@
  */
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import {
+  assertPrintable,
   assertPrintJob,
   type NewPrintJob,
   PRINT_QUEUE_IPC,
@@ -44,6 +45,7 @@ export function registerPrintQueueIpc(
   ipcMain.handle(PRINT_QUEUE_IPC.enqueue, (event, job: unknown) =>
     guard(event, async () => {
       assertPrintJob(job as NewPrintJob);
+      assertPrintable((job as NewPrintJob).bytes);
       return stored((q) => q.enqueue(job as NewPrintJob));
     }),
   );

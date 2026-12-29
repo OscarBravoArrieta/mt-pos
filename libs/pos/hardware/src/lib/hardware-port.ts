@@ -35,7 +35,8 @@ export interface PrinterInfo {
 
 /**
  * Lo que usa Angular. `print` envía una sola vez, sin guardar ni reintentar:
- * es para el pulso del cajón (`drawerPulseBytes`) y las pruebas de impresora.
+ * es para las pruebas de impresora. El pulso del cajón no pasa por aquí desde
+ * la interfaz (`assertPrintable`): va por `CashDrawerPort`, con su registro.
  * Los tiquetes van por la cola (`PrintQueuePort`).
  *
  * Imprimir nunca es parte de la venta (regla 1): se llama después de confirmar

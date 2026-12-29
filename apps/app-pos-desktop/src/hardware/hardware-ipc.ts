@@ -4,6 +4,7 @@
  */
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import {
+  assertPrintable,
   type BridgeResult,
   HARDWARE_IPC,
   type HardwarePort,
@@ -71,6 +72,8 @@ export function registerHardwareIpc(
             'El trabajo de impresión es demasiado grande',
           );
         }
+        // El cajón se abre por su propio canal, con registro.
+        assertPrintable(bytes);
         await hardware.print(printerId, bytes);
         return null;
       }),

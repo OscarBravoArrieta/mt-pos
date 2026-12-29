@@ -8,6 +8,7 @@ export {
   type SyncEventHandler,
   type TxClient,
 } from './lib/event-handler';
+export { DrawerOpenedHandler } from './lib/handlers/drawer-opened.handler';
 export { SaleCompletedHandler } from './lib/handlers/sale-completed.handler';
 export {
   applyStockMovements,

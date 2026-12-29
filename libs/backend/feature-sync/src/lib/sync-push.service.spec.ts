@@ -24,6 +24,7 @@ import {
   type PocTerminal,
 } from '../testing/poc-fixtures';
 import type { SyncEventHandler } from './event-handler';
+import { DrawerOpenedHandler } from './handlers/drawer-opened.handler';
 import { SaleCompletedHandler } from './handlers/sale-completed.handler';
 import { SyncPushService } from './sync-push.service';
 
@@ -66,7 +67,10 @@ describe.skipIf(!hasDatabase)('syncPush contra la base real', () => {
     prisma = await tenantPrisma.client();
     await seedReferenceData(prisma);
     await seedTaxedProducts(prisma);
-    service = new SyncPushService(tenantPrisma, [new SaleCompletedHandler()]);
+    service = new SyncPushService(tenantPrisma, [
+      new SaleCompletedHandler(),
+      new DrawerOpenedHandler(),
+    ]);
   });
 
   afterAll(() => tenantPrisma.onModuleDestroy());
@@ -106,6 +110,48 @@ describe.skipIf(!hasDatabase)('syncPush contra la base real', () => {
         where: { terminalId: terminal.terminalId },
       }),
     ).resolves.toMatchObject({ lastPushedSeq: 1n, appVersion: 'test' });
+  });
+
+  it('una apertura del cajón sin turno se guarda una sola vez, aunque llegue dos a la vez', async () => {
+    const terminal = await createTerminal(prisma, 'Caja prueba cajón');
+    const openingId = newId();
+    const event: SyncEvent = {
+      eventId: newId(),
+      terminalId: terminal.terminalId,
+      localSeq: 1,
+      eventType: 'DrawerOpened',
+      aggregateType: 'CashMovement',
+      aggregateId: openingId,
+      payload: {
+        openingId,
+        userId: newId(),
+        shiftId: null,
+        reason: 'OTHER',
+        note: 'Moneda atascada',
+      },
+      protocolVersion: 1,
+      occurredAt: new Date().toISOString(),
+    };
+    const responses = await Promise.all([
+      service.push(batch(terminal, [event])),
+      service.push(batch(terminal, [event])),
+    ]);
+    expect(responses.map((r) => r.results[0]?.status)).toEqual([
+      'APPLIED',
+      'APPLIED',
+    ]);
+    await expect(
+      prisma.cashMovement.findMany({
+        where: { terminalId: terminal.terminalId },
+      }),
+    ).resolves.toMatchObject([
+      {
+        id: openingId,
+        shiftId: null,
+        type: 'DRAWER_OPEN_NO_SALE',
+        reason: 'OTHER: Moneda atascada',
+      },
+    ]);
   });
 
   it('el mismo eventId dos veces se aplica una sola vez', async () => {

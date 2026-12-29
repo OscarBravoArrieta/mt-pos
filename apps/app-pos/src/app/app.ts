@@ -1,7 +1,7 @@
 import { Component, DOCUMENT, effect, inject } from '@angular/core';
 import { Router, RouterLink, RouterOutlet } from '@angular/router';
 import { ThemeToggle } from '@mt-pos/shared-ui';
-import { PRINTERS_PATH } from './app.routes';
+import { CASH_DRAWER_PATH, PRINTERS_PATH } from './app.routes';
 import { PAIRING_PATH } from './pages/pairing/pairing-page';
 import { PrintQueueIndicator } from './pages/print-queue/print-queue-indicator';
 import { SyncIndicator } from './sync/sync-indicator';
@@ -26,8 +26,9 @@ export class App {
   private redirected = false;
 
   protected readonly printersPath = PRINTERS_PATH;
+  protected readonly cashDrawerPath = CASH_DRAWER_PATH;
   /**
-   * Solo la caja de escritorio configura impresoras por ahora. Se mira la
+   * Solo la caja de escritorio tiene impresoras y cajón por ahora. Se mira la
    * propiedad (`PRINTER_ADMIN_BRIDGE_KEY`) sin importar `pos-hardware`, que
    * iría en el paquete inicial.
    */

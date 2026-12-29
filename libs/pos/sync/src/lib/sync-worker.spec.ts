@@ -2,10 +2,11 @@
 // simulado. El servidor real se prueba en libs/backend/feature-sync y el
 // recorrido completo en la simulación de la fase 3.
 import type { DatabaseSync } from 'node:sqlite';
-import type {
-  SyncEventResult,
-  SyncPushRequest,
-  SyncPushResponse,
+import {
+  DRAWER_OPENED,
+  type SyncEventResult,
+  type SyncPushRequest,
+  type SyncPushResponse,
 } from '@mt-pos/shared-contracts';
 import { newId } from '@mt-pos/shared-domain';
 import { openTestDatabase } from '../testing/test-database';
@@ -109,6 +110,103 @@ describe('SyncWorker', () => {
     ]);
     // Nada pendiente: el siguiente lote no envía nada.
     expect(await worker.pushOnce()).toMatchObject({ sent: 0 });
+  });
+
+  describe('eventos que el servidor no anunció (DrawerOpened)', () => {
+    /** Venta, apertura del cajón y venta, en ese orden. */
+    async function setup(batchSize = 100) {
+      const { db, raw } = openTestDatabase();
+      await writeEvents(db, 1);
+      await db.transaction((tx) =>
+        appendToOutbox(
+          tx,
+          { terminalId: TERMINAL, now: ctx.now },
+          {
+            eventType: DRAWER_OPENED,
+            aggregateType: 'CashMovement',
+            aggregateId: newId(),
+            payload: {},
+          },
+        ),
+      );
+      await writeEvents(db, 1);
+      const server = fakeServer(() => 'APPLIED');
+      /** `null`: el latido falla. */
+      let capabilities: string[] | undefined | null;
+      const transport: SyncTransport = {
+        push: server.transport.push,
+        serverInfo: async () => {
+          if (capabilities === null) {
+            throw new SyncTransportError('server', 'falla');
+          }
+          return { ...(await server.transport.serverInfo()), capabilities };
+        },
+      };
+      return {
+        raw,
+        worker: new SyncWorker(db, transport, ctx, { batchSize }),
+        announce: (value: string[] | undefined | null) => {
+          capabilities = value;
+        },
+        sentSeqs: () =>
+          server.received.map((r) => r.events.map((e) => e.localSeq)),
+      };
+    }
+
+    it('los retiene sin frenar a los demás y los envía al anunciarse', async () => {
+      const { raw, worker, announce, sentSeqs } = await setup();
+      for (const old of [undefined, [], ['lastReceivedSeq']]) {
+        announce(old);
+        await worker.checkClock();
+        await worker.drain();
+      }
+      expect(sentSeqs()).toEqual([[1, 3]]);
+      expect(outbox(raw).map((r) => [r.status, r.attempts])).toEqual([
+        ['APPLIED', 0],
+        ['PENDING', 0],
+        ['APPLIED', 0],
+      ]);
+
+      announce(['drawerOpened']);
+      await worker.checkClock();
+      expect(await worker.drain()).toMatchObject({ applied: 1 });
+      expect(sentSeqs()).toEqual([[1, 3], [2]]);
+    });
+
+    it('sin un latido previo no los envía; si uno falla, vale el anterior', async () => {
+      const { worker, announce, sentSeqs } = await setup();
+      announce(null);
+      await worker.checkClock();
+      await worker.drain();
+      expect(sentSeqs()).toEqual([[1, 3]]);
+
+      announce(['drawerOpened']);
+      await worker.checkClock();
+      announce(null);
+      await worker.checkClock();
+      await worker.drain();
+      expect(sentSeqs()).toEqual([[1, 3], [2]]);
+    });
+
+    it('los vuelve a retener si el backend se revierte, aunque ya estén en SENT', async () => {
+      const { raw, worker, announce, sentSeqs } = await setup();
+      raw.exec("UPDATE outbox SET status = 'SENT' WHERE local_seq = 2");
+      announce(['drawerOpened']);
+      await worker.checkClock();
+      announce(['lastReceivedSeq']);
+      await worker.checkClock();
+      await worker.drain();
+      expect(sentSeqs()).toEqual([[1, 3]]);
+      expect(outbox(raw)[1].status).toBe('SENT');
+    });
+
+    it('un lote lleno de retenidos no tapa las ventas que siguen', async () => {
+      const { worker, announce, sentSeqs } = await setup(1);
+      announce([]);
+      await worker.checkClock();
+      await worker.drain();
+      expect(sentSeqs()).toEqual([[1], [3]]);
+    });
   });
 
   it('sin red, los eventos quedan en SENT, se marca offline y se reenvían después', async () => {

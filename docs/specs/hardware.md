@@ -127,7 +127,12 @@ Aprobado el 28 dic 2026.
 6. **La interfaz no puede abrir el cajón imprimiendo.** El proceso principal revisa cada trabajo, directo o de la cola, contra la lista de comandos de `EscPosBuilder` sin el pulso (`assertPrintable`), y rechaza cualquier otro byte de control. El cobro tendrá su propio canal.
 7. **El cajón de prueba de «Impresoras»** también se registra, con el motivo `PRINTER_TEST`. Lo cubre la sesión con PIN y `update Printer` (§5).
 
-**Orden de despliegue: la oleada de tenants, luego el backend y al final las cajas.** Con el tenant sin migrar, el backend nuevo falla al guardar la apertura; queda `FAILED` y se reintenta. **Un backend anterior no conoce `DrawerOpened` y lo deja `REJECTED`:** la caja no lo reenvía y hay que recuperarlo de `SyncRejection`.
+**Orden de despliegue: la oleada de tenants y luego el backend; las cajas, en cualquier momento.** Con el tenant sin migrar, el backend nuevo falla al guardar la apertura; queda `FAILED` y se reintenta. La caja retiene `DrawerOpened` hasta que el servidor anuncie la capacidad `drawerOpened`, así que un backend anterior o revertido no lo rechaza (docs/specs/protocolo-sync.md, «Capacidades del servidor», con el límite de las réplicas mezcladas).
+
+**Límites por resolver antes del reporte de aperturas:**
+
+- **Sucursal.** El evento y `CashMovement` guardan la terminal, no la sucursal. Si la terminal se traslada, sus aperturas anteriores aparecerían en la sucursal nueva. No afecta al piloto, que tiene una sola.
+- **Hora.** Es la del equipo. Con el reloj alterado, la apertura llega con esa hora y sin ninguna señal: abrir el cajón no exige el reloj verificado, como sí lo exige la venta.
 
 **Pantalla** (`/cajon` en app-pos), con un enlace provisional junto al de «Impresoras».
 

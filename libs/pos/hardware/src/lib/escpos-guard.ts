@@ -14,7 +14,10 @@ const ESC_INIT = 0x40;
 /** `ESC t`, `a`, `E`, `d`: un argumento. */
 const ESC_ONE_ARGUMENT: readonly number[] = [0x74, 0x61, 0x45, 0x64];
 
-/** Largo del comando que empieza en `i`, o `null` si no se admite. */
+/**
+ * Largo del comando que empieza en `i`, o `null` si no se admite o si le falta
+ * parte de la cabecera: con ella incompleta el largo no se puede calcular.
+ */
 function commandLength(bytes: Uint8Array, i: number): number | null {
   const at = (k: number) => bytes[i + k] ?? -1;
   if (at(0) === ESC) {
@@ -27,9 +30,12 @@ function commandLength(bytes: Uint8Array, i: number): number | null {
   // GS V 65|66 n: corte.
   if (at(1) === 0x56) return at(2) === 65 || at(2) === 66 ? 4 : null;
   // GS ( k: QR.
-  if (at(1) === 0x28 && at(2) === 0x6b) return 5 + at(3) + (at(4) << 8);
+  if (at(1) === 0x28 && at(2) === 0x6b) {
+    return i + 5 > bytes.length ? null : 5 + at(3) + (at(4) << 8);
+  }
   // GS v 0: imagen.
   if (at(1) === 0x76 && at(2) === 0x30) {
+    if (i + 8 > bytes.length) return null;
     return 8 + (at(4) + (at(5) << 8)) * (at(6) + (at(7) << 8));
   }
   return null;

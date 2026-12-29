@@ -95,6 +95,7 @@ describe('CashDrawer', () => {
 });
 
 describe('assertPrintable', () => {
+  const text = (length: number) => Array<number>(length).fill(0x41);
   const receipt = {
     header: ['Tienda Ñandú'],
     title: 'Tiquete',
@@ -137,6 +138,13 @@ describe('assertPrintable', () => {
     ['QR con un largo que pasa del final', [0x1d, 0x28, 0x6b, 200, 0, 0x31]],
     ['imagen cortada', [0x1d, 0x76, 0x30, 0, 48, 0, 128, 0, 1]],
     ['comando a medias', [0x1b]],
+    // Con la cabecera cortada el largo salía negativo y la revisión se colgaba.
+    ['QR sin largo tras texto', [...text(300), 0x1d, 0x28, 0x6b]],
+    ['QR con medio largo tras texto', [...text(300), 0x1d, 0x28, 0x6b, 3]],
+    [
+      'imagen sin alto tras texto',
+      [...text(13_000), 0x1d, 0x76, 0x30, 0, 48, 0, 1],
+    ],
     ['BEL', [0x07]],
   ])('rechaza %s', (_name, bytes) => {
     expect(() => assertPrintable(new Uint8Array(bytes))).toThrow(PrinterError);

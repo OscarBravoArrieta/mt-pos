@@ -74,6 +74,7 @@ export {
   type VariantTaxData,
 } from './lib/sync-pull';
 export {
+  EVENT_CAPABILITIES,
   SYNC_CAPABILITIES,
   type SyncCapability,
 } from './lib/sync-capabilities';

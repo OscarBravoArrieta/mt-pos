@@ -1141,7 +1141,8 @@ model CashShiftCount {
 model CashMovement {
   id           String           @id @db.Uuid
   shiftId      String?          @db.Uuid // vacío: la caja aún no maneja turnos
-  shift        CashShift?       @relation(fields: [shiftId], references: [id])
+  // Restrict explícito: al ser opcional, Prisma asumiría SetNull.
+  shift        CashShift?       @relation(fields: [shiftId], references: [id], onDelete: Restrict)
   terminalId   String?          @db.Uuid
   type         CashMovementType
   amount       Decimal          @db.Decimal(18, 2)

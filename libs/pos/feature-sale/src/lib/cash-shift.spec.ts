@@ -425,6 +425,98 @@ describe('createShiftDesk', () => {
     ]);
   });
 
+  it.each([
+    ['desactivado', 'UPDATE pos_user SET active = 0 WHERE id = ?'],
+    ['sin PIN', 'UPDATE pos_user SET pin_hash = NULL WHERE id = ?'],
+    ['sin rol', 'DELETE FROM pos_user_role WHERE user_id = ?'],
+  ])(
+    'dueño %s: otro cajero cierra con nota y la caja vuelve a vender',
+    async (_name, sql) => {
+      const t = setup();
+      const { shiftId } = await openShift(t.db, clock, {
+        userId: ANA,
+        openingCash: '0',
+      });
+      t.run(sql, ANA);
+      await expect(t.sell(BETO)).rejects.toMatchObject({
+        code: 'SHIFT_OF_ANOTHER_CASHIER',
+      });
+      const close = (userId: string, notes?: string) =>
+        t.desk.close({ shiftId, userId, pin: PIN, counts, notes });
+      expect(await close(BETO, '  ')).toEqual({
+        ok: false,
+        failure: 'NOTES_REQUIRED',
+      });
+      expect(await close(BETO, 'Ana ya no trabaja aquí')).toMatchObject({
+        ok: true,
+      });
+      expect(t.events()[1]?.payload).toMatchObject({
+        closedBy: BETO,
+        notes: 'Ana ya no trabaja aquí',
+      });
+      await t.desk.open({ userId: BETO, pin: PIN, openingCash: '0' });
+      await t.sell(BETO);
+    },
+  );
+
+  it('dueño desactivado: un supervisor cierra sin nota; quien no maneja turnos no cierra', async () => {
+    const t = setup();
+    const { shiftId } = await openShift(t.db, clock, {
+      userId: ANA,
+      openingCash: '0',
+    });
+    t.run('UPDATE pos_user SET active = 0 WHERE id = ?', ANA);
+    seedPosUser(t.raw, {
+      id: id(204),
+      name: 'Dora',
+      rules: [{ action: 'create', subject: 'Sale' }],
+      pinHash,
+    });
+    const close = (userId: string, notes?: string) =>
+      t.desk.close({ shiftId, userId, pin: PIN, counts, notes });
+    expect(await close(id(204), 'nota')).toMatchObject({
+      failure: 'NOT_ALLOWED',
+    });
+    expect(await close(SARA)).toMatchObject({ ok: true });
+  });
+
+  it('no abre quien no podría cerrar su turno', async () => {
+    const t = setup();
+    seedPosUser(t.raw, {
+      id: id(204),
+      name: 'Dora',
+      rules: [{ action: ['open', 'read'], subject: 'CashShift' }],
+      pinHash,
+    });
+    expect(
+      await t.desk.open({ userId: id(204), pin: PIN, openingCash: '0' }),
+    ).toMatchObject({ ok: false, failure: 'NOT_ALLOWED' });
+    expect(t.events()).toEqual([]);
+  });
+
+  it.each([
+    ["stale_since = '2026-12-29T14:00:00.000Z'", 'STALE_LOCAL_DATA'],
+    ['clock_skew_ms = 360000', 'CLOCK_SKEW'],
+    ['clock_skew_ms = NULL', 'CLOCK_NOT_VERIFIED'],
+    ["last_sync_at = '2026-12-29T18:00:00.000Z'", 'CLOCK_SKEW'],
+    ['initial_pull_at = NULL', 'INITIAL_PULL_PENDING'],
+  ])('con %s no abre, pero sí cierra', async (change, failure) => {
+    const t = setup();
+    const { shiftId } = await openShift(t.db, clock, {
+      userId: ANA,
+      openingCash: '0',
+    });
+    t.run(`UPDATE sync_state SET ${change}`);
+    const who = { userId: ANA, pin: PIN };
+    expect(await t.desk.close({ ...who, shiftId, counts })).toMatchObject({
+      ok: true,
+    });
+    expect(await t.desk.open({ ...who, openingCash: '0' })).toEqual({
+      ok: false,
+      failure,
+    });
+  });
+
   it('el estado no revela lo vendido ni lo esperado (conteo a ciegas)', async () => {
     const t = setup();
     await t.desk.open({ userId: ANA, pin: PIN, openingCash: '0' });

@@ -23,10 +23,13 @@ import {
 } from '@mt-pos/pos-sync';
 import {
   authorize,
+  canEnter,
   listPosUsers,
+  loadAbility,
   SignInError,
   type SessionClock,
 } from './cashier-session';
+import { registerProblem } from './register-problem';
 import type {
   ClosedShift,
   CloseShiftRequest,
@@ -127,6 +130,10 @@ export async function openShift(
     if (await openShiftIn(tx)) {
       throw new ShiftError('ALREADY_OPEN', 'Ya hay un turno abierto');
     }
+    // Si la caja no puede vender, tampoco abre. Cerrar sí se puede siempre:
+    // el arqueo no debe quedar atrapado por el reloj.
+    const problem = await registerProblem(tx, now);
+    if (problem) throw new ShiftError(problem.code, problem.message);
     const [cash] = await tx.query<{ id: string }>(
       `SELECT id FROM payment_method WHERE type = 'CASH' AND active = 1
         ORDER BY allows_change DESC, code LIMIT 1`,
@@ -386,6 +393,13 @@ export function createShiftDesk(
           subject: 'CashShift',
           fields: { openedBy: who.supervisorId },
         });
+        // Vender y cerrar exigen `close`: sin él dejaría la caja trabada.
+        const ability = await db.transaction((tx) =>
+          loadAbility(tx, who.supervisorId),
+        );
+        if (!canSellInShift(ability, { opened_by: who.supervisorId })) {
+          throw new SignInError('NOT_ALLOWED', 'No podría cerrar su turno');
+        }
         await openShift(db, clock, {
           userId: who.supervisorId,
           openingCash: request.openingCash,
@@ -405,16 +419,34 @@ export function createShiftDesk(
         if (notes != null && typeof notes !== 'string') {
           throw new ShiftError('INVALID_NOTES', 'Nota inválida');
         }
-        const shift = await db.transaction((tx) => openShiftIn(tx));
+        const { shift, ownerCanEnter } = await db.transaction(async (tx) => {
+          const shift = await openShiftIn(tx);
+          return {
+            shift,
+            ownerCanEnter: shift ? await canEnter(tx, shift.opened_by) : true,
+          };
+        });
         if (!shift || shift.id !== shiftId) {
           throw new ShiftError('NOT_OPEN', 'Ese turno ya no está abierto');
         }
+        // Dueño desactivado, sin rol o sin PIN: lo cierra cualquiera que pueda
+        // cerrar un turno propio, para que la caja no quede sin vender.
         await authorize(db, clock, {
           ...who,
           action: 'close',
           subject: 'CashShift',
-          fields: { openedBy: shift.opened_by },
+          fields: {
+            openedBy: ownerCanEnter ? shift.opened_by : who.supervisorId,
+          },
         });
+        if (!ownerCanEnter && !notes?.trim()) {
+          const ability = await db.transaction((tx) =>
+            loadAbility(tx, who.supervisorId),
+          );
+          if (!canSellInShift(ability, shift)) {
+            throw new ShiftError('NOTES_REQUIRED', 'Falta la nota');
+          }
+        }
         return closeShift(db, clock, {
           shiftId,
           userId: who.supervisorId,

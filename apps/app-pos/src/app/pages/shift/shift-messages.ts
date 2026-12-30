@@ -34,6 +34,15 @@ export function shiftFailureMessage(
       return $localize`:Error de turnos@@pos.shift.invalidCounts:Los medios de pago cambiaron. Revise el conteo e intente otra vez.`;
     case 'INVALID_NOTES':
       return $localize`:Error de turnos@@pos.shift.invalidNotes:La nota es muy larga.`;
+    case 'NOTES_REQUIRED':
+      return $localize`:Error de turnos@@pos.shift.notesRequired:Quien abrió este turno ya no puede entrar a la caja. Escriba en la nota por qué lo cierra otra persona.`;
+    case 'INITIAL_PULL_PENDING':
+      return $localize`:Error de turnos@@pos.shift.initialPull:La caja aún no termina de descargar sus datos. Conéctela a internet.`;
+    case 'STALE_LOCAL_DATA':
+      return $localize`:Error de turnos@@pos.shift.staleData:Los datos de esta caja son una copia vieja y no se puede abrir un turno. Llame a soporte.`;
+    case 'CLOCK_NOT_VERIFIED':
+    case 'CLOCK_SKEW':
+      return $localize`:Error de turnos@@pos.shift.clock:La hora del equipo no es correcta. Corríjala y conecte la caja a internet.`;
     case 'NO_CASH_METHOD':
       return $localize`:Error de turnos@@pos.shift.noCash:Esta caja no recibe efectivo. Abra el turno con base 0.`;
     case 'STORAGE':

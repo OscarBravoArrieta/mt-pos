@@ -6,8 +6,11 @@ Código: `libs/pos/feature-sale/src/lib/cash-shift.ts` (lógica y puente), `libs
 
 ## 1. Reglas
 
-1. **Un solo turno abierto por caja.** Lo exige también un índice único en la base local. Se abre con PIN, permiso `open CashShift` y la base de efectivo. Todo funciona sin red.
-2. **El turno es de quien lo abre.** Vende en él quien puede cerrarlo (`close CashShift` con `openedBy` = el dueño): el propio cajero, un supervisor o un administrador. Otro cajero no: se cierra y abre el suyo (`SHIFT_OF_ANOTHER_CASHIER`).
+1. **Un solo turno abierto por caja.** Lo exige también un índice único en la base local. Se abre con PIN, permisos `open` y `close CashShift` sobre el turno propio, y la base de efectivo. Todo funciona sin red. La apertura exige lo mismo que la venta: primera descarga completa, base que no sea una copia vieja y reloj verificado. El cierre no lo exige, para que el arqueo no quede atrapado; con el reloj mal, la hora de cierre puede quedar antes que la de apertura.
+2. **El turno es de quien lo abre.** Vende en él quien puede cerrarlo (`close CashShift` con `openedBy` = el dueño): el propio cajero, un supervisor o un administrador. Otro cajero no (`SHIFT_OF_ANOTHER_CASHIER`): se cierra ese turno y abre el suyo.
+   - **Quién lo cierra:** su dueño, un supervisor o un administrador. Si el dueño ya no puede entrar a la caja (desactivado, sin rol en la sucursal o sin PIN), también cualquiera que pueda cerrar un turno propio, con nota obligatoria (`NOTES_REQUIRED`). Queda como `closedBy`. Decidido el 30 dic 2026.
+   - Si el dueño solo se fue sin cerrar, hace falta un supervisor o un administrador. **Cada caja necesita al menos uno con PIN**; sin él, no vende hasta que vuelva el dueño.
+   - **Todo rol que vende necesita `open` y `close CashShift`** sobre lo propio. Un rol con solo `create Sale` deja de vender al activarse los turnos.
 3. **Sin turno no se vende** (`SHIFT_REQUIRED`), salvo dos casos que siguen como antes, con `shiftId` vacío:
    - la caja aún no maneja turnos (§3);
    - la caja no ha recibido usuarios, así que nadie podría abrir uno.
@@ -29,11 +32,19 @@ Código: `libs/pos/feature-sale/src/lib/cash-shift.ts` (lógica y puente), `libs
 - Eventos `ShiftOpened` y `ShiftClosed` (agregado `CashShift`), con la capacidad `cashShifts` (docs/specs/protocolo-sync.md, «Capacidades del servidor»). La migración local 18 crea `cash_shift` y `cash_shift_count`, y agrega `shift_id` a `sale` y `drawer_opening`. El servidor ya tenía las tablas `CashShift` y `CashShiftCount`.
 - **Activación.** La primera vez que el servidor anuncia `cashShifts`, la caja guarda `sync_state.cash_shifts_since` y empieza a exigir turno. No se desactiva después. Puede ocurrir a mitad del día: la siguiente venta pide abrir un turno.
 - **Orden de llegada.** Una venta o un cierre que llega antes que su `ShiftOpened` queda `FAILED` (`MISSING_DEPENDENCY`) y se reintenta.
+- **Turno que no se aplicó (decidido el 30 dic 2026).** Una venta o una apertura del cajón no se pierde por su turno: el servidor la guarda con `shiftId` nulo y deja en `SyncConflict` una incidencia `TURNO` con el sobre original y el turno declarado. Lo hace enseguida si la apertura del turno ya consta como rechazada o en conflicto (una réplica anterior del backend, una base restaurada), y si no, a las 24 horas del primer intento. Si además falta otra cosa (un producto, un medio de pago), sigue la regla general. El `ShiftClosed` de ese turno sí termina en `SyncRejection`: no hay turno que cerrar.
 - El servidor guarda lo que calculó la caja. No revisa permisos ni recalcula el arqueo: el turno ya ocurrió. Rechaza (`REJECTED`) un segundo cierre del mismo turno y el cierre desde otra terminal.
 
-**Despliegue:** no hay migración del servidor. El backend y las cajas pueden ir en cualquier orden.
+**Despliegue:**
 
-**No revertir el backend a una versión sin turnos por más de 24 horas.** Con los turnos ya activos, la caja retiene `ShiftOpened`, pero las ventas de ese turno se envían, quedan `MISSING_DEPENDENCY` y a las 24 horas del primer intento pasan a `REJECTED` (`DEPENDENCY_TIMEOUT`). La caja no las reenvía: habría que recuperarlas de `SyncRejection`.
+1. Los turnos no agregan migración del servidor, pero este backend incluye las aperturas del cajón: antes va la oleada `20261228120000_drawer_openings` (docs/specs/hardware.md §6).
+2. Antes de desplegar, revisar en cada comercio que los roles que venden tengan `open` y `close CashShift`. Los de sistema los traen en `SYSTEM_ROLES`, pero `invite-user` no actualiza un rol que ya existe.
+3. Backend y cajas, en cualquier orden. Si conviven réplicas con y sin turnos, una apertura que caiga en la anterior queda `REJECTED`: sus ventas se aplican sin turno y ese arqueo no llega al servidor. Conviene que el relevo sea corto.
+
+**Reversión:**
+
+- **Backend: no más de 24 horas en una versión sin turnos.** Basta un latido contra el backend nuevo para activar los turnos en la caja, y no se desactivan. Con el backend anterior la caja retiene `ShiftOpened`, pero envía las ventas y las aperturas del cajón de ese turno. Ese backend no sabe aplicarlas sin turno: quedan `MISSING_DEPENDENCY` y a las 24 horas del primer intento pasan a `REJECTED` (`DEPENDENCY_TIMEOUT`). La caja no las reenvía: habría que recuperarlas de `SyncRejection`.
+- **App de la caja: no se puede volver a una versión anterior.** Una que no conoce la migración local 18 no abre la base.
 
 ## 4. Pantalla
 

@@ -456,8 +456,12 @@ describe.skipIf(!hasDatabase)('syncPush contra la base real', () => {
 
   it('dependencia que no llega a tiempo: REJECTED para revisión', async () => {
     const terminal = await createTerminal(prisma, 'Caja prueba 8b');
-    const event = withPayload(saleCompletedEvent(terminal, 1, 1), {
+    // Además del turno falta el medio de pago: quitar el turno no basta.
+    const sale = saleCompletedEvent(terminal, 1, 1);
+    const [payment] = payloadOf(sale)['payments'] as Payload[];
+    const event = withPayload(sale, {
       shiftId: newId(),
+      payments: [{ ...payment, paymentMethodId: newId() }],
     });
     const noGrace = new SyncPushService(
       tenantPrisma,
@@ -471,6 +475,149 @@ describe.skipIf(!hasDatabase)('syncPush contra la base real', () => {
     await expect(
       prisma.syncRejection.count({ where: { eventId: event.eventId } }),
     ).resolves.toBe(1);
+    await expect(
+      prisma.syncConflict.count({ where: { eventId: event.eventId } }),
+    ).resolves.toBe(0);
+    expect(await salesOf(event)).toBe(0);
+  });
+
+  describe('turno que no se aplicó: la venta no se pierde', () => {
+    const drawerOpened = (
+      terminal: PocTerminal,
+      localSeq: number,
+      shiftId: string,
+    ): SyncEvent => {
+      const openingId = newId();
+      return {
+        eventId: newId(),
+        terminalId: terminal.terminalId,
+        localSeq,
+        eventType: 'DrawerOpened',
+        aggregateType: 'CashMovement',
+        aggregateId: openingId,
+        payload: {
+          openingId,
+          userId: newId(),
+          shiftId,
+          reason: 'GIVE_CHANGE',
+          note: null,
+        },
+        protocolVersion: 1,
+        occurredAt: new Date().toISOString(),
+      };
+    };
+    const shiftOpened = (
+      terminal: PocTerminal,
+      localSeq: number,
+      shiftId: string,
+    ): SyncEvent => ({
+      eventId: newId(),
+      terminalId: terminal.terminalId,
+      localSeq,
+      eventType: 'ShiftOpened',
+      aggregateType: 'CashShift',
+      aggregateId: shiftId,
+      payload: {
+        shiftId,
+        openedBy: POC_IDS.cashierId,
+        openingCash: '0.00',
+      },
+      protocolVersion: 1,
+      occurredAt: new Date().toISOString(),
+    });
+    const incidentsOf = (e: SyncEvent) =>
+      prisma.syncConflict.findMany({ where: { eventId: e.eventId } });
+
+    it('vencido el plazo se aplica sin turno, con una incidencia que guarda el declarado', async () => {
+      const terminal = await createTerminal(prisma, 'Caja turno perdido');
+      const shiftId = newId();
+      const first = withPayload(saleCompletedEvent(terminal, 1, 1), {
+        shiftId,
+      });
+      // El mismo consecutivo: las dos incidencias quedan en la misma fila.
+      const repeated = withPayload(saleCompletedEvent(terminal, 2, 1), {
+        shiftId,
+      });
+      const opening = drawerOpened(terminal, 3, shiftId);
+      const events = [first, repeated, opening];
+      const pending = await service.push(batch(terminal, events));
+      expect(pending.results.map((r) => r.error)).toEqual(
+        Array(3).fill('MISSING_DEPENDENCY'),
+      );
+
+      const expired = new SyncPushService(
+        tenantPrisma,
+        [new SaleCompletedHandler(), new DrawerOpenedHandler()],
+        { dependencyGraceMs: 0 },
+      );
+      for (const push of [1, 2]) {
+        const done = await expired.push(batch(terminal, events));
+        expect(
+          done.results.map((r) => r.status),
+          `envío ${push}`,
+        ).toEqual(Array(3).fill('APPLIED'));
+      }
+      await expect(
+        prisma.sale.findMany({
+          where: { terminalId: terminal.terminalId },
+          select: { shiftId: true },
+        }),
+      ).resolves.toEqual([{ shiftId: null }, { shiftId: null }]);
+      await expect(
+        prisma.inventoryMovement.count({
+          where: { terminalId: terminal.terminalId },
+        }),
+      ).resolves.toBe(2);
+      await expect(
+        prisma.cashMovement.findUniqueOrThrow({
+          where: { id: opening.aggregateId },
+        }),
+      ).resolves.toMatchObject({ shiftId: null });
+      for (const e of events) {
+        const [incident, ...others] = await incidentsOf(e);
+        expect(others).toEqual([]);
+        expect(incident?.reason).toContain(`sin el turno ${shiftId}`);
+        expect(incident?.event).toMatchObject({ payload: { shiftId } });
+      }
+      expect((await incidentsOf(repeated))[0]?.reason).toContain(
+        'consecutivo repetido',
+      );
+      await expect(
+        prisma.syncRejection.count({
+          where: { terminalId: terminal.terminalId },
+        }),
+      ).resolves.toBe(0);
+    });
+
+    it('réplica vieja que rechazó la apertura: la venta se aplica enseguida', async () => {
+      const terminal = await createTerminal(prisma, 'Caja réplica vieja');
+      const shiftId = newId();
+      const oldReplica = new SyncPushService(tenantPrisma, []);
+      expect(
+        await statusOf(oldReplica, terminal, shiftOpened(terminal, 1, shiftId)),
+      ).toMatchObject({ error: 'UNSUPPORTED_EVENT_TYPE' });
+      const sale = withPayload(saleCompletedEvent(terminal, 2, 1), { shiftId });
+      expect((await statusOf(service, terminal, sale))?.status).toBe('APPLIED');
+      expect((await incidentsOf(sale))[0]?.reason).toContain(
+        'UNSUPPORTED_EVENT_TYPE',
+      );
+    });
+
+    it('base restaurada, apertura con local_seq repetido: la venta siguiente se aplica', async () => {
+      const terminal = await createTerminal(prisma, 'Caja restaurada');
+      await service.push(batch(terminal, [saleCompletedEvent(terminal, 1, 1)]));
+      const shiftId = newId();
+      const opened = shiftOpened(terminal, 1, shiftId);
+      const sale = withPayload(saleCompletedEvent(terminal, 2, 2), { shiftId });
+      const { results } = await service.push(batch(terminal, [opened, sale]));
+      expect(results).toMatchObject([
+        { status: 'CONFLICT', error: 'LOCAL_SEQ_REUSED' },
+        { status: 'APPLIED' },
+      ]);
+      expect((await incidentsOf(sale))[0]?.reason).toContain(
+        'LOCAL_SEQ_REUSED',
+      );
+    });
   });
 
   it('guarda la copia del impuesto con su clase y su código DIAN; sin ellos (caja anterior), nulos', async (ctx) => {

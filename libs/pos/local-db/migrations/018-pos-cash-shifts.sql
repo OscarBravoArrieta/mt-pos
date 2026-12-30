@@ -54,3 +54,5 @@ BEGIN SELECT RAISE(ABORT, 'Hecho inmutable: cash_shift_count no se borra (regla 
 ALTER TABLE sale ADD COLUMN shift_id TEXT REFERENCES cash_shift(id);
 ALTER TABLE drawer_opening ADD COLUMN shift_id TEXT REFERENCES cash_shift(id);
 CREATE INDEX IF NOT EXISTS ix_sale_shift ON sale (shift_id);
+-- El arqueo busca los pagos de cada venta del turno.
+CREATE INDEX IF NOT EXISTS ix_sale_payment_sale ON sale_payment (sale_id);

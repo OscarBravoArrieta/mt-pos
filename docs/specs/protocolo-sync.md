@@ -121,7 +121,7 @@ Parte de la arquitectura (`docs/arquitectura.md`). Texto movido de §2 y §5 el 
 
 **Eventos que el servidor no puede aplicar de inmediato** (decidido el 1 dic 2026):
 
-- **Dependencia pendiente:** si una venta llega antes que algo de lo que depende (su turno abierto offline, un producto o un medio de pago que aún no está en la nube), el servidor responde `FAILED` con el código `MISSING_DEPENDENCY` y la caja reintenta. Cuando la dependencia llega, la venta se aplica. Si pasan 24 horas desde el primer intento, pasa a revisión (`REJECTED`, `DEPENDENCY_TIMEOUT`). Ninguna venta válida se pierde por el orden de llegada.
+- **Dependencia pendiente:** si una venta llega antes que algo de lo que depende (su turno abierto offline, un producto o un medio de pago que aún no está en la nube), el servidor responde `FAILED` con el código `MISSING_DEPENDENCY` y la caja reintenta. Cuando la dependencia llega, la venta se aplica. Si pasan 24 horas desde el primer intento, pasa a revisión (`REJECTED`, `DEPENDENCY_TIMEOUT`). Ninguna venta válida se pierde por el orden de llegada. Excepción (30 dic 2026): si lo que falta es el turno, la venta o la apertura del cajón no se rechaza; se aplica sin turno, con incidencia en `SyncConflict` (docs/specs/turnos.md §3).
 - **Consecutivo DIAN repetido:** la venta, sus pagos y su movimiento de inventario se aplican igual, porque la venta ocurrió y el stock debe seguir siendo la suma real de movimientos. Solo el documento fiscal no se crea: queda como incidencia en `SyncConflict` para revisión fiscal antes de transmitirlo a la DIAN.
 - Al cliente solo le llega un código corto (`SyncErrorCode` en `libs/shared/contracts`); el detalle queda en el servidor.
 

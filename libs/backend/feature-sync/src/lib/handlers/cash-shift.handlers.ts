@@ -7,6 +7,7 @@ import {
 } from '@mt-pos/shared-contracts';
 import { isUuid, isUuidV7 } from '@mt-pos/shared-domain';
 import {
+  MissingDependencyError,
   RejectEventError,
   type SyncEventHandler,
   type TxClient,
@@ -49,7 +50,7 @@ export class ShiftClosedHandler implements SyncEventHandler {
         ? null
         : p.text(body, 'notes', (v) => v.length <= SHIFT_NOTES_MAX_LENGTH);
     const list = body['counts'];
-    if (!Array.isArray(list) || list.length === 0 || list.length > 100) {
+    if (!Array.isArray(list) || list.length > 100) {
       return p.invalid('counts inválido');
     }
     const counts = (list as unknown[]).map((item) => {
@@ -74,7 +75,12 @@ export class ShiftClosedHandler implements SyncEventHandler {
     });
     // Primero los conteos: si el turno aún no llega, la llave foránea falla
     // (P2003) y el evento queda como dependencia pendiente, igual que una venta.
-    await tx.cashShiftCount.createMany({ data: counts });
+    // Una caja sin medios de pago cierra sin conteos: ahí se busca el turno.
+    if (counts.length > 0) {
+      await tx.cashShiftCount.createMany({ data: counts });
+    } else if ((await tx.cashShift.count({ where: { id: p.shiftId } })) === 0) {
+      throw new MissingDependencyError(`turno ${p.shiftId}`);
+    }
     const closed = await tx.cashShift.updateMany({
       where: { id: p.shiftId, terminalId: event.terminalId, status: 'OPEN' },
       data: { status: 'CLOSED', closedBy, closedAt: p.occurredAt, notes },

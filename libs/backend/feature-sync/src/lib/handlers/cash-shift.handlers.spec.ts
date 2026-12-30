@@ -1,6 +1,7 @@
 import type { SyncEvent } from '@mt-pos/shared-contracts';
 import { newId } from '@mt-pos/shared-domain';
 import {
+  MissingDependencyError,
   RejectEventError,
   type SyncEventHandler,
   type TxClient,
@@ -54,6 +55,7 @@ async function apply(handler: SyncEventHandler, e: SyncEvent, open = 1) {
       cashShift: {
         create: spy('create', {}),
         updateMany: spy('close', { count: open }),
+        count: spy('exists', open),
       },
       cashShiftCount: { createMany: spy('counts', {}) },
     } as unknown as TxClient,
@@ -112,6 +114,15 @@ describe('ShiftClosedHandler', () => {
     });
   });
 
+  it('sin medios de pago cierra sin conteos; si el turno no ha llegado, espera', async () => {
+    const e = closed({ counts: [] });
+    const calls = await apply(new ShiftClosedHandler(), e);
+    expect(calls.map((c) => c.op)).toEqual(['exists', 'close']);
+    await expect(apply(new ShiftClosedHandler(), e, 0)).rejects.toBeInstanceOf(
+      MissingDependencyError,
+    );
+  });
+
   it('no cierra un turno cerrado ni de otra terminal', async () => {
     await expect(
       apply(new ShiftClosedHandler(), closed(), 0),
@@ -119,7 +130,7 @@ describe('ShiftClosedHandler', () => {
   });
 
   it.each([
-    ['sin conteos', { counts: [] }],
+    ['counts que no es lista', { counts: null }],
     ['conteo nulo', { counts: [null] }],
     ['contado negativo', { counts: [count({ counted: '-1' })] }],
     ['billetes inválidos', { counts: [count({ denominations: { x: 1 } })] }],

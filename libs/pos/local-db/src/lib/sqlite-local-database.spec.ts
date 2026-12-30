@@ -103,6 +103,55 @@ describe('migraciones locales', () => {
     expect(tables(raw)).toContain('pending_charge');
   });
 
+  it('la 18 agrega los turnos a una caja con ventas y aperturas del cajón', () => {
+    const raw = new DatabaseSync(':memory:');
+    const driver = raw as unknown as SqliteDriver;
+    configureConnection(driver);
+    const all = loadLocalMigrations();
+    runLocalMigrations(
+      driver,
+      all.filter((m) => m.version <= 17),
+    );
+    // Llena las columnas obligatorias: a la prueba solo le importa la fila.
+    const insert = (table: string, values: Record<string, string>) => {
+      const row: Record<string, string | number> = { ...values };
+      const columns = raw.prepare(`PRAGMA table_info(${table})`).all() as {
+        name: string;
+        type: string;
+        notnull: number;
+        dflt_value: string | null;
+      }[];
+      for (const c of columns) {
+        if (c.notnull && c.dflt_value === null && !(c.name in row)) {
+          row[c.name] = c.type === 'INTEGER' ? 1 : '1';
+        }
+      }
+      const names = Object.keys(row);
+      raw
+        .prepare(
+          `INSERT INTO ${table} (${names.join(', ')}) VALUES (${names.map(() => '?').join(', ')})`,
+        )
+        .run(...Object.values(row));
+    };
+    insert('sale', { id: 'v1' });
+    insert('sale_payment', { id: 'p1', sale_id: 'v1' });
+    insert('drawer_opening', { id: 'a1', reason: 'GIVE_CHANGE' });
+
+    expect(runLocalMigrations(driver, all)).toEqual([18]);
+    for (const table of ['sale', 'drawer_opening']) {
+      expect(raw.prepare(`SELECT id, shift_id FROM ${table}`).all()).toEqual([
+        { id: table === 'sale' ? 'v1' : 'a1', shift_id: null },
+      ]);
+    }
+    expect(raw.prepare('PRAGMA foreign_keys').get()).toEqual({
+      foreign_keys: 1,
+    });
+    expect(raw.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+    expect(
+      raw.prepare('SELECT cash_shifts_since AS s FROM sync_state').all(),
+    ).toEqual([]);
+  });
+
   it('la 5 vuelve a pedir todo el pull: la versión anterior ignoró los impuestos', () => {
     const raw = new DatabaseSync(':memory:');
     const driver = raw as unknown as SqliteDriver;

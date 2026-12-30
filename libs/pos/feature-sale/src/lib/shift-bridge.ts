@@ -19,6 +19,13 @@ export type ShiftFailure =
   /** Falta contar un medio de pago, o sobra uno. */
   | 'INVALID_COUNTS'
   | 'INVALID_NOTES'
+  /** El dueño ya no puede entrar y lo cierra otro cajero: falta la nota. */
+  | 'NOTES_REQUIRED'
+  /** La caja no puede abrir turno: base incompleta o vieja, o reloj mal. */
+  | 'INITIAL_PULL_PENDING'
+  | 'STALE_LOCAL_DATA'
+  | 'CLOCK_NOT_VERIFIED'
+  | 'CLOCK_SKEW'
   /** Hay base de efectivo pero la caja no tiene un medio de pago en efectivo. */
   | 'NO_CASH_METHOD'
   /** La base local falló: nada cambió. */

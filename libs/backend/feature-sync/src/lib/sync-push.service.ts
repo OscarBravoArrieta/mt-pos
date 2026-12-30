@@ -5,6 +5,7 @@ import {
   type TenantPrismaClient,
 } from '@mt-pos/backend-tenancy';
 import {
+  SHIFT_OPENED,
   SYNC_PROTOCOL_VERSION,
   type SyncErrorCode,
   type SyncEvent,
@@ -14,6 +15,7 @@ import {
 } from '@mt-pos/shared-contracts';
 import {
   ConflictEventError,
+  MissingDependencyError,
   RejectEventError,
   SYNC_EVENT_HANDLERS,
   type SyncEventHandler,
@@ -70,6 +72,10 @@ const DATA_ERROR_CODES = new Set([
  * - Dependencia pendiente (P2003: turno, producto o medio de pago que aún no
  *   llega): FAILED y la caja reintenta; pasadas `dependencyGraceMs` desde el
  *   primer intento, REJECTED para revisión (decidido el 1 dic 2026).
+ * - Si lo que no llegó es el turno, una venta o una apertura del cajón no se
+ *   rechaza: se aplica sin turno, con incidencia en `SyncConflict`. Enseguida
+ *   si la apertura del turno ya quedó rechazada o en conflicto; si no, al
+ *   vencer el plazo (decidido el 30 dic 2026).
  * - Forma inválida, tipo o versión sin soporte, o dato que Prisma no acepta:
  *   REJECTED, guardado en `SyncRejection`.
  *
@@ -160,12 +166,14 @@ export class SyncPushService {
     prisma: TenantPrismaClient,
     event: SyncEvent,
     handler: SyncEventHandler,
+    /** Por qué se aplica sin su turno; `null` = con el turno que declara. */
+    lostShift: string | null = null,
   ): Promise<SyncEventResult> {
     const receivedAt = new Date();
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       try {
         const outcome = await prisma.$transaction(
-          (tx) => this.applyOnce(tx, event, handler, receivedAt),
+          (tx) => this.applyOnce(tx, event, handler, receivedAt, lostShift),
           TX_OPTIONS,
         );
         if (outcome.kind === 'conflict') {
@@ -215,8 +223,17 @@ export class SyncPushService {
           // el mismo StockBalance): Postgres deshizo la transacción entera.
           continue;
         }
-        if (isKnownError(error, 'P2003')) {
-          return this.dependencyPending(prisma, event, error);
+        if (
+          isKnownError(error, 'P2003') ||
+          error instanceof MissingDependencyError
+        ) {
+          return this.dependencyPending(
+            prisma,
+            event,
+            handler,
+            error,
+            lostShift,
+          );
         }
         if (
           error instanceof Prisma.PrismaClientValidationError ||
@@ -319,6 +336,7 @@ export class SyncPushService {
     event: SyncEvent,
     handler: SyncEventHandler,
     receivedAt: Date,
+    lostShift: string | null,
   ): Promise<Outcome> {
     const byId = await tx.processedEvent.findUnique({
       where: { eventId: event.eventId },
@@ -349,8 +367,85 @@ export class SyncPushService {
         },
       });
     }
-    await handler.apply(tx, event, receivedAt);
+    if (lostShift === null) {
+      await handler.apply(tx, event, receivedAt);
+    } else {
+      const payload = { ...(event.payload as object), shiftId: null };
+      await handler.apply(
+        tx,
+        { ...event, payload: payload as SyncEvent['payload'] },
+        receivedAt,
+      );
+      await this.recordLostShift(tx, event, lostShift);
+    }
     return { kind: 'status', status: 'APPLIED' };
+  }
+
+  /**
+   * Incidencia de un hecho aplicado sin su turno, en la misma transacción. El
+   * handler pudo dejar otra del mismo evento (única por evento y terminal): se
+   * suma a esa, y siempre queda el sobre original, con el turno declarado.
+   */
+  private async recordLostShift(
+    tx: Prisma.TransactionClient,
+    event: SyncEvent,
+    lostShift: string,
+  ): Promise<void> {
+    const row = reviewRow(event, lostShift);
+    const key = { eventId: event.eventId, terminalId: event.terminalId };
+    const other = await tx.syncConflict.findUnique({
+      where: { eventId_terminalId: key },
+      select: { reason: true },
+    });
+    await tx.syncConflict.upsert({
+      where: { eventId_terminalId: key },
+      create: row,
+      update: {
+        reason: `${other?.reason} ${lostShift}`,
+        event: row.event,
+      },
+    });
+  }
+
+  /**
+   * ¿Se debe aplicar el evento sin su turno? Devuelve la incidencia, o `null`
+   * si no: el handler no lo admite, el evento no declara turno, el turno sí
+   * está (falta otra cosa) o todavía puede llegar.
+   */
+  private async lostShift(
+    prisma: TenantPrismaClient,
+    event: SyncEvent,
+    handler: SyncEventHandler,
+    expired: boolean,
+  ): Promise<string | null> {
+    if (!handler.appliesWithoutShift) return null;
+    const { shiftId } = event.payload as { shiftId?: unknown };
+    if (typeof shiftId !== 'string') return null;
+    const shift = await prisma.cashShift.findUnique({
+      where: { id: shiftId },
+      select: { id: true },
+    });
+    if (shift) return null;
+    // Rechazada o en conflicto, la caja ya no la reenvía.
+    const where = {
+      terminalId: event.terminalId,
+      eventType: SHIFT_OPENED,
+      event: { path: ['aggregateId'], equals: shiftId },
+    };
+    const refused =
+      (await prisma.syncRejection.findFirst({
+        where,
+        select: { reason: true },
+      })) ??
+      (await prisma.syncConflict.findFirst({
+        where,
+        select: { reason: true },
+      }));
+    if (!refused && !expired) return null;
+    const why = refused
+      ? `su apertura no se aplicó (${refused.reason})`
+      : 'su apertura no llegó a tiempo';
+    return `TURNO: se aplicó sin el turno ${shiftId}; ${why}.`;
   }
 
   /** ¿Otro evento, u otro envío del mismo, ya quedó registrado y no en FAILED? */
@@ -377,12 +472,15 @@ export class SyncPushService {
   /**
    * P2003: falta algo de lo que depende el evento. Se registra FAILED (la fila
    * conserva la hora del primer intento) y la caja reintenta. Pasado el plazo,
-   * REJECTED para revisión.
+   * REJECTED para revisión. Antes, si lo que falta es el turno y ya no va a
+   * llegar, se aplica sin él.
    */
   private async dependencyPending(
     prisma: TenantPrismaClient,
     event: SyncEvent,
-    error: Prisma.PrismaClientKnownRequestError,
+    handler: SyncEventHandler,
+    error: Prisma.PrismaClientKnownRequestError | MissingDependencyError,
+    lostShift: string | null,
   ): Promise<SyncEventResult> {
     const detail = `Dependencia pendiente (${foreignKeyTarget(error)})`;
     await prisma.processedEvent.createMany({
@@ -394,10 +492,13 @@ export class SyncPushService {
       select: { receivedAt: true, status: true },
     });
     const waitedMs = row ? Date.now() - row.receivedAt.getTime() : 0;
-    if (
-      row?.status === 'FAILED' &&
-      waitedMs >= this.options.dependencyGraceMs
-    ) {
+    const expired =
+      row?.status === 'FAILED' && waitedMs >= this.options.dependencyGraceMs;
+    if (lostShift === null) {
+      const lost = await this.lostShift(prisma, event, handler, expired);
+      if (lost) return this.apply(prisma, event, handler, lost);
+    }
+    if (expired) {
       return this.reject(
         prisma,
         event,
@@ -631,7 +732,10 @@ function uniqueTarget(error: Prisma.PrismaClientKnownRequestError): string {
   return target ? JSON.stringify(target) : 'desconocida';
 }
 
-function foreignKeyTarget(error: Prisma.PrismaClientKnownRequestError): string {
+function foreignKeyTarget(
+  error: Prisma.PrismaClientKnownRequestError | MissingDependencyError,
+): string {
+  if (error instanceof MissingDependencyError) return error.message;
   const meta = error.meta as Record<string, unknown> | undefined;
   const adapter = meta?.['driverAdapterError'] as
     { cause?: { constraint?: unknown } } | undefined;

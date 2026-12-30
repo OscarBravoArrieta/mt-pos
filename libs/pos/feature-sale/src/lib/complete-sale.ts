@@ -1,6 +1,5 @@
 import { Decimal } from 'decimal.js';
 import {
-  MAX_CLOCK_SKEW_MS,
   SALE_COMPLETED,
   type SaleCompletedPayload,
 } from '@mt-pos/shared-contracts';
@@ -24,6 +23,7 @@ import {
 } from '@mt-pos/shared-tax';
 import { canSellInShift, openShiftIn } from './cash-shift';
 import { loadAbility } from './cashier-session';
+import { registerProblem, type RegisterProblemCode } from './register-problem';
 
 /** Decimal propio (no toca la configuración global de decimal.js). */
 const Money = Decimal.clone({ precision: 40, rounding: Decimal.ROUND_HALF_UP });
@@ -79,16 +79,13 @@ export type ConfirmedSale = Omit<CompletedSale, 'replayed'>;
 
 export type SaleErrorCode =
   | 'NOT_ENROLLED'
-  | 'INITIAL_PULL_PENDING'
+  | RegisterProblemCode
   | 'CASHIER_NOT_ALLOWED'
   /** La caja maneja turnos y no hay uno abierto. */
   | 'SHIFT_REQUIRED'
   /** El turno abierto es de otro cajero. */
   | 'SHIFT_OF_ANOTHER_CASHIER'
   | 'EMPTY_SALE'
-  | 'CLOCK_SKEW'
-  | 'CLOCK_NOT_VERIFIED'
-  | 'STALE_LOCAL_DATA'
   | 'INVALID_INPUT'
   | 'SALE_ID_CONFLICT'
   | 'UNKNOWN_VARIANT'
@@ -114,8 +111,6 @@ export class SaleError extends Error {
 
 const POS_EQUIVALENT = 'POS_EQUIVALENT';
 const COLOMBIA_OFFSET_MS = 5 * 60 * 60 * 1000;
-/** Tolerancia para detectar que el reloj del equipo retrocedió. */
-const CLOCK_BACKWARDS_TOLERANCE_MS = 60_000;
 const DECIMAL = /^\d+(\.\d{1,2})?$/;
 
 /** Fecha local de Colombia (AAAA-MM-DD), para la vigencia de los rangos DIAN. */
@@ -226,71 +221,19 @@ export async function completeSale(
     }
 
     const [sync] = await tx.query<{
-      clock_skew_ms: number | null;
       online: number;
-      last_sync_at: string | null;
-      stale_since: string | null;
-      initial_pull_at: string | null;
       cash_shifts_since: string | null;
-    }>(
-      'SELECT clock_skew_ms, online, last_sync_at, stale_since, initial_pull_at, cash_shifts_since FROM sync_state WHERE id = 1',
-      [],
-    );
-    if (!sync?.initial_pull_at) {
-      // Enrolada pero sin su primera descarga completa (se cortó la red a
-      // mitad): le pueden faltar productos, medios de pago o su rango DIAN.
-      // Solo pasa antes de la primera descarga; después vende sin red.
-      throw new SaleError(
-        'INITIAL_PULL_PENDING',
-        'La caja aún no termina de descargar sus datos del servidor',
-      );
-    }
-    if (sync?.stale_since) {
-      // Base restaurada o clonada: el servidor ya recibió de esta terminal
-      // ventas que esta base no tiene. Vender repetiría consecutivos DIAN
-      // ya impresos (regla 6). Soporte la enrola como terminal nueva.
-      throw new SaleError(
-        'STALE_LOCAL_DATA',
-        'La base de la caja es una copia vieja: no puede vender',
-      );
-    }
-    if (sync?.clock_skew_ms == null) {
-      // El enrolamiento exige red: una caja sin ninguna medición no vende.
-      throw new SaleError(
-        'CLOCK_NOT_VERIFIED',
-        'La hora del equipo aún no se ha verificado con el servidor',
-      );
-    }
-    if (Math.abs(sync.clock_skew_ms) > MAX_CLOCK_SKEW_MS) {
-      throw new SaleError(
-        'CLOCK_SKEW',
-        'La hora del equipo difiere más de 5 minutos de la del servidor',
-      );
-    }
-    // Sin red no hay medición nueva: se detecta si el reloj retrocedió
-    // (p. ej. batería del BIOS agotada) frente a lo último que se registró.
-    const [last] = await tx.query<{ last_sale: string | null }>(
-      'SELECT MAX(occurred_at) AS last_sale FROM sale',
-      [],
-    );
-    const latestKnown = Math.max(
-      Date.parse(last?.last_sale ?? '') || 0,
-      Date.parse(sync.last_sync_at ?? '') || 0,
-    );
-    if (now.getTime() < latestKnown - CLOCK_BACKWARDS_TOLERANCE_MS) {
-      throw new SaleError(
-        'CLOCK_SKEW',
-        'La hora del equipo es anterior a la última venta o sincronización',
-      );
-    }
+    }>('SELECT online, cash_shifts_since FROM sync_state WHERE id = 1', []);
+    const problem = await registerProblem(tx, now);
+    if (problem) throw new SaleError(problem.code, problem.message);
     // Sin usuarios nadie podría abrir un turno: esa caja sigue como antes.
-    if (known?.n && sync.cash_shifts_since && !shift) {
+    if (known?.n && sync?.cash_shifts_since && !shift) {
       throw new SaleError('SHIFT_REQUIRED', 'Hay que abrir el turno de caja');
     }
     // Regla de contingencia provisional: sin red según el último contacto con
     // el servidor (latido del worker). La regla fiscal definitiva está
     // pendiente del asesor tributario (docs/arquitectura.md §4).
-    const isContingency = sync.online === 0;
+    const isContingency = sync?.online === 0;
 
     // Catálogo local.
     const ids = [...new Set(input.lines.map((l) => l.variantId))];

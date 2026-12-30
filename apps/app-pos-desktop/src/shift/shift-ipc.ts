@@ -2,6 +2,7 @@
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import {
   SHIFT_IPC,
+  type CashMovementRequest,
   type CloseShiftRequest,
   type OpenShiftRequest,
   type ShiftPort,
@@ -28,5 +29,8 @@ export function registerShiftIpc(
   handle(SHIFT_IPC.open, (d, request) => d.open(request as OpenShiftRequest));
   handle(SHIFT_IPC.close, (d, request) =>
     d.close(request as CloseShiftRequest),
+  );
+  handle(SHIFT_IPC.move, (d, request) =>
+    d.move(request as CashMovementRequest),
   );
 }

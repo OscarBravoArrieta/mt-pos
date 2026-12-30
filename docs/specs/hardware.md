@@ -123,7 +123,7 @@ Aprobado el 28 dic 2026.
 2. **Motivo obligatorio** (`DRAWER_REASONS` en `shared-contracts`): dar cambio, corregir un vuelto, contar el efectivo u otro, que exige escribirlo.
 3. **Primero se registra y después se abre.** `recordDrawerOpening` guarda `drawer_opening` (migración local 17) y el evento `DrawerOpened` en la misma transacción (regla 4). Si no se puede registrar, el cajón no se abre. Si la impresora falla, queda el intento: es preferible a una apertura sin registro. El pulso se envía una sola vez.
 4. **En el servidor** queda como `CashMovement` de tipo `DRAWER_OPEN_NO_SALE` y monto 0. `reason` lleva el código del motivo y, si hay nota, `CÓDIGO: nota`. Un motivo que el backend no conoce, de una caja más nueva, se guarda igual. No revisa permisos: la apertura ya ocurrió.
-5. **Con o sin turno.** Queda en el turno abierto, si lo hay (docs/specs/turnos.md); abrir el cajón no lo exige. Por eso `CashMovement.shiftId` acepta vacío y la terminal va en `terminalId` (migración `20261228120000_drawer_openings`). Las entradas y salidas de efectivo deben exigir turno cuando existan.
+5. **Con o sin turno.** Queda en el turno abierto, si lo hay (docs/specs/turnos.md); abrir el cajón no lo exige. Por eso `CashMovement.shiftId` acepta vacío y la terminal va en `terminalId` (migración `20261228120000_drawer_openings`). Las entradas y salidas de efectivo sí lo exigen, y abren el cajón sin crear además una apertura (docs/specs/turnos.md §3).
 6. **La interfaz no puede abrir el cajón imprimiendo.** El proceso principal revisa cada trabajo, directo o de la cola, contra la lista de comandos de `EscPosBuilder` sin el pulso (`assertPrintable`), y rechaza cualquier otro byte de control. El cobro tendrá su propio canal.
 7. **El cajón de prueba de «Impresoras»** también se registra, con el motivo `PRINTER_TEST`. Lo cubre la sesión con PIN y `update Printer` (§5).
 
@@ -136,4 +136,4 @@ Aprobado el 28 dic 2026.
 
 **Pantalla** (`/cajon` en app-pos), con un enlace provisional junto al de «Impresoras».
 
-**Fuera de esta entrega:** entradas y salidas de efectivo, y el reporte de aperturas en app-admin.
+**Fuera de esta entrega:** el reporte de aperturas en app-admin.

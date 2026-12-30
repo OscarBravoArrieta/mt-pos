@@ -1,6 +1,10 @@
 import { drawerPulseBytes, EscPosBuilder } from './escpos';
 import { assertPrintable } from './escpos-guard';
-import { CashDrawer, type DrawerRequest } from './cash-drawer';
+import {
+  CashDrawer,
+  type DrawerRequest,
+  openRegisterDrawer,
+} from './cash-drawer';
 import { type PrinterInfo, PrinterError } from './hardware-port';
 import { GENERIC_80MM, PRINTER_PROFILES } from './printer-profile';
 import { renderReceipt } from './receipt';
@@ -47,6 +51,28 @@ function setup() {
     } as DrawerRequest);
   return { drawer, log, state, open };
 }
+
+describe('openRegisterDrawer', () => {
+  it('abre el cajón de la impresora de tiquetes, o el único que haya', async () => {
+    const opened: string[] = [];
+    const hardware = (printers: PrinterInfo[]) => ({
+      listPrinters: async () => printers,
+      print: async (id: string, bytes: Uint8Array) => {
+        expect(bytes).toEqual(drawerPulseBytes(GENERIC_80MM));
+        opened.push(id);
+      },
+    });
+    const receipt = { ...info('caja', true), receipt: true };
+    await openRegisterDrawer(hardware([info('otra', true), receipt]));
+    await openRegisterDrawer(
+      hardware([info('cocina', false), info('b', true)]),
+    );
+    expect(opened).toEqual(['caja', 'b']);
+    expect(await openRegisterDrawer(hardware([info('cocina', false)]))).toBe(
+      'none',
+    );
+  });
+});
 
 describe('CashDrawer', () => {
   it('pide el PIN, registra y solo entonces abre, una vez', async () => {

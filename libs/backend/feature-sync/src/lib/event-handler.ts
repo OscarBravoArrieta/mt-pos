@@ -61,7 +61,7 @@ export interface SyncEventHandler {
   readonly protocolVersions: readonly number[];
   /**
    * El hecho vale sin su turno: si la apertura del turno no llegó, se aplica
-   * con `shiftId` nulo y queda una incidencia (docs/specs/turnos.md §3).
+   * con `shiftId` nulo y queda una incidencia (docs/specs/turnos.md §4).
    */
   readonly appliesWithoutShift?: boolean;
   apply(tx: TxClient, event: SyncEvent, receivedAt: Date): Promise<void>;

@@ -12,7 +12,11 @@
 import { app, BrowserWindow, ipcMain, safeStorage, session } from 'electron';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { type PrinterAdmin, PrintQueue } from '@mt-pos/pos-hardware';
+import {
+  openRegisterDrawer,
+  type PrinterAdmin,
+  PrintQueue,
+} from '@mt-pos/pos-hardware';
 import { DesktopHardware } from './hardware/desktop-hardware';
 import { registerHardwareIpc } from './hardware/hardware-ipc';
 import {
@@ -154,8 +158,11 @@ void app.whenReady().then(async () => {
   registerShiftIpc(
     ipcMain,
     desktopSync.db &&
-      createShiftDesk(desktopSync.db, { now: () => new Date() }, (error) =>
-        console.error('[turnos]', error),
+      createShiftDesk(
+        desktopSync.db,
+        { now: () => new Date() },
+        (error) => console.error('[turnos]', error),
+        () => openRegisterDrawer(hardware),
       ),
     (event) => senders.isTrusted(event),
   );

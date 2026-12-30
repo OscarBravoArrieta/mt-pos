@@ -62,7 +62,8 @@ export class ShiftClosedHandler implements SyncEventHandler {
         id: p.text(c, 'id', isUuidV7),
         shiftId: p.shiftId,
         paymentMethodId: p.text(c, 'paymentMethodId', isUuid),
-        expected: p.text(c, 'expected', isAmount),
+        // Negativo si salió más efectivo del que había registrado.
+        expected: p.text(c, 'expected', isSignedAmount),
         counted: p.text(c, 'counted', isAmount),
         difference: p.text(c, 'difference', isSignedAmount),
         denominations:

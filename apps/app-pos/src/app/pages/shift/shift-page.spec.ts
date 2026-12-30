@@ -7,7 +7,8 @@ import type {
   ShiftResult,
   ShiftState,
 } from '@mt-pos/pos-feature-sale/bridge';
-import { SHIFT, ShiftPage } from './shift-page';
+import { ShiftPage } from './shift-page';
+import { SHIFT } from './shift-port';
 
 const users = [{ id: 'u1', name: 'Ana' }];
 const closedState: ShiftState = { enabled: true, users, shift: null };
@@ -60,6 +61,8 @@ async function render(
           value: {
             shiftId: 's1',
             closedAt: 'x',
+            cashIn: '0.00',
+            cashOut: '3000.00',
             lines: [
               line('cash', '-500.00'),
               line('card', '0.00'),
@@ -69,6 +72,7 @@ async function render(
         }
       );
     },
+    move: async () => ({ ok: true, value: { drawer: 'none' } }),
   };
   TestBed.configureTestingModule({
     providers: [{ provide: SHIFT, useValue: states && port }],
@@ -160,6 +164,7 @@ describe('ShiftPage', () => {
     expect(text).toContain('Falta $ 500');
     expect(text).toContain('Cuadra');
     expect(text).toContain('Sobra $ 200');
+    expect(text).toContain('salidas ($ 3.000)');
     expect(page.input('cash')).not.toBeNull();
   });
 

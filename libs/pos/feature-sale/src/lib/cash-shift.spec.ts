@@ -10,11 +10,12 @@ import {
   closeShift,
   createShiftDesk,
   openShift,
-  ShiftError,
   shiftState,
 } from './cash-shift';
 import { completeSale } from './complete-sale';
 import { recordDrawerOpening } from './drawer-opening';
+import type { CashMovementRequest } from './shift-bridge';
+import { ShiftError } from './shift-error';
 
 const id = (n: number) => `0193a3e0-0000-7000-8000-00000000e${n}`;
 const TERMINAL = id(101);
@@ -330,6 +331,233 @@ describe('turnos de caja', () => {
   );
 });
 
+describe('entradas y salidas de efectivo', () => {
+  const zero = [count(CASH, '0'), count(CARD, '0')];
+  /** Turno de Ana abierto con base 50.000, y un movimiento que se puede variar. */
+  async function open(t: ReturnType<typeof setup>) {
+    const { shiftId } = await openShift(t.db, clock, {
+      userId: ANA,
+      openingCash: '50000',
+    });
+    const move = (patch: Partial<CashMovementRequest> = {}, desk = t.desk) =>
+      desk.move({
+        movementId: newId(),
+        shiftId,
+        userId: ANA,
+        pin: PIN,
+        type: 'CASH_OUT',
+        amount: '12000.5',
+        reason: 'SUPPLIER_PAYMENT',
+        note: ' Panadería ',
+        ...patch,
+      });
+    return { shiftId, move };
+  }
+  const saved = { ok: true, value: { drawer: 'none' } };
+
+  it('suman y restan en lo esperado del efectivo, y no en los demás medios', async () => {
+    const t = setup();
+    const { shiftId, move } = await open(t);
+    expect(await move()).toEqual(saved);
+    expect(
+      await move({
+        type: 'CASH_IN',
+        amount: '20000',
+        reason: 'ADD_CHANGE',
+        note: null,
+      }),
+    ).toEqual(saved);
+    await t.sell(ANA);
+    const closed = await closeShift(t.db, clock, {
+      shiftId,
+      userId: ANA,
+      counts: zero,
+    });
+    expect(closed).toMatchObject({
+      cashIn: '20000.00',
+      cashOut: '12000.50',
+      // 50.000 + 2.000,10 + 20.000 − 12.000,50
+      lines: [{ expected: '59999.60' }, { expected: '0.00' }],
+    });
+    const event = t.events()[1];
+    expect(event).toMatchObject({
+      eventType: 'CashMovementRecorded',
+      aggregateType: 'CashMovement',
+      payload: {
+        movementId: event?.aggregateId,
+        shiftId,
+        userId: ANA,
+        type: 'CASH_OUT',
+        amount: '12000.50',
+        reason: 'SUPPLIER_PAYMENT',
+        note: 'Panadería',
+      },
+    });
+  });
+
+  it('los de un turno no cuentan en el siguiente', async () => {
+    const t = setup();
+    const { shiftId, move } = await open(t);
+    await move();
+    await closeShift(t.db, clock, { shiftId, userId: ANA, counts: zero });
+    const next = await openShift(t.db, clock, {
+      userId: ANA,
+      openingCash: '0',
+    });
+    const closed = await closeShift(t.db, clock, {
+      ...next,
+      userId: ANA,
+      counts: zero,
+    });
+    expect(closed).toMatchObject({
+      cashOut: '0.00',
+      lines: [{ expected: '0.00' }, {}],
+    });
+  });
+
+  it('una salida mayor que lo que hay se registra sin avisar; lo esperado queda negativo', async () => {
+    const t = setup();
+    const { shiftId, move } = await open(t);
+    expect(await move({ amount: '80000' })).toEqual(saved);
+    const closed = await closeShift(t.db, clock, {
+      shiftId,
+      userId: ANA,
+      counts: zero,
+    });
+    expect(closed.lines[0]).toMatchObject({
+      expected: '-30000.00',
+      difference: '30000.00',
+    });
+  });
+
+  it('repetir el mismo id no registra otro, ni después de cerrar; con otros datos avisa', async () => {
+    const t = setup();
+    const { shiftId, move } = await open(t);
+    const movementId = newId();
+    await move({ movementId });
+    expect(await move({ movementId })).toEqual(saved);
+    expect(await move({ movementId, amount: '1' })).toEqual({
+      ok: false,
+      failure: 'ALREADY_RECORDED',
+    });
+    await closeShift(t.db, clock, { shiftId, userId: ANA, counts: zero });
+    expect(await move({ movementId })).toEqual(saved);
+    expect(await move()).toEqual({ ok: false, failure: 'NOT_OPEN' });
+    expect(t.rows('SELECT id FROM cash_movement')).toEqual([
+      { id: movementId },
+    ]);
+    expect(t.events().map((e) => e.eventType)).toEqual([
+      'ShiftOpened',
+      'CashMovementRecorded',
+      'ShiftClosed',
+    ]);
+  });
+
+  it('exige PIN; otro cajero no registra en ese turno, un supervisor sí', async () => {
+    const t = setup();
+    const { move } = await open(t);
+    expect(await move({ pin: '000001' })).toMatchObject({
+      failure: 'WRONG_PIN',
+    });
+    expect(await move({ userId: BETO })).toMatchObject({
+      failure: 'SHIFT_OF_ANOTHER_CASHIER',
+    });
+    expect(await move({ userId: SARA })).toEqual(saved);
+    seedPosUser(t.raw, {
+      id: id(204),
+      name: 'Dora',
+      rules: [{ action: ['open', 'close'], subject: 'CashShift' }],
+      pinHash,
+    });
+    expect(await move({ userId: id(204) })).toMatchObject({
+      failure: 'NOT_ALLOWED',
+    });
+    expect(t.rows('SELECT user_id FROM cash_movement')).toEqual([
+      { user_id: SARA },
+    ]);
+  });
+
+  it.each([
+    [{ reason: 'ADD_CHANGE' }, 'INVALID_MOVEMENT'],
+    [{ type: 'CASH_IN' }, 'INVALID_MOVEMENT'],
+    [{ type: 'toString' }, 'INVALID_MOVEMENT'],
+    [{ note: '  ' }, 'INVALID_MOVEMENT'],
+    [{ note: 5 }, 'INVALID_MOVEMENT'],
+    [{ note: 'x'.repeat(201) }, 'INVALID_MOVEMENT'],
+    [{ movementId: 'x' }, 'INVALID_MOVEMENT'],
+    [{ amount: '0.00' }, 'INVALID_AMOUNT'],
+    [{ amount: '-5' }, 'INVALID_AMOUNT'],
+    [{ amount: 5 }, 'INVALID_AMOUNT'],
+    [{ shiftId: newId() }, 'NOT_OPEN'],
+  ])('rechaza %o sin escribir nada', async (patch, failure) => {
+    const t = setup();
+    const { move } = await open(t);
+    expect(await move(patch as never)).toEqual({ ok: false, failure });
+    expect(t.rows('SELECT * FROM cash_movement')).toEqual([]);
+    expect(t.events()).toHaveLength(1);
+  });
+
+  it('sin un medio en efectivo no hay dónde sumarlo', async () => {
+    const t = setup();
+    t.run('UPDATE payment_method SET active = 0 WHERE id = ?', CASH);
+    const { shiftId } = await openShift(t.db, clock, {
+      userId: ANA,
+      openingCash: '0',
+    });
+    expect(
+      await t.desk.move({
+        movementId: newId(),
+        shiftId,
+        userId: ANA,
+        pin: PIN,
+        type: 'CASH_OUT',
+        amount: '1',
+        reason: 'WITHDRAWAL',
+      }),
+    ).toEqual({ ok: false, failure: 'NO_CASH_METHOD' });
+  });
+
+  it('abre el cajón una vez, después de guardar; si falla, el movimiento queda', async () => {
+    const t = setup();
+    const { move } = await open(t);
+    const drawer = { fails: false, seen: [] as number[] };
+    const desk = createShiftDesk(t.db, clock, undefined, async () => {
+      drawer.seen.push(t.rows('SELECT id FROM cash_movement').length);
+      if (drawer.fails) throw new Error('impresora apagada');
+      return 'opened';
+    });
+    const movementId = newId();
+    expect(await move({ movementId }, desk)).toEqual({
+      ok: true,
+      value: { drawer: 'opened' },
+    });
+    await move({ movementId }, desk);
+    await move({ amount: '0' }, desk);
+    drawer.fails = true;
+    expect(await move({}, desk)).toEqual({
+      ok: true,
+      value: { drawer: 'failed' },
+    });
+    expect(drawer.seen).toEqual([1, 2]);
+  });
+
+  it('no se editan ni se borran (regla 2), y sin evento no quedan (regla 4)', async () => {
+    const t = setup();
+    const { move } = await open(t);
+    await move();
+    expect(() => t.run("UPDATE cash_movement SET amount = '1'")).toThrow(
+      'regla 2',
+    );
+    expect(() => t.run('DELETE FROM cash_movement')).toThrow('regla 2');
+    t.raw.exec(
+      `CREATE TRIGGER rompe BEFORE INSERT ON outbox
+       BEGIN SELECT RAISE(ABORT, 'disco lleno'); END`,
+    );
+    expect(await move()).toEqual({ ok: false, failure: 'STORAGE' });
+    expect(t.rows('SELECT id FROM cash_movement')).toHaveLength(1);
+  });
+});
+
 describe('ventas y cajón con turnos', () => {
   it('sin turno no vende y no gasta consecutivo; otro cajero tampoco, un supervisor sí', async () => {
     const t = setup();
@@ -527,6 +755,7 @@ describe('createShiftDesk', () => {
   it('pedidos mal formados responden un fallo, no una excepción', async () => {
     const t = setup();
     for (const bad of [undefined, {}, { userId: ANA, pin: 1 }]) {
+      expect((await t.desk.move(bad as never)).ok).toBe(false);
       expect((await t.desk.open(bad as never)).ok).toBe(false);
       expect((await t.desk.close(bad as never)).ok).toBe(false);
     }

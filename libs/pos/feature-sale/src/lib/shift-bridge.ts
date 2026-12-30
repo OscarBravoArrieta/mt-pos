@@ -3,6 +3,10 @@
  * turnos.md). Solo tipos y nombres: lo importan Angular y el preload de
  * Electron sin arrastrar la lógica de venta.
  */
+import type {
+  CashMovementReason,
+  CashMovementType,
+} from '@mt-pos/shared-contracts';
 
 export type ShiftFailure =
   | 'UNKNOWN_USER'
@@ -28,6 +32,12 @@ export type ShiftFailure =
   | 'CLOCK_SKEW'
   /** Hay base de efectivo pero la caja no tiene un medio de pago en efectivo. */
   | 'NO_CASH_METHOD'
+  /** El turno abierto es de otro cajero. */
+  | 'SHIFT_OF_ANOTHER_CASHIER'
+  /** Motivo que no es de ese tipo, o falta la nota. */
+  | 'INVALID_MOVEMENT'
+  /** Ese `movementId` ya se guardó con otros datos. */
+  | 'ALREADY_RECORDED'
   /** La base local falló: nada cambió. */
   | 'STORAGE';
 
@@ -105,7 +115,28 @@ export interface ClosedShiftLine {
 export interface ClosedShift {
   readonly shiftId: string;
   readonly closedAt: string;
+  /** Totales de entradas y salidas de efectivo del turno. */
+  readonly cashIn: string;
+  readonly cashOut: string;
   readonly lines: readonly ClosedShiftLine[];
+}
+
+export interface CashMovementRequest {
+  /** UUIDv7 generado antes de enviar: un reintento no lo duplica (regla 3). */
+  readonly movementId: string;
+  readonly shiftId: string;
+  readonly userId: string;
+  readonly pin: string;
+  readonly type: CashMovementType;
+  /** Decimal como texto, mayor que 0. */
+  readonly amount: string;
+  readonly reason: CashMovementReason;
+  readonly note?: string | null;
+}
+
+/** El movimiento quedó guardado; `drawer` dice qué pasó con el cajón. */
+export interface CashMovementSaved {
+  readonly drawer: 'opened' | 'none' | 'failed';
 }
 
 /** Los fallos esperados llegan como resultado, no como excepción. */
@@ -113,6 +144,8 @@ export interface ShiftPort {
   state(): Promise<ShiftResult<ShiftState>>;
   open(request: OpenShiftRequest): Promise<ShiftResult<null>>;
   close(request: CloseShiftRequest): Promise<ShiftResult<ClosedShift>>;
+  /** Entrada o salida de efectivo del turno abierto. */
+  move(request: CashMovementRequest): Promise<ShiftResult<CashMovementSaved>>;
 }
 
 export const SHIFT_BRIDGE_KEY = 'mtPosShift';
@@ -122,4 +155,5 @@ export const SHIFT_IPC = {
   state: 'shift:state',
   open: 'shift:open',
   close: 'shift:close',
+  move: 'shift:move',
 } as const;

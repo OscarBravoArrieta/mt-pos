@@ -12,6 +12,7 @@ import {
 } from '@mt-pos/shared-contracts';
 import { isUuid, newId } from '@mt-pos/shared-domain';
 import { appendToOutbox, type LocalDatabase } from '@mt-pos/pos-sync';
+import { openShiftIn } from './cash-shift';
 import type { SessionClock } from './cashier-session';
 
 export interface DrawerOpeningInput {
@@ -53,10 +54,12 @@ export async function recordDrawerOpening(
       [],
     );
     if (!config) throw new DrawerOpeningError('La caja no está enrolada');
+    // Queda en el turno abierto, si lo hay: abrir el cajón no lo exige.
+    const shift = await openShiftIn(tx);
     await tx.execute(
       `INSERT INTO drawer_opening
-         (id, user_id, printer_id, reason, note, occurred_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+         (id, user_id, printer_id, reason, note, occurred_at, shift_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
       [
         openingId,
         input.userId,
@@ -64,12 +67,13 @@ export async function recordDrawerOpening(
         input.reason,
         note,
         now.toISOString(),
+        shift?.id ?? null,
       ],
     );
     const payload: DrawerOpenedPayload = {
       openingId,
       userId: input.userId,
-      shiftId: null,
+      shiftId: shift?.id ?? null,
       reason: input.reason,
       note,
     };

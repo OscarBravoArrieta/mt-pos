@@ -41,6 +41,15 @@ export {
   type SessionClock,
   type SignInErrorCode,
 } from './lib/cashier-session';
+// Turnos de caja: abrir, cerrar con arqueo a ciegas y su puente para la pantalla.
+export {
+  ShiftError,
+  closeShift,
+  createShiftDesk,
+  openShift,
+  shiftState,
+} from './lib/cash-shift';
+export * from './lib/shift-bridge';
 // Registro de una apertura del cajón sin venta, antes de enviar el pulso.
 export {
   DrawerOpeningError,

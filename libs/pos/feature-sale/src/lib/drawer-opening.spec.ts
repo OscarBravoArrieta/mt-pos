@@ -41,6 +41,7 @@ describe('recordDrawerOpening', () => {
         reason: 'OTHER',
         note: 'Moneda atascada',
         occurred_at: NOW.toISOString(),
+        shift_id: null,
       },
     ]);
     const [row] = t.rows('outbox') as { local_seq: number; payload: string }[];

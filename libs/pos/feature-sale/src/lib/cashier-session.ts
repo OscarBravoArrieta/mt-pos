@@ -86,6 +86,20 @@ export async function listPosUsers(
   );
 }
 
+/** ¿Puede entrar a esta caja? Las mismas condiciones de `listPosUsers`. */
+export async function canEnter(
+  tx: LocalTransaction,
+  userId: string,
+): Promise<boolean> {
+  const rows = await tx.query(
+    `SELECT u.id FROM pos_user u
+      WHERE u.id = ? AND u.active = 1 AND u.pin_hash IS NOT NULL
+        AND ${HAS_ACTIVE_ROLE}`,
+    [userId],
+  );
+  return rows.length > 0;
+}
+
 /** Entra con el PIN. Lanza `SignInError` si no puede. */
 export async function signIn(
   db: LocalDatabase,
@@ -234,9 +248,13 @@ async function checkPin(
       return null;
     });
     if (lockedUntil) {
-      throw new SignInError('LOCKED', 'Usuario bloqueado por intentos fallidos', {
-        lockedUntil,
-      });
+      throw new SignInError(
+        'LOCKED',
+        'Usuario bloqueado por intentos fallidos',
+        {
+          lockedUntil,
+        },
+      );
     }
     return { name: user.name };
   }

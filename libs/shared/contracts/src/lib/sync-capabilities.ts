@@ -1,3 +1,4 @@
+import { SHIFT_CLOSED, SHIFT_OPENED } from './events/cash-shift';
 import { DRAWER_OPENED } from './events/drawer-opened';
 
 /**
@@ -24,6 +25,11 @@ export const SYNC_CAPABILITIES = [
   'staleBaseClearance',
   /** `syncPush` aplica el evento `DrawerOpened`. */
   'drawerOpened',
+  /**
+   * `syncPush` aplica `ShiftOpened` y `ShiftClosed`. La primera vez que la
+   * caja la ve, empieza a manejar turnos (docs/specs/turnos.md).
+   */
+  'cashShifts',
 ] as const;
 
 export type SyncCapability = (typeof SYNC_CAPABILITIES)[number];
@@ -36,4 +42,6 @@ export type SyncCapability = (typeof SYNC_CAPABILITIES)[number];
  */
 export const EVENT_CAPABILITIES: Readonly<Record<string, SyncCapability>> = {
   [DRAWER_OPENED]: 'drawerOpened',
+  [SHIFT_OPENED]: 'cashShifts',
+  [SHIFT_CLOSED]: 'cashShifts',
 };

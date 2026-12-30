@@ -3,6 +3,8 @@
 // (pos-feature-sale) y el worker de sync real (pos-sync) con red simulada.
 import {
   completeSale,
+  openShift,
+  shiftState,
   resolveScan,
   signIn,
   SignInError,
@@ -244,8 +246,20 @@ export class Caja {
     }
   }
 
+  /** Abre un turno si la caja ya los maneja y no hay uno, como lo haría el cajero. */
+  private async ensureShift(): Promise<void> {
+    const state = await shiftState(this.local.db);
+    if (!state.enabled || state.shift) return;
+    await openShift(
+      this.local.db,
+      { now: () => new Date() },
+      { userId: this.setup.cashierId, openingCash: '100000' },
+    );
+  }
+
   /** Vende `quantity` unidades del producto de prueba, pagando con lo justo. */
   async sell(quantity: number): Promise<void> {
+    await this.ensureShift();
     await completeSale(
       this.local.db,
       { terminalId: this.setup.terminalId, now: () => new Date() },
@@ -267,6 +281,7 @@ export class Caja {
   async sellTaxed(): Promise<void> {
     const taxed = this.setup.taxed;
     if (!taxed) throw new Error('La caja no tiene productos con impuestos');
+    await this.ensureShift();
     await completeSale(
       this.local.db,
       { terminalId: this.setup.terminalId, now: () => new Date() },
@@ -289,6 +304,7 @@ export class Caja {
   async sellScanned(): Promise<void> {
     const codes = this.setup.scanned;
     if (!codes) throw new Error('La caja no tiene códigos para escanear');
+    await this.ensureShift();
     const lines = [];
     for (const code of codes) {
       const item = await resolveScan(this.local.db, code);

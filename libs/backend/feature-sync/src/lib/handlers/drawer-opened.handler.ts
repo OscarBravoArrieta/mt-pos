@@ -21,6 +21,7 @@ import {
 export class DrawerOpenedHandler implements SyncEventHandler {
   readonly eventType = DRAWER_OPENED;
   readonly protocolVersions = [1] as const;
+  readonly appliesWithoutShift = true;
 
   async apply(tx: TxClient, event: SyncEvent, receivedAt: Date): Promise<void> {
     const p = parsePayload(event);

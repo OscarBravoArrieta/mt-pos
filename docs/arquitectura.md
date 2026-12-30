@@ -287,7 +287,7 @@ El MVP apunta a minimercados, tiendas de barrio y droguerías pequeñas; el pilo
 | Plataformas de caja | Windows (Electron) y Android                                                                             | iPad (2)                                                                   |
 | Venta               | Código de barras, búsqueda, productos simples y pesables con báscula de etiqueta, descuentos con permiso | Promociones 2x1 y por volumen (2), variantes en pantalla (2)               |
 | Pagos               | Efectivo, tarjeta sin integrar, transferencia y billeteras con referencia manual, pagos mixtos           | Datáfono integrado y QR de pago (2)                                        |
-| Caja y turnos       | Apertura, cierre, arqueo, entradas y salidas de efectivo                                                 | Propinas (2)                                                               |
+| Caja y turnos       | Apertura, cierre, arqueo (`specs/turnos.md`), entradas y salidas de efectivo                             | Propinas (2)                                                               |
 | Inventario          | Stock por bodega, kardex, costo promedio, alertas de mínimo, entrada por compra, lotes y vencimientos    | Proveedores y órdenes de compra (2), traslados entre sucursales (2)        |
 | Fiscal              | Tiquete POS electrónico, factura electrónica, notas, contingencia                                        | Documento soporte (3)                                                      |
 | Impuestos           | IVA, impoconsumo, saludables con vigencias                                                               | Retenciones (2)                                                            |

@@ -2,6 +2,10 @@ import { Module } from '@nestjs/common';
 import { DeviceAuthResolver } from './device-auth.resolver';
 import { GqlThrottlerGuard } from '@mt-pos/backend-authz';
 import { SYNC_EVENT_HANDLERS } from './event-handler';
+import {
+  ShiftClosedHandler,
+  ShiftOpenedHandler,
+} from './handlers/cash-shift.handlers';
 import { DrawerOpenedHandler } from './handlers/drawer-opened.handler';
 import { SaleCompletedHandler } from './handlers/sale-completed.handler';
 import { SyncResolver } from './sync.resolver';
@@ -22,7 +26,12 @@ import { SyncPushService } from './sync-push.service';
     GqlThrottlerGuard,
     {
       provide: SYNC_EVENT_HANDLERS,
-      useFactory: () => [new SaleCompletedHandler(), new DrawerOpenedHandler()],
+      useFactory: () => [
+        new SaleCompletedHandler(),
+        new DrawerOpenedHandler(),
+        new ShiftOpenedHandler(),
+        new ShiftClosedHandler(),
+      ],
     },
   ],
 })

@@ -52,6 +52,7 @@ import { applyStockMovements } from '../stock/stock-balance';
 export class SaleCompletedHandler implements SyncEventHandler {
   readonly eventType = SALE_COMPLETED;
   readonly protocolVersions = [1] as const;
+  readonly appliesWithoutShift = true;
 
   async apply(tx: TxClient, event: SyncEvent, receivedAt: Date): Promise<void> {
     const p = parsePayload(event);

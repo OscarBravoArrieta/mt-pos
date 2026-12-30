@@ -65,7 +65,7 @@ async function localSales(caja: Caja): Promise<Map<string, LocalSale>> {
 /** Movimientos que la caja envió, sacados del outbox: id → cantidad. */
 async function localMovements(caja: Caja): Promise<Map<string, string>> {
   const rows = await caja.query<{ payload: string }>(
-    'SELECT payload FROM outbox',
+    "SELECT payload FROM outbox WHERE event_type = 'SaleCompleted'",
   );
   const movements = new Map<string, string>();
   for (const row of rows) {

@@ -44,6 +44,14 @@ export class ConflictEventError extends Error {
 }
 
 /**
+ * Falta algo de lo que depende el evento y no hay una llave foránea que lo
+ * diga: se trata igual que un P2003 (FAILED y la caja reintenta).
+ */
+export class MissingDependencyError extends Error {
+  override readonly name = 'MissingDependencyError';
+}
+
+/**
  * Aplica un tipo de evento. Corre dentro de la transacción que también
  * registra el evento en `ProcessedEvent`: o queda todo o no queda nada.
  */
@@ -51,6 +59,11 @@ export interface SyncEventHandler {
   readonly eventType: string;
   /** Versiones del protocolo que sabe aplicar (las que pueden seguir vivas en un outbox). */
   readonly protocolVersions: readonly number[];
+  /**
+   * El hecho vale sin su turno: si la apertura del turno no llegó, se aplica
+   * con `shiftId` nulo y queda una incidencia (docs/specs/turnos.md §3).
+   */
+  readonly appliesWithoutShift?: boolean;
   apply(tx: TxClient, event: SyncEvent, receivedAt: Date): Promise<void>;
 }
 

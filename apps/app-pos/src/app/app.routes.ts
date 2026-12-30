@@ -8,6 +8,9 @@ export const PRINTERS_PATH = 'impresoras';
 /** Pantalla para abrir el cajón sin una venta. */
 export const CASH_DRAWER_PATH = 'cajon';
 
+/** Pantalla para abrir y cerrar el turno de caja. */
+export const SHIFT_PATH = 'turno';
+
 export const appRoutes: Route[] = [
   {
     path: PAIRING_PATH,
@@ -27,6 +30,12 @@ export const appRoutes: Route[] = [
         (m) => m.CashDrawerPage,
       ),
     title: $localize`:Título de pestaña@@pos.drawer.tabTitle:Abrir el cajón`,
+  },
+  {
+    path: SHIFT_PATH,
+    loadComponent: () =>
+      import('./pages/shift/shift-page').then((m) => m.ShiftPage),
+    title: $localize`:Título de pestaña@@pos.shift.tabTitle:Turno de caja`,
   },
   {
     path: PRINT_QUEUE_PATH,

@@ -5,12 +5,20 @@
 <!-- Aviso de impresión: tiquetes por revisar o impresora sin responder. -->
 <pos-print-queue-indicator />
 <!-- Accesos provisionales, hasta que exista el menú de la caja. -->
-@if (hasPrinters) {
+@if (hasPrinters || hasShifts) {
 <nav
   class="app-links flex gap-4 text-sm font-semibold text-accent"
   i18n-aria-label="Accesos provisionales@@pos.links"
   aria-label="Accesos"
 >
+  @if (hasShifts) {
+  <a
+    class="underline"
+    [routerLink]="['/', shiftPath]"
+    i18n="Enlace al turno@@pos.shift.link"
+    >Turno</a
+  >
+  } @if (hasPrinters) {
   <a
     class="underline"
     [routerLink]="['/', cashDrawerPath]"
@@ -23,6 +31,7 @@
     i18n="Enlace a impresoras@@pos.printers.link"
     >Impresoras</a
   >
+  }
 </nav>
 }
 <router-outlet />

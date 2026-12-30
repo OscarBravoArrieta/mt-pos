@@ -56,6 +56,16 @@ export {
   type DrawerReason,
 } from './lib/events/drawer-opened';
 export {
+  SHIFT_CLOSED,
+  SHIFT_NOTES_MAX_LENGTH,
+  SHIFT_OPENED,
+  type ShiftClosedCount,
+  type ShiftClosedEvent,
+  type ShiftClosedPayload,
+  type ShiftOpenedEvent,
+  type ShiftOpenedPayload,
+} from './lib/events/cash-shift';
+export {
   SYNC_PULL_DEFAULT_LIMIT,
   SYNC_PULL_MAX_LIMIT,
   type BarcodeData,

@@ -88,6 +88,7 @@ describe('SyncResolver.syncServerInfo', () => {
       'pairingLastLocalSeq',
       'staleBaseClearance',
       'drawerOpened',
+      'cashShifts',
     ]);
   });
 });

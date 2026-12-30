@@ -8,6 +8,7 @@ import type { MobileRuntime } from '@mt-pos/pos-mobile-runtime';
 import {
   completeSale,
   findCompletedSale,
+  openShift,
   type CompletedSale,
   type ConfirmedSale,
 } from '@mt-pos/pos-feature-sale';
@@ -26,6 +27,8 @@ export interface E2eSaleInput {
 }
 
 export interface E2eHooks {
+  /** Abre un turno con base 0, sin PIN (la pantalla se prueba aparte). */
+  openShift(userId: string): Promise<void>;
   sell(input: E2eSaleInput): Promise<CompletedSale>;
   /** La consulta que hará la pantalla al arrancar con un cobro en el aire. */
   findSale(saleId: string): Promise<ConfirmedSale | null>;
@@ -53,6 +56,13 @@ export function exposeE2eHooks(runtime: MobileRuntime): void {
     return db;
   };
   const hooks: E2eHooks = {
+    openShift: async (userId) => {
+      await openShift(
+        await database(),
+        { now: () => new Date() },
+        { userId, openingCash: '0' },
+      );
+    },
     sell: async (input) => {
       const db = await database();
       const [config] = await db.transaction((tx) =>

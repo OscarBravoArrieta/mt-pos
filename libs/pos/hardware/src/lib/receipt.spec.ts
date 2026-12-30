@@ -86,6 +86,16 @@ const doc: ReceiptDocument = {
 };
 
 describe('renderReceipt', () => {
+  it('imprime las marcas arriba y abajo del todo', () => {
+    const { lines } = decodeEscPos(
+      renderReceipt({ ...doc, marks: ['*** COPIA ***'] }, GENERIC_58MM),
+      { width: GENERIC_58MM.charsPerLine },
+    );
+    const text = lines.map((l) => l.trim()).filter(Boolean);
+    expect(text[0]).toBe('*** COPIA ***');
+    expect(text.at(-1)).toBe('*** COPIA ***');
+  });
+
   for (const profile of [
     GENERIC_80MM,
     GENERIC_58MM,

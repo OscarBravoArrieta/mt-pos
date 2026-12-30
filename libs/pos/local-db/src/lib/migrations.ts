@@ -36,6 +36,7 @@ export const LOCAL_MIGRATION_FILES: readonly {
   { version: 17, file: '017-pos-drawer-openings.sql' },
   { version: 18, file: '018-pos-cash-shifts.sql' },
   { version: 19, file: '019-pos-cash-movements.sql' },
+  { version: 20, file: '020-pos-sale-receipt.sql' },
 ];
 
 /** PRAGMA de conexión: se fijan al abrir, fuera de cualquier transacción. */

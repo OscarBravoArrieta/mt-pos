@@ -39,7 +39,7 @@ Decidido el 26 dic 2026.
   - La imagen va en franjas de hasta 128 filas (`RASTER_BAND_ROWS`), cada una con su cabecera `GS v 0`, para no llenar el búfer de impresoras pequeñas.
   - Tamaño típico del QR de consulta de la DIAN (URL con un CUDE de 96 caracteres): 384 × 244 puntos y 11,7 KB en 58 mm; 576 × 366 puntos y 26,4 KB en 80 mm. Queda lejos del tope de 1 MB por trabajo del puente IPC.
 - **`none`.** `qr()` falla. El tiquete sin QR se imprime igual; con QR no se puede imprimir en esa impresora.
-- **Un error del QR no puede dejar la venta sin tiquete ni cajón.** `renderReceipt` lanza `EscPosError` si el QR no se puede imprimir, y con eso el tiquete no sale. Cuando la impresión se conecte al cobro, el render y el envío van en un `try` aparte del commit de la venta. El cajón se abre aparte con `drawerPulseBytes` (§4), así que un fallo del render no lo afecta; el tiquete se reimprime desde la venta guardada. Hoy solo las pruebas y las herramientas llaman a `renderReceipt`. Hallazgo de `guardian-offline` del 26 dic 2026.
+- **Un error del QR no puede dejar la venta sin tiquete ni cajón.** `renderReceipt` lanza `EscPosError` si el QR no se puede imprimir, y con eso el tiquete no sale. El render y el encolado van después del commit de la venta y sus fallos no la tocan (§7). El cajón se abre aparte con `drawerPulseBytes` (§4), así que un fallo del render no lo afecta; el tiquete se reimprime desde la venta guardada. Desde el 30 dic 2026 lo llama `printSaleReceipt`, que responde `FAILED` en vez de lanzar. Hallazgo de `guardian-offline` del 26 dic 2026.
 - **Tamaño del módulo en el tiquete.** `renderReceipt` pide 4 puntos en 58 mm y 6 en 80 mm, en los dos modos.
 
 **Pruebas.** El decodificador de `src/testing` reconoce `GS v 0` y une las franjas en una imagen (`rasterImages`). Las pruebas verifican:
@@ -92,8 +92,7 @@ Aprobado el 28 dic 2026. `PrintQueue` (`libs/pos/hardware`) guarda cada trabajo 
 
 **Pendiente:**
 
-- conectar la impresión al cobro (con el número del tiquete en `label`) y la reimpresión desde la venta;
-- cómo se marca una copia reimpresa (`dispositivos.md`, va con lo fiscal);
+- llamar a la impresión del cobro desde la pantalla de venta (§7);
 - las comandas por estación (fase 2).
 
 ## 5. Configuración de impresoras
@@ -137,3 +136,137 @@ Aprobado el 28 dic 2026.
 **Pantalla** (`/cajon` en app-pos), con un enlace provisional junto al de «Impresoras».
 
 **Fuera de esta entrega:** el reporte de aperturas en app-admin.
+
+## 7. Tiquete del cobro y reimpresión
+
+Aprobado el 30 dic 2026. **La entrega 1 (caja) está implementada; la 2 (datos del comercio por sync) está pendiente.** Código en `libs/pos/feature-sale/src/lib`: `print-sale-receipt.ts` (imprimir y reimprimir), `sale-receipt.ts` (contenido) y `receipt-texts.ts` (textos del papel). La cola está en `PrintQueue.enqueueReceipt`.
+
+Todavía nadie lo llama en la caja: falta la pantalla de venta y su puente. Lo usan las pruebas y la prueba de humo de Electron.
+
+### Diseño
+
+1. **La venta guarda una copia de lo que imprime.** `completeSale` la escribe en su misma transacción, y es inmutable (regla 2). Una copia impresa en marzo debe decir lo mismo que el original de enero, aunque el comercio haya cambiado de dirección. Un dato que falte se guarda vacío y nunca impide vender.
+2. **Se imprime después del commit, desde lo guardado.** `printSaleReceipt` lee la venta, nunca el carrito, arma el `ReceiptDocument` y lo encola con el número en `label`. `reprintSaleReceipt` hace lo mismo cuando alguien pide otro. Ninguna lanza: devuelven `QUEUED`, `ALREADY_QUEUED`, `ALREADY_PRINTED`, `NO_PRINTER`, `UNKNOWN_SALE`, `NOT_ALLOWED` o `FAILED`, y la venta sigue confirmada (regla 1).
+3. **Corre donde está la base** (en el escritorio, el proceso principal). Así el tiquete sale aunque la ventana se recargue justo después de cobrar. El código es agnóstico y vive en `libs/pos/feature-sale`.
+4. **Los textos impresos van en un catálogo aparte**, en español de Colombia, que recibe la función. No usan `$localize`, que solo existe en Angular. Es una excepción a la convención de i18n, limitada al papel.
+5. **La cola sabe de qué venta es cada trabajo** (`print_job.sale_id`). Si el tiquete de esa venta sigue en la cola, en espera o por revisar, no se crea otro: responde `ALREADY_QUEUED` y la pantalla lleva a `/impresion`.
+   - La interfaz no puede atribuirle un trabajo a una venta: `enqueueReceipt` no está en `PrintQueuePort`, y `enqueue` ignora ese dato.
+   - La consulta, la decisión de original o copia y el encolado van en una sola transacción: dos toques seguidos no producen dos tiquetes.
+   - Si el trabajo falló y su impresora ya se quitó, se reemplaza por uno nuevo para la impresora de tiquetes actual. Si no, esa venta no se podría reimprimir.
+6. **Registro de lo impreso** (`receipt_print`, solo inserciones): venta, fecha, quién lo pidió, si fue original o copia, y si salió (`PRINTED`) o pudo haber salido (`UNCERTAIN`). La fila se escribe en la misma transacción que deja el trabajo en ese estado. `print_job` no sirve para esto, porque se limpia y el cajero puede quitar trabajos.
+7. **El cajón va primero y no se espera.** En una venta en efectivo nueva, el pulso se envía una sola vez después del commit, y enseguida se encola el tiquete. Los dos usan la misma impresora y salen en ese orden. La venta es el registro de esa apertura: no crea además un `DrawerOpened`. Una venta `replayed` no abre el cajón; si hace falta, se abre desde `/cajon`, con registro (§6). **Pendiente:** se implementa con el puente de venta.
+
+### Original o copia
+
+La marca depende de lo registrado para la venta, no del botón que se usó. **Si pudo haber salido, cuenta como salido:** es preferible una «COPIA» de más que dos originales.
+
+| Caso                                                               | Qué sale                                                    |
+| ------------------------------------------------------------------ | ----------------------------------------------------------- |
+| Primera impresión                                                  | original                                                    |
+| La caja se apagó entre la venta y la impresión, y luego se imprime | original: nunca había salido                                |
+| El trabajo seguro no salió, se descartó y se pide de nuevo         | original: nunca había salido                                |
+| Reimpresión de una venta con tiquete registrado, aunque sea dudoso | «COPIA» arriba y abajo, con la fecha y hora de la copia     |
+| «Imprimir otra vez» un trabajo en `/impresion`                     | los mismos bytes, sin cambiar la marca                      |
+| `completeSale` responde `replayed: true`                           | el original si no se ha registrado ninguno; si no, nada     |
+| Al arrancar, `resolvePendingSale` responde `CONFIRMED`             | igual que `replayed`: ese camino no pasa por `completeSale` |
+
+- La copia conserva el número, la fecha y los valores de la venta. No consume consecutivo ni crea documento fiscal.
+- **Límite:** con TCP, una impresora sin papel cuenta como impresa (`docs/pruebas-de-concepto/hardware.md` §3). El tiquete que se pida después sale como «COPIA», aunque el cliente no haya recibido el primero.
+- **Límite:** el registro vive solo en la caja. Si se restaura un respaldo anterior a la impresión, puede salir otro original.
+- **Límite, por decidir:** una caja que aún no ha recibido usuarios vende, pero no puede reimprimir, porque no hay a quién comprobarle el permiso.
+
+**Quién reimprime.** Quien tenga `read` sobre esa venta: el cajero, las suyas; el supervisor y el administrador, todas. No hay permisos nuevos ni otro PIN. Se comprueba en la función, con el usuario que ya entró con su PIN: el puente de venta no acepta de la ventana un usuario sin verificar.
+
+### Contenido mientras no haya proveedor fiscal
+
+Muestra de 58 mm (32 columnas), generada con la plantilla actual. En 80 mm cambia solo el ancho. El encabezado, el título y el pie salen centrados; el total, en doble alto.
+
+```text
+MINIMERCADO LA ESQUINA
+NIT 900.123.456-7
+Sucursal Centro
+Calle 10 # 5-20, Pasto
+TIQUETE DE PRUEBA - Sin validez
+ante la DIAN
+Número: CJ127
+Fecha: 30/12/2026 10:24 a. m.
+Cajero: Ana Pérez
+--------------------------------
+Arroz Diana 500 g
+  2 x 2.600                5.200
+Jabón de loza
+  1 x 5.950                5.950
+Café molido a granel
+  0,75 x 20.000 + imp.    15.750
+--------------------------------
+Subtotal sin impuestos    25.200
+IVA 19 %                     950
+IVA 5 %                      750
+TOTAL                   $ 26.900
+--------------------------------
+Efectivo                  26.900
+Recibido                  30.000
+Cambio                     3.100
+--------------------------------
+TIQUETE DE PRUEBA
+Sin validez ante la DIAN
+```
+
+- **Título:** «TIQUETE DE PRUEBA» y «Sin validez ante la DIAN», arriba y abajo. No imprime CUDE, ni siquiera el provisional, ni QR.
+- **Impuestos:** un renglón por impuesto y tarifa. El subtotal sin impuestos y esos renglones suman el total.
+- **Precio sin impuestos incluidos:** el precio unitario lleva «+ imp.», porque el total de la línea sí los incluye.
+- **Centavos:** se muestran solo si algún valor del mismo bloque los tiene, y entonces en todo el bloque. No se redondea nada para imprimir.
+- **Recibido y cambio:** solo si el medio admitía cambio al vender.
+- **Hora:** siempre la de Colombia, sin depender de la zona horaria del equipo.
+- **Dato que falta:** nunca se completa con el dato de hoy. Se omite el renglón, salvo los que hacen falta para que el tiquete sume: un impuesto sin nombre sale con su código y tarifa, y un pago sin nombre, como «Pago». Pasa en las ventas anteriores a la migración 20, que tampoco llevan «+ imp.».
+- **Nombre del impuesto:** el de su tarifa, que es texto libre. Si dos tarifas de la venta tienen el mismo nombre, el renglón agrega la tarifa o el valor por unidad.
+- **Sin marca de contingencia,** aunque la venta la guarde. `arquitectura.md` §4 la pide, pero depende de la respuesta del asesor.
+- **Cambio al modo fiscal (pendiente):** lo decidirá el documento de la venta, no una opción de la caja. Hoy la venta local no guarda un CUDE, así que toda venta es de prueba. Con un CUDE real se imprimen el título legal, la resolución, el CUDE y el QR. Una venta de prueba sigue siendo de prueba para siempre.
+
+### Datos y migraciones (solo de ampliación, regla 12)
+
+| Entrega | Dónde    | Cambio                                                                                                                                                                                                                                                                                                                                    |
+| ------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1       | Caja     | migración local 20: tablas `sale_receipt` (comercio, sucursal y cajero de cada venta) y `receipt_print`, con disparadores de inmutabilidad; columnas `price_includes_tax` en `sale_line`, `tax_name` en `sale_line_tax`, `method_name` y `method_allows_change` en `sale_payment`, y `sale_id`, `requested_by` e `is_copy` en `print_job` |
+| 2       | Servidor | disparadores de `ChangeLog` para `TenantSettings` y `Branch`, con relleno de lo que ya existe                                                                                                                                                                                                                                             |
+| 2       | Sync     | dos entidades nuevas en `syncPull`: comercio (global) y sucursal (solo la propia). Una caja anterior las ignora                                                                                                                                                                                                                           |
+| 2       | Caja     | migración local 21: tabla `receipt_header`, y volver a pedir el pull desde 0 **sin borrar `initial_pull_at`**. Son datos del papel: su falta no puede impedir vender sin red (regla 1)                                                                                                                                                    |
+
+Una caja con la migración 20 no puede volver a una versión anterior de la app, igual que con las anteriores.
+
+### Entregas
+
+1. **Caja:** copia en la venta, impresión, reimpresión y registro. Sin los datos del comercio, el tiquete de prueba sale sin ellos.
+2. **Datos del comercio por sync:** servidor, contrato y caja.
+
+La primera no depende de la segunda. Antes de cerrar cada una pasan `guardian-offline` y `revisor-migraciones`; el contenido del tiquete, también `revisor-fiscal`.
+
+### Fuera de alcance
+
+- La pantalla de venta, su puente IPC y el historial para buscar una venta. Hasta que existan, el cajero no ve este cambio: lo usan las pruebas y la prueba de humo de Electron.
+- Imprimir en Android, que aún no maneja impresoras. La venta sí guarda allí su copia de los datos.
+- Llenar `TenantSettings`, desde el alta del comercio o desde app-admin.
+- La unidad de medida (kg, g): la caja no la recibe. La cantidad sale sin unidad.
+- Enviar las reimpresiones al servidor. Quedan solo en la caja, igual que `print_job`.
+- El comprobante de cierre de turno y el de entradas y salidas de efectivo (`turnos.md` §6).
+- La factura electrónica y las notas.
+
+### Pruebas
+
+- La venta queda intacta si falla el armado, la cola o la base al encolar.
+- Cada fila de la tabla «Original o copia», incluido un cierre de la caja en cada paso, y un trabajo dudoso que se reintenta, vence y se descarta: lo siguiente es «COPIA».
+- Dos solicitudes a la vez producen un solo trabajo.
+- Una copia sale igual al original, salvo la marca, después de cambiar el comercio, el cajero, el medio de pago y la tarifa.
+- Los renglones suman el total de la venta, con IVA, INC y bolsas, y con precio con y sin impuestos.
+- Un cajero no reimprime la venta de otro.
+- Todo contra SQLite real y con el adaptador asíncrono de Android. En Electron, una venta con la impresora apagada imprime una sola vez al prenderla.
+
+### Decisiones aprobadas (30 dic 2026)
+
+1. **Marca de la copia:** «COPIA» con fecha y hora, si ya salió o pudo haber salido un tiquete.
+2. **Tiquete sin proveedor fiscal:** «TIQUETE DE PRUEBA», sin CUDE ni QR.
+3. **Quién reimprime:** el cajero sus ventas, sin PIN adicional; el supervisor y el administrador, todas.
+4. **Copia de los datos impresos** dentro de la transacción de la venta (migración local 20).
+5. **Textos del papel** en un catálogo propio, fuera de `$localize`.
+
+El contenido legal definitivo, incluida la marca de la copia, se confirma con el asesor tributario antes del piloto.

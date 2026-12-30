@@ -20,6 +20,14 @@ export {
   type PendingSaleResolution,
   type PendingSaleUnknownReason,
 } from './lib/pending-sale';
+// Tiquete de una venta ya confirmada y su reimpresión, sin red.
+export {
+  printSaleReceipt,
+  reprintSaleReceipt,
+  type PrintReceiptContext,
+  type PrintReceiptStatus,
+} from './lib/print-sale-receipt';
+export { RECEIPT_TEXTS_ES_CO, type ReceiptTexts } from './lib/receipt-texts';
 // Escaneo: código de barras o etiqueta de báscula → variante y cantidad, sin red.
 export {
   ScanError,

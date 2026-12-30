@@ -49,7 +49,7 @@ Criterio (`docs/arquitectura.md` §8): **imprimir el tiquete con QR y abrir el c
 - un nombre de producto con comandos inyectados;
 - los mensajes de error que cruzan a la interfaz, sin host ni puerto.
 
-**Prueba de humo dentro de Electron 45.4.1: 20 de 20** (29 de 29 desde el 28 dic 2026, con el QR ráster, la cola y la configuración de impresoras; el pulso del cajón ya no va dentro del tiquete). Recorre el camino real: página, preload compilado, IPC, transporte TCP y una impresora virtual que decodifica lo recibido.
+**Prueba de humo dentro de Electron 45.4.1: 20 de 20** (33 de 33 desde el 30 dic 2026, con el QR ráster, la cola, la configuración de impresoras, el cajón y el tiquete del cobro; el pulso del cajón ya no va dentro del tiquete). Recorre el camino real: página, preload compilado, IPC, transporte TCP y una impresora virtual que decodifica lo recibido.
 
 | Verificación                                | Resultado                                                |
 | ------------------------------------------- | -------------------------------------------------------- |
@@ -118,5 +118,6 @@ Reglas para el flujo de venta (se aplican cuando se construya la venta):
 - [x] **Configuración de impresoras en la base local** (28 dic 2026), con su pantalla. Diseño en `docs/specs/hardware.md` §5.
 - [x] **Pantalla de la cola de impresión** (28 dic 2026), con aviso en toda la caja. Diseño en `docs/specs/hardware.md` §4.
 - [x] **Registro de cada apertura del cajón sin venta** (28 dic 2026), con usuario, motivo y PIN. Diseño en `docs/specs/hardware.md` §6.
+- [x] **Tiquete del cobro y su reimpresión** (30 dic 2026), sin pantalla todavía. Diseño en `docs/specs/hardware.md` §7.
 - [ ] **Política de seguridad de contenido (CSP)** para el shell de la caja en Electron, cuando se defina el empaquetado.
 - [x] **Regla de lint** que impida importar `@mt-pos/pos-hardware/testing` fuera de pruebas y herramientas (26 dic 2026): `@typescript-eslint/no-restricted-imports` en `eslint.config.mjs`, para todos los `/testing` de las librerías. Ver `docs/configuracion-librerias.md` §4.

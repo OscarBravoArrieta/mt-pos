@@ -80,6 +80,21 @@ export interface CashDrawerOptions {
   readonly onError?: (error: unknown) => void;
 }
 
+/**
+ * Abre el cajón de la caja para un hecho que **ya quedó registrado** (una
+ * entrada o salida de efectivo). Envía el pulso una sola vez. Con varios
+ * cajones, usa el de la impresora de tiquetes.
+ */
+export async function openRegisterDrawer(
+  hardware: HardwarePort,
+): Promise<'opened' | 'none'> {
+  const drawers = (await hardware.listPrinters()).filter((p) => p.opensDrawer);
+  const printer = drawers.find((p) => p.receipt) ?? drawers[0];
+  if (!printer) return 'none';
+  await hardware.print(printer.id, drawerPulseBytes(printer.profile));
+  return 'opened';
+}
+
 export class CashDrawer implements CashDrawerPort {
   constructor(private readonly options: CashDrawerOptions) {}
 

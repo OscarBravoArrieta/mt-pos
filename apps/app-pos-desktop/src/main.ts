@@ -12,7 +12,11 @@
 import { app, BrowserWindow, ipcMain, safeStorage, session } from 'electron';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { type PrinterAdmin, PrintQueue } from '@mt-pos/pos-hardware';
+import {
+  openRegisterDrawer,
+  type PrinterAdmin,
+  PrintQueue,
+} from '@mt-pos/pos-hardware';
 import { DesktopHardware } from './hardware/desktop-hardware';
 import { registerHardwareIpc } from './hardware/hardware-ipc';
 import {
@@ -25,6 +29,7 @@ import { registerPrinterAdminIpc } from './hardware/printer-admin-ipc';
 import { createSenderPolicy, devServerUrl } from './hardware/sender-policy';
 import { createTcpTransport } from './hardware/tcp-transport';
 import { createShiftDesk } from '@mt-pos/pos-feature-sale';
+import { withDrawerWait } from './shift/drawer-wait';
 import { registerShiftIpc } from './shift/shift-ipc';
 import { type DesktopSync, startDesktopSync } from './sync/desktop-sync';
 import { registerSyncIpc } from './sync/sync-ipc';
@@ -154,8 +159,11 @@ void app.whenReady().then(async () => {
   registerShiftIpc(
     ipcMain,
     desktopSync.db &&
-      createShiftDesk(desktopSync.db, { now: () => new Date() }, (error) =>
-        console.error('[turnos]', error),
+      createShiftDesk(
+        desktopSync.db,
+        { now: () => new Date() },
+        (error) => console.error('[turnos]', error),
+        () => withDrawerWait(openRegisterDrawer(hardware)),
       ),
     (event) => senders.isTrusted(event),
   );

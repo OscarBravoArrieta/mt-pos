@@ -123,6 +123,14 @@ describe('ShiftClosedHandler', () => {
     );
   });
 
+  it('acepta un esperado negativo: salió más efectivo del registrado', async () => {
+    const calls = await apply(
+      new ShiftClosedHandler(),
+      closed({ counts: [count({ expected: '-10.00' })] }),
+    );
+    expect(calls[0]?.args).toMatchObject({ data: [{ expected: '-10.00' }] });
+  });
+
   it('no cierra un turno cerrado ni de otra terminal', async () => {
     await expect(
       apply(new ShiftClosedHandler(), closed(), 0),

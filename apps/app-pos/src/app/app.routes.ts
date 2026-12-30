@@ -11,6 +11,9 @@ export const CASH_DRAWER_PATH = 'cajon';
 /** Pantalla para abrir y cerrar el turno de caja. */
 export const SHIFT_PATH = 'turno';
 
+/** Pantalla de entradas y salidas de efectivo. */
+export const CASH_MOVEMENT_PATH = 'efectivo';
+
 export const appRoutes: Route[] = [
   {
     path: PAIRING_PATH,
@@ -36,6 +39,14 @@ export const appRoutes: Route[] = [
     loadComponent: () =>
       import('./pages/shift/shift-page').then((m) => m.ShiftPage),
     title: $localize`:Título de pestaña@@pos.shift.tabTitle:Turno de caja`,
+  },
+  {
+    path: CASH_MOVEMENT_PATH,
+    loadComponent: () =>
+      import('./pages/cash-movement/cash-movement-page').then(
+        (m) => m.CashMovementPage,
+      ),
+    title: $localize`:Título de pestaña@@pos.cash.tabTitle:Entradas y salidas`,
   },
   {
     path: PRINT_QUEUE_PATH,

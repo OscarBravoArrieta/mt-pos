@@ -12,7 +12,7 @@ import {
 } from '@mt-pos/shared-contracts';
 import { isUuid, newId } from '@mt-pos/shared-domain';
 import { appendToOutbox, type LocalDatabase } from '@mt-pos/pos-sync';
-import { openShiftIn } from './cash-shift';
+import { openShiftIn } from './open-shift';
 import type { SessionClock } from './cashier-session';
 
 export interface DrawerOpeningInput {

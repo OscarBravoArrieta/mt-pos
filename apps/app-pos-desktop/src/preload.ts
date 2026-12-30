@@ -72,6 +72,7 @@ const shift: ShiftPort = {
   state: () => ipcRenderer.invoke(SHIFT_IPC.state),
   open: (request) => ipcRenderer.invoke(SHIFT_IPC.open, request),
   close: (request) => ipcRenderer.invoke(SHIFT_IPC.close, request),
+  move: (request) => ipcRenderer.invoke(SHIFT_IPC.move, request),
 };
 
 contextBridge.exposeInMainWorld(SHIFT_BRIDGE_KEY, shift);

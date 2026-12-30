@@ -21,8 +21,9 @@ import {
   type TaxLineInput,
   type TaxRateData,
 } from '@mt-pos/shared-tax';
-import { canSellInShift, openShiftIn } from './cash-shift';
+import { canSellInShift } from './cash-shift';
 import { loadAbility } from './cashier-session';
+import { openShiftIn } from './open-shift';
 import { registerProblem, type RegisterProblemCode } from './register-problem';
 
 /** Decimal propio (no toca la configuración global de decimal.js). */

@@ -28,6 +28,7 @@ export function exposeShiftBridge(runtime: Pick<MobileRuntime, 'db'>): void {
     state: () => run((d) => d.state()),
     open: (request) => run((d) => d.open(request)),
     close: (request) => run((d) => d.close(request)),
+    move: (request) => run((d) => d.move(request)),
   };
   (window as Window & { [SHIFT_BRIDGE_KEY]?: ShiftPort })[SHIFT_BRIDGE_KEY] =
     bridge;

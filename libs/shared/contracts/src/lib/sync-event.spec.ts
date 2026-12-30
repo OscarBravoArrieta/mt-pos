@@ -1,4 +1,8 @@
 import type {
+  CashMovementRecordedEvent,
+  CashMovementRecordedPayload,
+} from './events/cash-movement-recorded';
+import type {
   DrawerOpenedEvent,
   DrawerOpenedPayload,
 } from './events/drawer-opened';
@@ -31,6 +35,15 @@ describe('contrato del evento de sync', () => {
   it('el evento enviado es el borrador más localSeq', () => {
     expectTypeOf<SyncEvent>().toExtend<SyncEventDraft>();
     expectTypeOf<SyncEvent['localSeq']>().toEqualTypeOf<number>();
+  });
+});
+
+describe('evento CashMovementRecorded', () => {
+  it('su payload es JSON y el tipo de evento es literal', () => {
+    expectTypeOf<CashMovementRecordedPayload>().toExtend<JsonValue>();
+    expectTypeOf<
+      CashMovementRecordedEvent['eventType']
+    >().toEqualTypeOf<'CashMovementRecorded'>();
   });
 });
 

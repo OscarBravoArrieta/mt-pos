@@ -1,3 +1,4 @@
+import { CASH_MOVEMENT_RECORDED } from './events/cash-movement-recorded';
 import { SHIFT_CLOSED, SHIFT_OPENED } from './events/cash-shift';
 import { DRAWER_OPENED } from './events/drawer-opened';
 
@@ -26,10 +27,15 @@ export const SYNC_CAPABILITIES = [
   /** `syncPush` aplica el evento `DrawerOpened`. */
   'drawerOpened',
   /**
-   * `syncPush` aplica `ShiftOpened` y `ShiftClosed`. La primera vez que la
-   * caja la ve, empieza a manejar turnos (docs/specs/turnos.md).
+   * `syncPush` aplica `ShiftOpened` y `ShiftClosed` (este último la caja lo
+   * envía solo con `cashMovements`). La primera vez que la caja la ve, empieza a manejar turnos (docs/specs/turnos.md).
    */
   'cashShifts',
+  /**
+   * `syncPush` aplica `CashMovementRecorded` y acepta un `ShiftClosed` con
+   * efectivo esperado negativo (salió más de lo que había).
+   */
+  'cashMovements',
 ] as const;
 
 export type SyncCapability = (typeof SYNC_CAPABILITIES)[number];
@@ -43,5 +49,8 @@ export type SyncCapability = (typeof SYNC_CAPABILITIES)[number];
 export const EVENT_CAPABILITIES: Readonly<Record<string, SyncCapability>> = {
   [DRAWER_OPENED]: 'drawerOpened',
   [SHIFT_OPENED]: 'cashShifts',
-  [SHIFT_CLOSED]: 'cashShifts',
+  // Espera a los movimientos, no solo a los turnos: su efectivo esperado puede
+  // ser negativo, y un backend sin `cashMovements` lo rechazaría para siempre.
+  [SHIFT_CLOSED]: 'cashMovements',
+  [CASH_MOVEMENT_RECORDED]: 'cashMovements',
 };

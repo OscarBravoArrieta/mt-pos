@@ -1,20 +1,14 @@
-import { Component, inject, InjectionToken, signal } from '@angular/core';
-import {
-  SHIFT_BRIDGE_KEY,
-  type ClosedShift,
-  type OpenShiftView,
-  type ShiftCountInput,
-  type ShiftPort,
-  type ShiftState,
+import { Component, inject, signal } from '@angular/core';
+import type {
+  ClosedShift,
+  OpenShiftView,
+  ShiftCountInput,
+  ShiftPort,
+  ShiftState,
 } from '@mt-pos/pos-feature-sale/bridge';
-import { fromWindow } from '../printers/printer-bridges';
 import { DENOMINATIONS, formatAmount, parseAmount } from './money';
 import { shiftFailureMessage } from './shift-messages';
-
-export const SHIFT = new InjectionToken<ShiftPort | null>('SHIFT', {
-  providedIn: 'root',
-  factory: () => fromWindow<ShiftPort>(SHIFT_BRIDGE_KEY),
-});
+import { SHIFT } from './shift-port';
 
 const FIELD = 'rounded border border-border bg-surface px-3 py-2';
 
@@ -91,6 +85,13 @@ const FIELD = 'rounded border border-border bg-surface px-3 py-2';
                   }
                 </tbody>
               </table>
+              @if (hasMoved(result)) {
+                <p class="text-sm" i18n="Totales@@pos.shift.moved">
+                  En lo esperado ya cuentan las entradas de efectivo ({{
+                    money(result.cashIn)
+                  }}) y las salidas ({{ money(result.cashOut) }}).
+                </p>
+              }
             </section>
           }
         </div>
@@ -288,6 +289,10 @@ export class ShiftPage {
       dateStyle: 'medium',
       timeStyle: 'short',
     });
+  }
+
+  protected hasMoved({ cashIn, cashOut }: ClosedShift): boolean {
+    return Number(cashIn) > 0 || Number(cashOut) > 0;
   }
 
   /** `Falta $ 500`, `Sobra $ 200` o `Cuadra`. */

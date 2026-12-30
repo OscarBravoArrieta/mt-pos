@@ -24,6 +24,7 @@ import {
   type PocTerminal,
 } from '../testing/poc-fixtures';
 import type { SyncEventHandler } from './event-handler';
+import { CashMovementRecordedHandler } from './handlers/cash-movement-recorded.handler';
 import {
   ShiftClosedHandler,
   ShiftOpenedHandler,
@@ -76,6 +77,7 @@ describe.skipIf(!hasDatabase)('syncPush contra la base real', () => {
       new DrawerOpenedHandler(),
       new ShiftOpenedHandler(),
       new ShiftClosedHandler(),
+      new CashMovementRecordedHandler(),
     ]);
   });
 
@@ -228,6 +230,112 @@ describe.skipIf(!hasDatabase)('syncPush contra la base real', () => {
     await expect(
       prisma.cashShiftCount.count({ where: { shiftId } }),
     ).resolves.toBe(1);
+  });
+
+  it('una salida de efectivo espera su turno, se guarda una sola vez y, si el turno no llega, queda con incidencia', async () => {
+    const terminal = await createTerminal(prisma, 'Caja prueba efectivo');
+    const shiftId = newId();
+    const event = (
+      localSeq: number,
+      eventType: string,
+      aggregateId: string,
+      payload: object,
+    ): SyncEvent => ({
+      eventId: newId(),
+      terminalId: terminal.terminalId,
+      localSeq,
+      eventType,
+      aggregateType: eventType === 'ShiftOpened' ? 'CashShift' : 'CashMovement',
+      aggregateId,
+      payload: payload as SyncEvent['payload'],
+      protocolVersion: 1,
+      occurredAt: new Date().toISOString(),
+    });
+    const moved = (localSeq: number, inShift: string) => {
+      const movementId = newId();
+      return event(localSeq, 'CashMovementRecorded', movementId, {
+        movementId,
+        shiftId: inShift,
+        userId: POC_IDS.cashierId,
+        type: 'CASH_OUT',
+        amount: '12000.50',
+        reason: 'EXPENSE',
+        note: 'Bolsas',
+      });
+    };
+    const opened = event(1, 'ShiftOpened', shiftId, {
+      shiftId,
+      openedBy: POC_IDS.cashierId,
+      openingCash: '0.00',
+    });
+    const out = moved(2, shiftId);
+    expect(await statusOf(service, terminal, out)).toMatchObject({
+      status: 'FAILED',
+      error: 'MISSING_DEPENDENCY',
+    });
+    const responses = await Promise.all([
+      service.push(batch(terminal, [opened, out])),
+      service.push(batch(terminal, [opened, out])),
+    ]);
+    expect(responses.flatMap((r) => r.results.map((x) => x.status))).toEqual(
+      Array(4).fill('APPLIED'),
+    );
+
+    // El turno se cierra y, desde una copia restaurada, llega otro movimiento.
+    const closed = {
+      ...event(4, 'ShiftClosed', shiftId, {
+        shiftId,
+        closedBy: POC_IDS.cashierId,
+        notes: null,
+        counts: [],
+      }),
+      aggregateType: 'CashShift',
+    };
+    const late = {
+      ...moved(5, shiftId),
+      occurredAt: new Date(Date.parse(closed.occurredAt) + 1000).toISOString(),
+    };
+    expect((await statusOf(service, terminal, closed))?.status).toBe('APPLIED');
+    expect((await statusOf(service, terminal, late))?.status).toBe('APPLIED');
+
+    const lost = {
+      ...moved(3, newId()),
+      occurredAt: new Date(Date.parse(late.occurredAt) + 1000).toISOString(),
+    };
+    const expired = new SyncPushService(
+      tenantPrisma,
+      [new CashMovementRecordedHandler()],
+      { dependencyGraceMs: 0 },
+    );
+    expect((await statusOf(expired, terminal, lost))?.status).toBe('APPLIED');
+    await expect(
+      prisma.syncConflict.findMany({
+        where: { terminalId: terminal.terminalId },
+        orderBy: { localSeq: 'asc' },
+        select: { eventId: true, reason: true },
+      }),
+    ).resolves.toEqual([
+      {
+        eventId: lost.eventId,
+        reason: expect.stringContaining('sin el turno'),
+      },
+      {
+        eventId: late.eventId,
+        reason: expect.stringContaining('posterior al cierre'),
+      },
+    ]);
+
+    const rows = await prisma.cashMovement.findMany({
+      where: { terminalId: terminal.terminalId },
+      orderBy: { occurredAt: 'asc' },
+    });
+    expect(
+      rows.map((r) => [r.id, r.shiftId, r.type, r.amount.toFixed(2), r.reason]),
+    ).toEqual([
+      [out.aggregateId, shiftId, 'CASH_OUT', '12000.50', 'EXPENSE: Bolsas'],
+      [late.aggregateId, shiftId, 'CASH_OUT', '12000.50', 'EXPENSE: Bolsas'],
+      [lost.aggregateId, null, 'CASH_OUT', '12000.50', 'EXPENSE: Bolsas'],
+    ]);
   });
 
   it('el mismo eventId dos veces se aplica una sola vez', async () => {

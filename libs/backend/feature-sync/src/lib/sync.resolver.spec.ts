@@ -89,6 +89,7 @@ describe('SyncResolver.syncServerInfo', () => {
       'staleBaseClearance',
       'drawerOpened',
       'cashShifts',
+      'cashMovements',
     ]);
   });
 });

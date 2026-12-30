@@ -3,7 +3,10 @@
 // recorrido completo en la simulación de la fase 3.
 import type { DatabaseSync } from 'node:sqlite';
 import {
+  CASH_MOVEMENT_RECORDED,
   DRAWER_OPENED,
+  SHIFT_CLOSED,
+  SHIFT_OPENED,
   type SyncEventResult,
   type SyncPushRequest,
   type SyncPushResponse,
@@ -207,6 +210,55 @@ describe('SyncWorker', () => {
       await worker.drain();
       expect(sentSeqs()).toEqual([[1], [3]]);
     });
+  });
+
+  it('retiene el cierre del turno hasta que el servidor entienda los movimientos de efectivo', async () => {
+    const { db, raw } = openTestDatabase();
+    await db.transaction(async (tx) => {
+      for (const eventType of [
+        SHIFT_OPENED,
+        CASH_MOVEMENT_RECORDED,
+        SHIFT_CLOSED,
+        SHIFT_OPENED,
+      ]) {
+        await appendToOutbox(
+          tx,
+          { terminalId: TERMINAL, now: ctx.now },
+          {
+            eventType,
+            aggregateType: 'CashShift',
+            aggregateId: newId(),
+            payload: {},
+          },
+        );
+      }
+    });
+    const server = fakeServer(() => 'APPLIED');
+    let capabilities = ['cashShifts'];
+    const worker = new SyncWorker(
+      db,
+      {
+        push: server.transport.push,
+        serverInfo: async () => ({
+          ...(await server.transport.serverInfo()),
+          capabilities,
+        }),
+      },
+      ctx,
+    );
+    const sent = () =>
+      server.received.map((r) => r.events.map((e) => e.localSeq));
+    await worker.checkClock();
+    await worker.drain();
+    expect(sent()).toEqual([[1, 4]]);
+    expect(outbox(raw)[2]).toMatchObject({ status: 'PENDING', attempts: 0 });
+    capabilities = ['cashShifts', 'cashMovements'];
+    await worker.checkClock();
+    await worker.drain();
+    expect(sent()).toEqual([
+      [1, 4],
+      [2, 3],
+    ]);
   });
 
   it('activa los turnos la primera vez que el servidor los anuncia, y no los desactiva', async () => {

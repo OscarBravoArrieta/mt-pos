@@ -30,12 +30,15 @@ import {
   type SessionClock,
 } from './cashier-session';
 import { registerProblem } from './register-problem';
+import { cashMovementTotals, recordCashMovement } from './cash-movement';
+import { openShiftIn, type OpenShiftRow } from './open-shift';
+import { ShiftError } from './shift-error';
 import type {
+  CashMovementRequest,
   ClosedShift,
   CloseShiftRequest,
   OpenShiftRequest,
   ShiftCountInput,
-  ShiftFailure,
   ShiftMethod,
   ShiftPort,
   ShiftResult,
@@ -45,37 +48,6 @@ import type {
 const Money = Decimal.clone({ precision: 40, rounding: Decimal.ROUND_HALF_UP });
 /** Cabe en Decimal(18,2) del servidor aunque se sumen muchos. */
 const AMOUNT = /^\d{1,12}(\.\d{1,2})?$/;
-
-/** El turno no se abrió o no se cerró: nada quedó escrito. */
-export class ShiftError extends Error {
-  override readonly name = 'ShiftError';
-  constructor(
-    readonly code: ShiftFailure,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
-type OpenShiftRow = {
-  id: string;
-  opened_by: string;
-  opened_at: string;
-  opening_cash: string;
-  cash_method_id: string | null;
-};
-
-/** El turno abierto de la caja, o `null`. */
-export async function openShiftIn(
-  tx: LocalTransaction,
-): Promise<OpenShiftRow | null> {
-  const [row] = await tx.query<OpenShiftRow>(
-    `SELECT id, opened_by, opened_at, opening_cash, cash_method_id
-       FROM cash_shift WHERE closed_at IS NULL`,
-    [],
-  );
-  return row ?? null;
-}
 
 /**
  * ¿Puede vender en ese turno? Quien puede cerrarlo: su dueño, un supervisor o
@@ -249,11 +221,16 @@ export async function closeShift(
       [shift.id],
     );
     const expected = new Map<string, Decimal>();
-    const add = (method: string, amount: string) =>
+    const add = (method: string, amount: Decimal.Value) =>
       expected.set(method, (expected.get(method) ?? new Money(0)).plus(amount));
     if (shift.cash_method_id) add(shift.cash_method_id, shift.opening_cash);
     // `amount` ya es lo que se quedó en la caja, sin el vuelto.
     for (const p of payments) add(p.method, p.amount);
+    const moved = await cashMovementTotals(tx, shift.id);
+    if (shift.cash_method_id) {
+      // Puede quedar negativo: salió más de lo que había registrado.
+      add(shift.cash_method_id, moved.CASH_IN.minus(moved.CASH_OUT));
+    }
 
     const counts = methods.map((method): ShiftClosedCount => {
       const count = given.get(method.id) as ShiftCountInput;
@@ -311,6 +288,8 @@ export async function closeShift(
     return {
       shiftId: shift.id,
       closedAt,
+      cashIn: moved.CASH_IN.toFixed(2),
+      cashOut: moved.CASH_OUT.toFixed(2),
       lines: counts.map((c, i) => ({
         paymentMethodId: c.paymentMethodId,
         name: methods[i]?.name ?? '',
@@ -355,6 +334,11 @@ export function createShiftDesk(
   db: LocalDatabase,
   clock: SessionClock,
   onError: (error: unknown) => void = () => undefined,
+  /**
+   * Abre el cajón después de un movimiento; sin él, la caja no tiene cajón. Debe
+   * responder pronto: la confirmación del movimiento la espera.
+   */
+  openDrawer?: () => Promise<'opened' | 'none'>,
 ): ShiftPort {
   async function run<T>(work: () => Promise<T>): Promise<ShiftResult<T>> {
     try {
@@ -372,7 +356,9 @@ export function createShiftDesk(
     }
   }
   // Llega por IPC: los tipos no están garantizados.
-  const credentials = (request: OpenShiftRequest | CloseShiftRequest) => {
+  const credentials = (
+    request: OpenShiftRequest | CloseShiftRequest | CashMovementRequest,
+  ) => {
     const { userId, pin } = request ?? {};
     if (typeof userId !== 'string' || typeof pin !== 'string') {
       throw new ShiftError('UNKNOWN_USER', 'Falta el usuario o el PIN');
@@ -453,6 +439,52 @@ export function createShiftDesk(
           counts,
           notes,
         });
+      }),
+    move: (request) =>
+      run(async () => {
+        const who = credentials(request);
+        const { movementId, shiftId, type, amount, reason, note } = request;
+        if (typeof amount !== 'string') {
+          throw new ShiftError('INVALID_AMOUNT', 'Valor inválido');
+        }
+        if (note != null && typeof note !== 'string') {
+          throw new ShiftError('INVALID_MOVEMENT', 'Nota inválida');
+        }
+        await authorize(db, clock, {
+          ...who,
+          action: 'create',
+          subject: 'CashMovement',
+          fields: { userId: who.supervisorId },
+        });
+        const { shift, ability } = await db.transaction(async (tx) => ({
+          shift: await openShiftIn(tx),
+          ability: await loadAbility(tx, who.supervisorId),
+        }));
+        // Si ya no está abierto, `recordCashMovement` decide: puede ser el
+        // reintento de un movimiento que sí se guardó.
+        if (shift?.id === shiftId && !canSellInShift(ability, shift)) {
+          throw new ShiftError(
+            'SHIFT_OF_ANOTHER_CASHIER',
+            'El turno abierto es de otro cajero',
+          );
+        }
+        const { replayed } = await recordCashMovement(db, clock, {
+          movementId,
+          shiftId,
+          userId: who.supervisorId,
+          type,
+          amount,
+          reason,
+          note,
+        });
+        // Ya quedó guardado: que el cajón falle no cambia el resultado.
+        if (replayed || !openDrawer) return { drawer: 'none' } as const;
+        try {
+          return { drawer: await openDrawer() };
+        } catch (error) {
+          onError(error);
+          return { drawer: 'failed' } as const;
+        }
       }),
   };
 }

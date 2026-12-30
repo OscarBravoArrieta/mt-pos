@@ -56,6 +56,16 @@ export {
   type DrawerReason,
 } from './lib/events/drawer-opened';
 export {
+  CASH_MOVEMENT_NOTE_MAX_LENGTH,
+  CASH_MOVEMENT_REASONS,
+  CASH_MOVEMENT_RECORDED,
+  cashMovementNeedsNote,
+  type CashMovementReason,
+  type CashMovementRecordedEvent,
+  type CashMovementRecordedPayload,
+  type CashMovementType,
+} from './lib/events/cash-movement-recorded';
+export {
   SHIFT_CLOSED,
   SHIFT_NOTES_MAX_LENGTH,
   SHIFT_OPENED,

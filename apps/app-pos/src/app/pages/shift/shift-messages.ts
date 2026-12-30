@@ -45,6 +45,12 @@ export function shiftFailureMessage(
       return $localize`:Error de turnos@@pos.shift.clock:La hora del equipo no es correcta. Corríjala y conecte la caja a internet.`;
     case 'NO_CASH_METHOD':
       return $localize`:Error de turnos@@pos.shift.noCash:Esta caja no recibe efectivo. Abra el turno con base 0.`;
+    case 'SHIFT_OF_ANOTHER_CASHIER':
+      return $localize`:Error de turnos@@pos.shift.anotherCashier:El turno abierto es de otro cajero. Lo registra quien lo abrió, un supervisor o el administrador.`;
+    case 'INVALID_MOVEMENT':
+      return $localize`:Error de turnos@@pos.shift.invalidMovement:Elija el motivo y escriba la nota.`;
+    case 'ALREADY_RECORDED':
+      return $localize`:Error de turnos@@pos.shift.alreadyRecorded:El intento anterior sí quedó registrado, con los datos que tenía antes. Si estaban mal, corríjalo con el movimiento contrario.`;
     case 'STORAGE':
       return $localize`:Error de turnos@@pos.shift.storage:No se pudo leer o guardar el turno. Llame a soporte.`;
   }

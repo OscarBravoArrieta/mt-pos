@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { DeviceAuthResolver } from './device-auth.resolver';
 import { GqlThrottlerGuard } from '@mt-pos/backend-authz';
 import { SYNC_EVENT_HANDLERS } from './event-handler';
+import { CashMovementRecordedHandler } from './handlers/cash-movement-recorded.handler';
 import {
   ShiftClosedHandler,
   ShiftOpenedHandler,
@@ -31,6 +32,7 @@ import { SyncPushService } from './sync-push.service';
         new DrawerOpenedHandler(),
         new ShiftOpenedHandler(),
         new ShiftClosedHandler(),
+        new CashMovementRecordedHandler(),
       ],
     },
   ],

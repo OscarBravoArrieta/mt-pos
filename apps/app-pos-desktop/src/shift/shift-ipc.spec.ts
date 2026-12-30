@@ -31,19 +31,22 @@ describe('registerShiftIpc', () => {
       state: record('state'),
       open: record('open'),
       close: record('close'),
+      move: record('move'),
     });
     await invoke(SHIFT_IPC.state);
     await invoke(SHIFT_IPC.open, 1);
     await invoke(SHIFT_IPC.close, 2);
+    await invoke(SHIFT_IPC.move, 3);
     expect(calls).toEqual([
       ['state', undefined],
       ['open', 1],
       ['close', 2],
+      ['move', 3],
     ]);
     await expect(
-      invoke(SHIFT_IPC.open, 3, {} as IpcMainInvokeEvent),
+      invoke(SHIFT_IPC.move, 4, {} as IpcMainInvokeEvent),
     ).rejects.toThrow('no autorizado');
-    expect(calls).toHaveLength(3);
+    expect(calls).toHaveLength(4);
   });
 
   it('sin base local responde STORAGE', async () => {

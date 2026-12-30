@@ -29,6 +29,7 @@ import { registerPrinterAdminIpc } from './hardware/printer-admin-ipc';
 import { createSenderPolicy, devServerUrl } from './hardware/sender-policy';
 import { createTcpTransport } from './hardware/tcp-transport';
 import { createShiftDesk } from '@mt-pos/pos-feature-sale';
+import { withDrawerWait } from './shift/drawer-wait';
 import { registerShiftIpc } from './shift/shift-ipc';
 import { type DesktopSync, startDesktopSync } from './sync/desktop-sync';
 import { registerSyncIpc } from './sync/sync-ipc';
@@ -162,7 +163,7 @@ void app.whenReady().then(async () => {
         desktopSync.db,
         { now: () => new Date() },
         (error) => console.error('[turnos]', error),
-        () => openRegisterDrawer(hardware),
+        () => withDrawerWait(openRegisterDrawer(hardware)),
       ),
     (event) => senders.isTrusted(event),
   );

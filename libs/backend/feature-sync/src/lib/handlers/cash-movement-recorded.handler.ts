@@ -1,3 +1,4 @@
+import type { Prisma } from '@mt-pos/backend-tenancy';
 import {
   CASH_MOVEMENT_NOTE_MAX_LENGTH,
   CASH_MOVEMENT_RECORDED,
@@ -17,6 +18,11 @@ import {
  * No revisa permisos ni si alcanzaba el efectivo: el dinero ya se movió. En
  * `reason` queda el código del motivo y, si hay nota, `CÓDIGO: nota`, igual
  * que en las aperturas del cajón.
+ *
+ * Un movimiento posterior al cierre de su turno se guarda y deja una
+ * incidencia `TURNO`: ese arqueo no lo contó. Pasa al restaurar una copia de
+ * la base donde el turno seguía abierto. Uno anterior al cierre que llega
+ * tarde es normal.
  */
 export class CashMovementRecordedHandler implements SyncEventHandler {
   readonly eventType = CASH_MOVEMENT_RECORDED;
@@ -25,6 +31,7 @@ export class CashMovementRecordedHandler implements SyncEventHandler {
 
   async apply(tx: TxClient, event: SyncEvent, receivedAt: Date): Promise<void> {
     const p = parsePayload(event);
+    const occurredAt = new Date(event.occurredAt);
     await tx.cashMovement.create({
       data: {
         id: p.movementId,
@@ -34,9 +41,28 @@ export class CashMovementRecordedHandler implements SyncEventHandler {
         amount: p.amount,
         reason: p.note === null ? p.reason : `${p.reason}: ${p.note}`,
         userId: p.userId,
-        occurredAt: new Date(event.occurredAt),
+        occurredAt,
         receivedAt,
       },
+    });
+    if (p.shiftId === null) return;
+    const shift = await tx.cashShift.findUnique({
+      where: { id: p.shiftId },
+      select: { closedAt: true },
+    });
+    if (!shift?.closedAt || occurredAt <= shift.closedAt) return;
+    await tx.syncConflict.createMany({
+      data: [
+        {
+          eventId: event.eventId,
+          terminalId: event.terminalId,
+          localSeq: BigInt(event.localSeq),
+          eventType: event.eventType,
+          reason: `TURNO: el movimiento es posterior al cierre del turno ${p.shiftId}; su arqueo no lo incluye.`,
+          event: event as unknown as Prisma.InputJsonValue,
+        },
+      ],
+      skipDuplicates: true,
     });
   }
 }

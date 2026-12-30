@@ -14,6 +14,7 @@ import {
 } from './cash-shift';
 import { completeSale } from './complete-sale';
 import { recordDrawerOpening } from './drawer-opening';
+import { registerProblem } from './register-problem';
 import type { CashMovementRequest } from './shift-bridge';
 import { ShiftError } from './shift-error';
 
@@ -539,6 +540,19 @@ describe('entradas y salidas de efectivo', () => {
       value: { drawer: 'failed' },
     });
     expect(drawer.seen).toEqual([1, 2]);
+  });
+
+  it('se registra con el reloj mal o la base vieja: el dinero ya se movió', async () => {
+    const t = setup();
+    const { move } = await open(t);
+    t.run(
+      'UPDATE sync_state SET clock_skew_ms = 86400000, stale_since = ?',
+      NOW.toISOString(),
+    );
+    await expect(
+      t.db.transaction((tx) => registerProblem(tx, NOW)),
+    ).resolves.not.toBeNull();
+    expect(await move()).toEqual(saved);
   });
 
   it('no se editan ni se borran (regla 2), y sin evento no quedan (regla 4)', async () => {

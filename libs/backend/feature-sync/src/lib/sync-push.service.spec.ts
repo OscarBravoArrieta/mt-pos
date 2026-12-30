@@ -281,7 +281,27 @@ describe.skipIf(!hasDatabase)('syncPush contra la base real', () => {
       Array(4).fill('APPLIED'),
     );
 
-    const lost = moved(3, newId());
+    // El turno se cierra y, desde una copia restaurada, llega otro movimiento.
+    const closed = {
+      ...event(4, 'ShiftClosed', shiftId, {
+        shiftId,
+        closedBy: POC_IDS.cashierId,
+        notes: null,
+        counts: [],
+      }),
+      aggregateType: 'CashShift',
+    };
+    const late = {
+      ...moved(5, shiftId),
+      occurredAt: new Date(Date.parse(closed.occurredAt) + 1000).toISOString(),
+    };
+    expect((await statusOf(service, terminal, closed))?.status).toBe('APPLIED');
+    expect((await statusOf(service, terminal, late))?.status).toBe('APPLIED');
+
+    const lost = {
+      ...moved(3, newId()),
+      occurredAt: new Date(Date.parse(late.occurredAt) + 1000).toISOString(),
+    };
     const expired = new SyncPushService(
       tenantPrisma,
       [new CashMovementRecordedHandler()],
@@ -291,9 +311,19 @@ describe.skipIf(!hasDatabase)('syncPush contra la base real', () => {
     await expect(
       prisma.syncConflict.findMany({
         where: { terminalId: terminal.terminalId },
-        select: { eventId: true },
+        orderBy: { localSeq: 'asc' },
+        select: { eventId: true, reason: true },
       }),
-    ).resolves.toEqual([{ eventId: lost.eventId }]);
+    ).resolves.toEqual([
+      {
+        eventId: lost.eventId,
+        reason: expect.stringContaining('sin el turno'),
+      },
+      {
+        eventId: late.eventId,
+        reason: expect.stringContaining('posterior al cierre'),
+      },
+    ]);
 
     const rows = await prisma.cashMovement.findMany({
       where: { terminalId: terminal.terminalId },
@@ -303,6 +333,7 @@ describe.skipIf(!hasDatabase)('syncPush contra la base real', () => {
       rows.map((r) => [r.id, r.shiftId, r.type, r.amount.toFixed(2), r.reason]),
     ).toEqual([
       [out.aggregateId, shiftId, 'CASH_OUT', '12000.50', 'EXPENSE: Bolsas'],
+      [late.aggregateId, shiftId, 'CASH_OUT', '12000.50', 'EXPENSE: Bolsas'],
       [lost.aggregateId, null, 'CASH_OUT', '12000.50', 'EXPENSE: Bolsas'],
     ]);
   });

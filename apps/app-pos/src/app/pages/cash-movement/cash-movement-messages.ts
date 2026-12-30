@@ -2,6 +2,8 @@ import type {
   CashMovementReason,
   CashMovementType,
 } from '@mt-pos/shared-contracts';
+import type { ShiftFailure } from '@mt-pos/pos-feature-sale/bridge';
+import { shiftFailureMessage } from '../shift/shift-messages';
 
 export function movementReasonLabel(reason: CashMovementReason): string {
   switch (reason) {
@@ -18,6 +20,25 @@ export function movementReasonLabel(reason: CashMovementReason): string {
     case 'OTHER':
       return $localize`:Motivo@@pos.cash.other:Otro`;
   }
+}
+
+/** Por qué no quedó registrado. Lo demás se dice igual que en el turno. */
+export function movementFailureMessage(
+  failure: ShiftFailure,
+  lockedUntil?: string,
+): string {
+  switch (failure) {
+    case 'NO_CASH_METHOD':
+      return $localize`:Error al registrar efectivo@@pos.cash.noCash:Este turno se abrió sin un medio de pago en efectivo: no admite entradas ni salidas.`;
+    case 'STORAGE':
+      return $localize`:Error al registrar efectivo@@pos.cash.storage:No se pudo confirmar si quedó registrado. Intente otra vez con los mismos datos: no se duplica. Si sigue fallando, llame a soporte.`;
+    default:
+      return shiftFailureMessage(failure, lockedUntil);
+  }
+}
+
+export function movementTypeMissingMessage(): string {
+  return $localize`:Error al registrar efectivo@@pos.cash.typeMissing:Elija si es una entrada o una salida.`;
 }
 
 /** Confirmación: qué se guardó y qué pasó con el cajón. */

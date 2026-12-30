@@ -334,7 +334,10 @@ export function createShiftDesk(
   db: LocalDatabase,
   clock: SessionClock,
   onError: (error: unknown) => void = () => undefined,
-  /** Abre el cajón después de un movimiento; sin él, la caja no tiene cajón. */
+  /**
+   * Abre el cajón después de un movimiento; sin él, la caja no tiene cajón. Debe
+   * responder pronto: la confirmación del movimiento la espera.
+   */
   openDrawer?: () => Promise<'opened' | 'none'>,
 ): ShiftPort {
   async function run<T>(work: () => Promise<T>): Promise<ShiftResult<T>> {

@@ -134,7 +134,10 @@ export interface CashMovementRequest {
   readonly note?: string | null;
 }
 
-/** El movimiento quedó guardado; `drawer` dice qué pasó con el cajón. */
+/**
+ * El movimiento quedó guardado; `drawer` dice qué pasó con el cajón. `failed`
+ * también si no respondió a tiempo.
+ */
 export interface CashMovementSaved {
   readonly drawer: 'opened' | 'none' | 'failed';
 }

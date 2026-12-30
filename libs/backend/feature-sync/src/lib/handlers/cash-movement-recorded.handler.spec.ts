@@ -31,12 +31,21 @@ function recorded(patch: object = {}): SyncEvent {
   };
 }
 
-async function apply(event: SyncEvent) {
+async function apply(
+  event: SyncEvent,
+  closedAt: Date | null = null,
+  incidents: Record<string, unknown>[] = [],
+) {
   const created: Record<string, unknown>[] = [];
   const tx = {
     cashMovement: {
       create: async ({ data }: { data: Record<string, unknown> }) =>
         void created.push(data),
+    },
+    cashShift: { findUnique: async () => ({ closedAt }) },
+    syncConflict: {
+      createMany: async ({ data }: { data: Record<string, unknown>[] }) =>
+        void incidents.push(...data),
     },
   } as unknown as TxClient;
   await new CashMovementRecordedHandler().apply(tx, event, RECEIVED);
@@ -75,6 +84,23 @@ describe('CashMovementRecordedHandler', () => {
       reason: 'BANK_WITHDRAWAL',
       shiftId: null,
     });
+  });
+
+  it('posterior al cierre de su turno, se guarda con incidencia; anterior o igual, no', async () => {
+    const event = recorded();
+    const at = Date.parse(event.occurredAt);
+    const incidents: Record<string, unknown>[] = [];
+    await apply(event, new Date(at + 1), incidents);
+    await apply(event, new Date(at), incidents);
+    expect(incidents).toEqual([]);
+    expect(await apply(event, new Date(at - 1), incidents)).toHaveLength(1);
+    expect(incidents).toEqual([
+      expect.objectContaining({
+        eventId: event.eventId,
+        reason: expect.stringContaining('posterior al cierre'),
+        event,
+      }),
+    ]);
   });
 
   it.each([

@@ -40,7 +40,8 @@ type MovementRow = {
  * otro: responde `replayed`.
  *
  * No avisa si sale más de lo que debería haber: revelaría lo esperado, y el
- * conteo es a ciegas.
+ * conteo es a ciegas. Tampoco exige reloj verificado ni base al día, como el
+ * cierre: el dinero ya se movió y el arqueo debe poder cuadrar.
  */
 export async function recordCashMovement(
   db: LocalDatabase,

@@ -27,8 +27,8 @@ export const SYNC_CAPABILITIES = [
   /** `syncPush` aplica el evento `DrawerOpened`. */
   'drawerOpened',
   /**
-   * `syncPush` aplica `ShiftOpened` y `ShiftClosed`. La primera vez que la
-   * caja la ve, empieza a manejar turnos (docs/specs/turnos.md).
+   * `syncPush` aplica `ShiftOpened` y `ShiftClosed` (este último la caja lo
+   * envía solo con `cashMovements`). La primera vez que la caja la ve, empieza a manejar turnos (docs/specs/turnos.md).
    */
   'cashShifts',
   /**
@@ -49,6 +49,8 @@ export type SyncCapability = (typeof SYNC_CAPABILITIES)[number];
 export const EVENT_CAPABILITIES: Readonly<Record<string, SyncCapability>> = {
   [DRAWER_OPENED]: 'drawerOpened',
   [SHIFT_OPENED]: 'cashShifts',
-  [SHIFT_CLOSED]: 'cashShifts',
+  // Espera a los movimientos, no solo a los turnos: su efectivo esperado puede
+  // ser negativo, y un backend sin `cashMovements` lo rechazaría para siempre.
+  [SHIFT_CLOSED]: 'cashMovements',
   [CASH_MOVEMENT_RECORDED]: 'cashMovements',
 };

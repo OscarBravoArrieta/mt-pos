@@ -31,6 +31,11 @@ import { registerPrintQueueIpc } from '../../apps/app-pos-desktop/src/hardware/p
 import { openEncryptedLocalDatabase } from '../../apps/app-pos-desktop/src/local-db/open-local-database';
 import { createSenderPolicy } from '../../apps/app-pos-desktop/src/hardware/sender-policy';
 import { createTcpTransport } from '../../apps/app-pos-desktop/src/hardware/tcp-transport';
+import {
+  completeSale,
+  printSaleReceipt,
+  reprintSaleReceipt,
+} from '@mt-pos/pos-feature-sale';
 import { hashPin } from '@mt-pos/shared-authz';
 import { newId } from '@mt-pos/shared-domain';
 import { SAMPLE_RECEIPT } from './sample-receipt';
@@ -594,6 +599,91 @@ async function main() {
     recorded.map((o) => o.reason).join(', '),
   );
 
+  // 9e. Tiquete del cobro: la venta se confirma con la impresora apagada, y al
+  // prenderla sale una sola vez. Otro pedido sale marcado como copia.
+  const water = newId();
+  const cash = newId();
+  await current.local.db.transaction(async (tx) => {
+    const run = (sql: string, params: (string | number)[]) =>
+      tx.execute(sql, params);
+    await run('UPDATE pos_role SET rules = ?', [
+      '[{"action":["create","read"],"subject":"Sale"}]',
+    ]);
+    await run(
+      `INSERT INTO sync_state (id, terminal_id, online, clock_skew_ms, initial_pull_at)
+       VALUES (1, ?, 1, 0, '2026-01-01T00:00:00.000Z')
+       ON CONFLICT (id) DO UPDATE SET clock_skew_ms = 0,
+         initial_pull_at = excluded.initial_pull_at`,
+      [terminalId],
+    );
+    await run(
+      "INSERT INTO catalog_variant (id, sku, name, price) VALUES (?, 'AGUA', 'Agua 600 ml', '2000.00')",
+      [water],
+    );
+    await run(
+      "INSERT INTO payment_method (id, code, name, type, allows_change) VALUES (?, 'CASH', 'Efectivo', 'CASH', 1)",
+      [cash],
+    );
+    await run(
+      `INSERT INTO numbering_cursor (numbering_range_id, document_type, prefix, range_to, next_number, valid_to)
+       VALUES (?, 'POS_EQUIVALENT', 'CJ', 5000, 127, '2099-12-31')`,
+      [newId()],
+    );
+  });
+  await revived.close();
+  const now = () => new Date();
+  const receipts = {
+    db: current.local.db,
+    queue: current.queue,
+    now,
+    onError: (error: unknown) => console.error(error),
+  };
+  const sale = await completeSale(
+    current.local.db,
+    { terminalId, now },
+    {
+      saleId: newId(),
+      cashierId: ana,
+      lines: [{ variantId: water, quantity: '2' }],
+      payment: { paymentMethodId: cash, tendered: '5000' },
+    },
+  );
+  const firstPrint = await printSaleReceipt(receipts, sale.saleId);
+  const waiting = await until(
+    async () =>
+      (await list80()).value.at(-1)?.errorKind === 'offline' &&
+      (await list80()).value.at(-1)?.label === 'CJ127',
+  );
+  const again = await printSaleReceipt(receipts, sale.saleId);
+  const powered = await startVirtualPrinter({ port: port80, width: 48 });
+  const saleOut = await until(
+    async () => (await list80()).value.length === 0 && powered.jobs.length > 0,
+  );
+  const saleText = powered.jobs[0]?.ticket.lines.join('\n') ?? '';
+  check(
+    'Cobro: con la impresora apagada queda en cola y al prenderla sale una vez',
+    firstPrint === 'QUEUED' &&
+      waiting &&
+      again === 'ALREADY_QUEUED' &&
+      saleOut &&
+      powered.jobs.length === 1 &&
+      ['CJ127', 'Agua 600 ml', '$ 4.000', '1.000', 'Cajero: Ana'].every((t) =>
+        saleText.includes(t),
+      ) &&
+      !saleText.includes('COPIA'),
+    `${firstPrint}, ${again}, ${powered.jobs.length} trabajo(s)`,
+  );
+  const copy = await reprintSaleReceipt(receipts, {
+    saleId: sale.saleId,
+    userId: ana,
+  });
+  await until(async () => powered.jobs.length === 2);
+  check(
+    'Cobro: la reimpresión sale como COPIA',
+    copy === 'QUEUED' &&
+      powered.jobs[1]?.ticket.lines.join('\n').includes('COPIA') === true,
+  );
+
   await current.queue.stop();
   current.local.close();
   rmSync(dataDir, { recursive: true, force: true });
@@ -622,7 +712,7 @@ async function main() {
     `\n${passed} de ${checks.length}: ${passed === checks.length ? 'PRUEBA SUPERADA' : 'PRUEBA FALLIDA'}`,
   );
   await Promise.all([
-    revived.close(),
+    powered.close(),
     virtual58.close(),
     virtualRaster.close(),
   ]);

@@ -15,7 +15,8 @@ import {
  * 2. Guarda ese `PendingSale` en `localStorage` (el pedido completo, no el
  *    carrito).
  * 3. Llama a `completeSale(db, ctx, input)`, que borra la marca al cerrar.
- * 4. Al mostrar el resultado, borra `localStorage`. Si `completeSale` falló
+ * 4. Llama a `printSaleReceipt`, que no espera a la impresora, y **después**
+ *    de su respuesta borra `localStorage`. Si `completeSale` falló
  *    y no se va a reintentar, llama a `abandonCharge` **después** de borrar
  *    `localStorage`: al revés, un cierre entre los dos pasos dejaría un cobro
  *    guardado sin su marca y daría un «desconocido» en falso.

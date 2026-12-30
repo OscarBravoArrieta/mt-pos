@@ -20,6 +20,7 @@ import {
 } from '@mt-pos/pos-sync';
 import { newId } from '@mt-pos/shared-domain';
 import { MAX_PRINT_BYTES } from './hardware-bridge';
+import { PRINTER_PROFILES, type PrinterProfile } from './printer-profile';
 import {
   type HardwarePort,
   PrinterError,
@@ -42,6 +43,22 @@ export interface NewPrintJob {
   /** Número del tiquete, para el cajero. Nunca datos del comprador. */
   readonly label?: string;
 }
+
+/** El tiquete de una venta (docs/specs/hardware.md §7). */
+export interface SaleReceiptRequest {
+  readonly saleId: string;
+  readonly requestedBy: string;
+  /** `false`: solo el original, si no ha salido. */
+  readonly allowCopy: boolean;
+  /** Arma el tiquete en la misma transacción que lo encola. */
+  readonly build: (
+    tx: LocalTransaction,
+    options: { readonly profile: PrinterProfile; readonly isCopy: boolean },
+  ) => Promise<{ readonly bytes: Uint8Array; readonly label: string }>;
+}
+
+export type SaleReceiptStatus =
+  'QUEUED' | 'ALREADY_QUEUED' | 'ALREADY_PRINTED' | 'NO_PRINTER';
 
 /** Largo máximo de `NewPrintJob.label`. */
 export const MAX_PRINT_LABEL = 40;
@@ -183,25 +200,72 @@ export class PrintQueue implements PrintQueuePort {
 
   async enqueue(job: NewPrintJob): Promise<string> {
     assertPrintJob(job);
-    const id = newId();
-    const payload = bytesToHex(job.bytes);
-    await this.options.db.transaction(async (tx) => {
-      await tx.execute(
-        `INSERT INTO print_job (id, printer_id, kind, payload, label, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [
-          id,
-          job.printerId,
-          job.kind,
-          payload,
-          job.label ?? null,
-          this.now().toISOString(),
-        ],
-      );
-      await skipWait(tx, job.printerId);
-    });
+    const id = await this.background((tx) => this.insert(tx, job, null));
     this.wake(job.printerId);
     return id;
+  }
+
+  /**
+   * Encola el tiquete de una venta en la impresora de tiquetes. No está en
+   * `PrintQueuePort`: la interfaz no puede atribuirle un trabajo a una venta.
+   *
+   * Mirar la cola, decidir si es copia y encolar van en una transacción: dos
+   * pedidos seguidos no producen dos tiquetes.
+   */
+  async enqueueReceipt(
+    request: SaleReceiptRequest,
+  ): Promise<SaleReceiptStatus> {
+    const { saleId } = request;
+    const result = await this.background(async (tx) => {
+      // Un trabajo fallido cuya impresora ya no existe no se puede imprimir
+      // desde la cola: no estorba, y se reemplaza abajo.
+      const [queued] = await tx.query(
+        `SELECT id FROM print_job j
+         WHERE sale_id = ? AND (status = 'PENDING' OR (status = 'FAILED'
+           AND EXISTS (SELECT 1 FROM printer p
+                       WHERE p.id = j.printer_id AND p.deleted_at IS NULL)))
+         LIMIT 1`,
+        [saleId],
+      );
+      if (queued) return 'ALREADY_QUEUED';
+      const [printed] = await tx.query(
+        'SELECT id FROM receipt_print WHERE sale_id = ? LIMIT 1',
+        [saleId],
+      );
+      if (printed && !request.allowCopy) return 'ALREADY_PRINTED';
+      const [printer] = await tx.query<{ id: string; profile_id: string }>(
+        `SELECT id, profile_id FROM printer
+         WHERE is_receipt = 1 AND deleted_at IS NULL`,
+        [],
+      );
+      const profile = PRINTER_PROFILES.find(
+        (p) => p.id === printer?.profile_id,
+      );
+      if (!printer || !profile) return 'NO_PRINTER';
+
+      const isCopy = printed !== undefined;
+      const { bytes, label } = await request.build(tx, { profile, isCopy });
+      const job: NewPrintJob = {
+        printerId: printer.id,
+        kind: 'RECEIPT',
+        bytes,
+        label,
+      };
+      assertPrintJob(job);
+      await tx.execute(
+        `DELETE FROM print_job WHERE sale_id = ? AND status = 'FAILED'`,
+        [saleId],
+      );
+      await this.insert(tx, job, {
+        saleId,
+        requestedBy: request.requestedBy,
+        isCopy,
+      });
+      return { printerId: printer.id };
+    });
+    if (typeof result === 'string') return result;
+    this.wake(result.printerId);
+    return 'QUEUED';
   }
 
   async list(): Promise<readonly PrintJobInfo[]> {
@@ -236,7 +300,7 @@ export class PrintQueue implements PrintQueuePort {
 
   async retry(jobId: string): Promise<boolean> {
     // Los 10 minutos cuentan desde que el cajero lo pide.
-    const printerId = await this.options.db.transaction(async (tx) => {
+    const printerId = await this.background(async (tx) => {
       const [row] = await tx.query<{ printer_id: string }>(
         `UPDATE print_job
          SET status = 'PENDING', attempts = 0, last_error_kind = NULL,
@@ -254,13 +318,43 @@ export class PrintQueue implements PrintQueuePort {
   }
 
   async dismiss(jobId: string): Promise<boolean> {
-    const rows = await this.options.db.transaction((tx) =>
+    const rows = await this.background((tx) =>
       tx.query(
         `DELETE FROM print_job WHERE id = ? AND status = 'FAILED' RETURNING id`,
         [jobId],
       ),
     );
     return rows.length > 0;
+  }
+
+  private async insert(
+    tx: LocalTransaction,
+    job: NewPrintJob,
+    receipt: {
+      readonly saleId: string;
+      readonly requestedBy: string;
+      readonly isCopy: boolean;
+    } | null,
+  ): Promise<string> {
+    const id = newId();
+    await tx.execute(
+      `INSERT INTO print_job (id, printer_id, kind, payload, label, created_at,
+                              sale_id, requested_by, is_copy)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        job.printerId,
+        job.kind,
+        bytesToHex(job.bytes),
+        job.label ?? null,
+        this.now().toISOString(),
+        receipt?.saleId ?? null,
+        receipt?.requestedBy ?? null,
+        receipt?.isCopy ? 1 : 0,
+      ],
+    );
+    await skipWait(tx, job.printerId);
+    return id;
   }
 
   /** Atiende la impresora ya, o apenas termine lo que está haciendo. */
@@ -328,6 +422,7 @@ export class PrintQueue implements PrintQueuePort {
     if (!job) return 'empty';
     if (job.sending_at !== null) {
       await fail(tx, job.id, 'uncertain');
+      await recordReceipt(tx, job.id, 'UNCERTAIN', this.now());
       return 'skipped';
     }
     const nowMs = this.now().getTime();
@@ -367,6 +462,7 @@ export class PrintQueue implements PrintQueuePort {
            WHERE id = ?`,
           [new Date(nowMs).toISOString(), job.id],
         );
+        await recordReceipt(tx, job.id, 'PRINTED', new Date(nowMs));
       } else if (error === 'offline' || error === 'timeout') {
         const delay = Math.min(
           RETRY_BASE_MS * 2 ** Number(job.attempts),
@@ -380,6 +476,9 @@ export class PrintQueue implements PrintQueuePort {
         );
       } else {
         await fail(tx, job.id, error);
+        if (error === 'uncertain') {
+          await recordReceipt(tx, job.id, 'UNCERTAIN', new Date(nowMs));
+        }
       }
     });
   }
@@ -421,6 +520,25 @@ function fail(
          last_error_kind = COALESCE(?, last_error_kind, 'offline')
      WHERE id = ?`,
     [kind, id],
+  );
+}
+
+/**
+ * Anota que el tiquete de una venta salió o pudo haber salido: desde aquí, el
+ * siguiente es «COPIA». Va en la transacción que cambia el trabajo, porque el
+ * cajero puede quitarlo después. Un trabajo que no es de una venta no se anota.
+ */
+function recordReceipt(
+  tx: LocalTransaction,
+  jobId: string,
+  outcome: 'PRINTED' | 'UNCERTAIN',
+  at: Date,
+): Promise<void> {
+  return tx.execute(
+    `INSERT INTO receipt_print (id, sale_id, is_copy, outcome, requested_by, recorded_at)
+     SELECT ?, sale_id, is_copy, ?, requested_by, ?
+     FROM print_job WHERE id = ? AND sale_id IS NOT NULL`,
+    [newId(), outcome, at.toISOString(), jobId],
   );
 }
 

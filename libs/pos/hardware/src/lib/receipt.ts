@@ -23,6 +23,8 @@ export interface ReceiptAmount {
 }
 
 export interface ReceiptDocument {
+  /** Avisos arriba y abajo del todo, p. ej. la marca de una copia. */
+  readonly marks?: readonly string[];
   /** Nombre del comercio, NIT, dirección, teléfono... (centrado). */
   readonly header: readonly string[];
   /** Título del documento, p. ej. el nombre del documento equivalente POS. */
@@ -49,7 +51,9 @@ export function renderReceipt(
   const width = profile.charsPerLine;
   const out = new EscPosBuilder(profile).init();
 
+  const marks = (doc.marks ?? []).flatMap((text) => wrap(text, width));
   out.align('center').bold(true);
+  marks.forEach((l) => out.line(l));
   for (const text of doc.header) wrap(text, width).forEach((l) => out.line(l));
   out.bold(false);
   wrap(doc.title, width).forEach((l) => out.line(l));
@@ -90,6 +94,8 @@ export function renderReceipt(
     // Módulo más chico en 58 mm para que un QR largo quepa en el ancho.
     out.qr(doc.qr, { moduleSize: profile.paperWidthMm === 58 ? 4 : 6 }).line();
   }
-  out.align('left').feed(2);
+  out.bold(true);
+  marks.forEach((l) => out.line(l));
+  out.bold(false).align('left').feed(2);
   return out.cut().build();
 }

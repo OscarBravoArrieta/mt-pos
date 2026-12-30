@@ -44,6 +44,30 @@ function tables(raw: DatabaseSync): string[] {
   ).map((t) => t.name);
 }
 
+/** Inserta una fila llenando las columnas obligatorias que no se indican. */
+function insertInto(raw: DatabaseSync) {
+  return (table: string, values: Record<string, string>) => {
+    const row: Record<string, string | number> = { ...values };
+    const columns = raw.prepare(`PRAGMA table_info(${table})`).all() as {
+      name: string;
+      type: string;
+      notnull: number;
+      dflt_value: string | null;
+    }[];
+    for (const c of columns) {
+      if (c.notnull && c.dflt_value === null && !(c.name in row)) {
+        row[c.name] = c.type === 'INTEGER' ? 1 : '1';
+      }
+    }
+    const names = Object.keys(row);
+    raw
+      .prepare(
+        `INSERT INTO ${table} (${names.join(', ')}) VALUES (${names.map(() => '?').join(', ')})`,
+      )
+      .run(...Object.values(row));
+  };
+}
+
 describe('migraciones locales', () => {
   it('la lista de migraciones nombra todos los .sql de la carpeta, en orden', () => {
     // Un .sql nuevo que no se agregue a LOCAL_MIGRATION_FILES no corre en
@@ -63,10 +87,10 @@ describe('migraciones locales', () => {
     const driver = raw as unknown as SqliteDriver;
     configureConnection(driver);
     expect(runLocalMigrations(driver, loadLocalMigrations())).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
     ]);
     expect(raw.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 19,
+      user_version: 20,
     });
     expect(tables(raw)).toEqual(
       expect.arrayContaining([
@@ -98,7 +122,7 @@ describe('migraciones locales', () => {
     );
     expect(tables(raw)).not.toContain('pending_charge');
     expect(runLocalMigrations(driver, all)).toEqual([
-      12, 13, 14, 15, 16, 17, 18, 19,
+      12, 13, 14, 15, 16, 17, 18, 19, 20,
     ]);
     expect(tables(raw)).toContain('pending_charge');
   });
@@ -112,32 +136,12 @@ describe('migraciones locales', () => {
       driver,
       all.filter((m) => m.version <= 17),
     );
-    // Llena las columnas obligatorias: a la prueba solo le importa la fila.
-    const insert = (table: string, values: Record<string, string>) => {
-      const row: Record<string, string | number> = { ...values };
-      const columns = raw.prepare(`PRAGMA table_info(${table})`).all() as {
-        name: string;
-        type: string;
-        notnull: number;
-        dflt_value: string | null;
-      }[];
-      for (const c of columns) {
-        if (c.notnull && c.dflt_value === null && !(c.name in row)) {
-          row[c.name] = c.type === 'INTEGER' ? 1 : '1';
-        }
-      }
-      const names = Object.keys(row);
-      raw
-        .prepare(
-          `INSERT INTO ${table} (${names.join(', ')}) VALUES (${names.map(() => '?').join(', ')})`,
-        )
-        .run(...Object.values(row));
-    };
+    const insert = insertInto(raw);
     insert('sale', { id: 'v1' });
     insert('sale_payment', { id: 'p1', sale_id: 'v1' });
     insert('drawer_opening', { id: 'a1', reason: 'GIVE_CHANGE' });
 
-    expect(runLocalMigrations(driver, all)).toEqual([18, 19]);
+    expect(runLocalMigrations(driver, all)).toEqual([18, 19, 20]);
     for (const table of ['sale', 'drawer_opening']) {
       expect(raw.prepare(`SELECT id, shift_id FROM ${table}`).all()).toEqual([
         { id: table === 'sale' ? 'v1' : 'a1', shift_id: null },
@@ -150,6 +154,45 @@ describe('migraciones locales', () => {
     expect(
       raw.prepare('SELECT cash_shifts_since AS s FROM sync_state').all(),
     ).toEqual([]);
+  });
+
+  it('la 20 conserva las ventas y los trabajos en cola', () => {
+    const raw = new DatabaseSync(':memory:');
+    const driver = raw as unknown as SqliteDriver;
+    configureConnection(driver);
+    const all = loadLocalMigrations();
+    runLocalMigrations(
+      driver,
+      all.filter((m) => m.version <= 19),
+    );
+    const insert = insertInto(raw);
+    insert('sale', { id: 'v1' });
+    insert('sale_line', { id: 'l1', sale_id: 'v1' });
+    insert('sale_line_tax', { id: 't1', sale_line_id: 'l1' });
+    insert('sale_payment', { id: 'p1', sale_id: 'v1' });
+    insert('print_job', { id: 'j1', kind: 'RECEIPT' });
+
+    expect(runLocalMigrations(driver, all)).toEqual([20]);
+    const one = (sql: string) => raw.prepare(sql).get();
+    expect(one('SELECT id, price_includes_tax AS v FROM sale_line')).toEqual({
+      id: 'l1',
+      v: null,
+    });
+    expect(one('SELECT id, tax_name AS v FROM sale_line_tax')).toEqual({
+      id: 't1',
+      v: null,
+    });
+    expect(one('SELECT id, method_name AS v FROM sale_payment')).toEqual({
+      id: 'p1',
+      v: null,
+    });
+    expect(one('SELECT id, status, sale_id, is_copy FROM print_job')).toEqual({
+      id: 'j1',
+      status: 'PENDING',
+      sale_id: null,
+      is_copy: 0,
+    });
+    expect(raw.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
   });
 
   it('la 5 vuelve a pedir todo el pull: la versión anterior ignoró los impuestos', () => {
@@ -168,7 +211,7 @@ describe('migraciones locales', () => {
       .run('0193a3e0-0000-7000-8000-000000000001', 500);
 
     expect(runLocalMigrations(driver, all)).toEqual([
-      5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+      5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
     ]);
     expect(
       raw.prepare('SELECT last_pulled_version AS v FROM sync_state').get(),
@@ -191,7 +234,7 @@ describe('migraciones locales', () => {
       .run('0193a3e0-0000-7000-8000-000000000001', 700);
 
     expect(runLocalMigrations(driver, all)).toEqual([
-      6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+      6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
     ]);
     expect(
       raw.prepare('SELECT last_pulled_version AS v FROM sync_state').get(),
@@ -214,7 +257,7 @@ describe('migraciones locales', () => {
       .run('0193a3e0-0000-7000-8000-000000000001', 900);
 
     expect(runLocalMigrations(driver, all)).toEqual([
-      7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+      7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
     ]);
     expect(
       raw.prepare('SELECT last_pulled_version AS v FROM sync_state').get(),
@@ -237,7 +280,7 @@ describe('migraciones locales', () => {
       .run('0193a3e0-0000-7000-8000-000000000001', 900);
 
     expect(runLocalMigrations(driver, all)).toEqual([
-      8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+      8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
     ]);
     expect(
       raw
@@ -280,7 +323,7 @@ describe('migraciones locales', () => {
           );
       }
       expect(runLocalMigrations(driver, all)).toEqual([
-        9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+        9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
       ]);
       return raw.prepare('SELECT initial_pull_at FROM sync_state').get();
     };
@@ -315,7 +358,7 @@ describe('migraciones locales', () => {
         '0193a3e0-0000-7000-8000-000000000003',
       );
     expect(runLocalMigrations(driver, all)).toEqual([
-      5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+      5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
     ]);
     // La 5 pidió recargar desde 0: no vende hasta completar la recarga.
     expect(
@@ -362,7 +405,7 @@ describe('migraciones locales', () => {
           );
       }
       expect(runLocalMigrations(driver, all)).toEqual([
-        7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+        7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
       ]);
       return raw
         .prepare(
@@ -404,7 +447,7 @@ describe('migraciones locales', () => {
           '0193a3e0-0000-7000-8000-000000000003',
         );
       expect(runLocalMigrations(driver, all)).toEqual([
-        11, 12, 13, 14, 15, 16, 17, 18, 19,
+        11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
       ]);
       return (
         raw
@@ -424,10 +467,10 @@ describe('migraciones locales', () => {
     expect(
       await runLocalMigrationsAsync(driver, loadLocalMigrations()),
     ).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
     ]);
     expect(raw.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 19,
+      user_version: 20,
     });
     expect(
       await runLocalMigrationsAsync(driver, loadLocalMigrations()),
@@ -443,7 +486,7 @@ describe('migraciones locales', () => {
       ]),
     ).rejects.toThrow('nada');
     expect(raw.prepare('PRAGMA user_version').get()).toEqual({
-      user_version: 19,
+      user_version: 20,
     });
     expect(tables(raw)).not.toContain('x');
   });

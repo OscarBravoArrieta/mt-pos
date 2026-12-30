@@ -70,7 +70,7 @@ export interface CompletedSale {
   /**
    * La venta ya existía con este `saleId` y esta llamada no escribió nada:
    * no consumió consecutivo ni escribió evento. Puede que el tiquete no se
-   * haya impreso; reimprimir es decisión de la pantalla.
+   * haya impreso: `printSaleReceipt` lo sabe y saca el original si falta.
    */
   readonly replayed: boolean;
 }
@@ -263,7 +263,7 @@ export async function completeSale(
     // la versión de su tarifa vigente a la hora de la venta. Sin impuestos
     // asignados, el producto es excluido. Si falta una tarifa asignada, la
     // venta no se cierra: nunca se cobra sin el impuesto que corresponde.
-    const { taxesOf, dianTaxCodeOf, unitBasisOf } = await loadTaxes(
+    const { taxesOf, dianTaxCodeOf, unitBasisOf, nameOf } = await loadTaxes(
       tx,
       ids,
       now,
@@ -290,8 +290,12 @@ export async function completeSale(
       throw error;
     }
 
-    const [method] = await tx.query<{ id: string; allows_change: number }>(
-      'SELECT id, allows_change FROM payment_method WHERE id = ? AND active = 1',
+    const [method] = await tx.query<{
+      id: string;
+      name: string;
+      allows_change: number;
+    }>(
+      'SELECT id, name, allows_change FROM payment_method WHERE id = ? AND active = 1',
       [input.payment.paymentMethodId],
     );
     if (!method) {
@@ -449,11 +453,19 @@ export async function completeSale(
         shift?.id ?? null,
       ],
     );
-    for (const line of lines) {
+    // Lo que muestra el tiquete y no está en la venta, tal como es hoy: una
+    // reimpresión no cambia después (docs/specs/hardware.md §7). Los datos del
+    // comercio quedan en NULL hasta que lleguen por syncPull.
+    await tx.execute(
+      `INSERT INTO sale_receipt (sale_id, cashier_name)
+       VALUES (?, (SELECT name FROM pos_user WHERE id = ?))`,
+      [saleId, input.cashierId],
+    );
+    for (const [i, line] of lines.entries()) {
       await tx.execute(
         `INSERT INTO sale_line (id, sale_id, line_number, variant_id, description,
-           quantity, unit_price, subtotal, tax_total, total)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           quantity, unit_price, subtotal, tax_total, total, price_includes_tax)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           line.id,
           saleId,
@@ -465,6 +477,7 @@ export async function completeSale(
           line.subtotal,
           line.taxTotal,
           line.total,
+          taxInputs[i]?.priceIncludesTax ? 1 : 0,
         ],
       );
     }
@@ -476,8 +489,8 @@ export async function completeSale(
         await tx.execute(
           `INSERT INTO sale_line_tax (id, sale_line_id, tax_id, tax_code, kind,
              dian_tax_code, rate_id, calculation, rate, amount_per_unit, base,
-             taxable_units, amount, unit_basis)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             taxable_units, amount, unit_basis, tax_name)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             t.id,
             line.id,
@@ -493,14 +506,25 @@ export async function completeSale(
             t.taxableUnits,
             t.amount,
             t.unitBasis ?? null,
+            nameOf(t.rateId),
           ],
         );
       }
     }
     await tx.execute(
-      `INSERT INTO sale_payment (id, sale_id, payment_method_id, amount, tendered, change)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [paymentId, saleId, method.id, doc.total, tendered.toFixed(2), change],
+      `INSERT INTO sale_payment (id, sale_id, payment_method_id, amount, tendered,
+         change, method_name, method_allows_change)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        paymentId,
+        saleId,
+        method.id,
+        doc.total,
+        tendered.toFixed(2),
+        change,
+        method.name,
+        method.allows_change,
+      ],
     );
     // La marca de `beginCharge` ya no hace falta: la venta está. Va en la
     // misma transacción: o quedan la venta sin marca, o la marca sin venta.
@@ -663,6 +687,7 @@ async function loadTaxes(
   taxesOf: (variantId: string) => AppliedTax[];
   dianTaxCodeOf: (rateId: string) => string | null;
   unitBasisOf: (rateId: string) => string | null;
+  nameOf: (rateId: string) => string | null;
 }> {
   const marks = variantIds.map(() => '?').join(', ');
   const assigned = await tx.query<{
@@ -679,6 +704,7 @@ async function loadTaxes(
       taxesOf: () => [],
       dianTaxCodeOf: () => null,
       unitBasisOf: () => null,
+      nameOf: () => null,
     };
   }
 
@@ -722,6 +748,7 @@ async function loadTaxes(
     taxesOf,
     dianTaxCodeOf: (rateId) => dianCodes.get(rateId) ?? null,
     unitBasisOf: (rateId) => unitBases.get(rateId) ?? null,
+    nameOf: (rateId) => byId.get(rateId)?.name ?? null,
   };
 }
 
